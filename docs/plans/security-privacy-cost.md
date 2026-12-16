@@ -16,7 +16,7 @@
 | 画像のトークン数の計算（6章） | Anthropic の SDK の資料で確かめた。公式のページで再確認する | https://platform.claude.com/docs/en/build-with-claude/vision |
 | Claude API に送った入力の保持期間・学習に使わない条件・ゼロデータ保持 | **未確認** | https://privacy.claude.com/ 、Anthropic の商用の利用規約 |
 | Google の OAuth：「テスト中」のアプリの更新トークンが約7日で切れる。「本番」の未確認のアプリは警告が出るが少人数なら使える。カレンダーの権限は機密性の高いスコープ | **未確認**（HANDOFF の見込み） | https://developers.google.com/identity/protocols/oauth2 、https://support.google.com/cloud/answer/7454865 、https://developers.google.com/workspace/calendar/api/auth |
-| Cloudflare Workers・D1・R2・Cron・静的アセットの無料の枠と料金 | **未確認** | https://developers.cloudflare.com/workers/platform/pricing/ ほか（7章） |
+| Cloudflare Workers・D1・R2・Cron・静的アセットの無料の枠と料金 | **確かめた**（2026-12-16。7.2） | https://developers.cloudflare.com/workers/platform/pricing/ ほか（7章） |
 | iPhone の Safari に `BarcodeDetector` が無い | **未確認**（HANDOFF の見込み） | https://developer.mozilla.org/en-US/docs/Web/API/BarcodeDetector |
 | iPhone の Web Push は iOS 16.4 以降、ホーム画面に追加した後だけ | **未確認**（HANDOFF の見込み） | https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/ |
 | 天気・JAN の商品データの提供元の料金と条件 | **未確認** | 8章 |
@@ -157,7 +157,18 @@
 | R2 の読み出し | 1日 数百回（家の画像・写真・原本） |
 | Web Push | 1日 数回〜十数回（外部の料金なし） |
 
-### 7.2 料金（**未確認**。公式で確かめて埋める）
+### 7.2 料金
+
+**Cloudflare は公式で確かめた**（2026-12-16、Workers Free の場合）：
+
+| サービス | 無料の枠 | 7.1 の量との比べ | 出どころ |
+|---|---|---|---|
+| Workers | 1日 100,000 回。CPU は1回 10ms まで。静的アセットへの要求は無料で回数にも数えない。有料プランは月 $5 から | 1日 700回で収まる。**CPU の 10ms が気がかり**（ログインの検証・通知の暗号化が重いと超えるおそれ。超えたら有料プランを検討） | https://developers.cloudflare.com/workers/platform/pricing/ ・ /workers/platform/limits/ |
+| Cron Triggers | アカウントで 5個（こんだてと合わせた数） | 1〜2個で収まる | /workers/platform/limits/ |
+| D1 | 読み取り 1日 500万行、書き込み 1日 10万行、保存は合計 5GB、DB 1つ 500MB、DB は10個まで | 収まる | /d1/platform/pricing/ ・ /d1/platform/limits/ |
+| R2 | 保存 10GB・月、Class A の操作は月 100万回、転送料（egress）は無料 | 収まる | /r2/pricing/ |
+
+以下は**未確認**（公式で確かめて埋める）：
 
 | サービス | 確かめること | ページ | 見込み |
 |---|---|---|---|
