@@ -1,11 +1,24 @@
 <!doctype html>
-<html lang="ja">
+<html lang="ja" data-text-size="16">
   <head>
     <meta charset="UTF-8" />
+    <!-- 文字の拡大（ピンチ・端末の設定）を止めない。user-scalable=no は書かない -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#FCFAF5" />
+    <meta name="description" content="家族の予定・車・Todo をまとめて扱う" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon-180x180.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="おうち" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>おうち</title>
+    <script>
+      // 文字の大きさ（16px・17px）を、描く前に当てる（ちらつきを防ぐ）
+      try {
+        if (localStorage.getItem('ouchi:text-size') === '17') document.documentElement.dataset.textSize = '17'
+      } catch {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

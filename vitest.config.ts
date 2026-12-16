@@ -7,7 +7,7 @@ import viteConfig from './vite.config.ts'
  * - server: Worker の API（node）。server/**\/*.test.ts
  */
 export default mergeConfig(
-  viteConfig,
+  viteConfig({ mode: 'test', command: 'serve' }),
   defineConfig({
     test: {
       globals: true,
