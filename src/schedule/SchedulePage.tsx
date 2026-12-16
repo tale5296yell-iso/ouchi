@@ -1,7 +1,8 @@
-import { ChevronLeft, ChevronRight, Lock } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Lock, Plus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { ApiError, api } from '@/lib/api'
+import { loadMonth, saveMonth } from './cache'
 import {
   addMonths,
   dayLabel,
@@ -13,44 +14,33 @@ import {
   type Ymd,
   ymdOf,
 } from './date'
+import { EventDetail } from './EventDetail'
+import { EventForm } from './EventForm'
+import { type DetailedEvent, type EventView, isDetailed, type Member } from './types'
 
 /*
- * 予定のタブ：月間の表示と、選んだ日の一覧（PR 2-2）。
+ * 予定のタブ：月間の表示と、選んだ日の一覧（PR 2-2）と、追加・編集・詳細への入口（PR 2-3）。
  * 家族の予定は、サーバーが見る人に合わせて削った項目だけを使う（server/events/share.ts）。
  * 「時間帯のみ共有」は、時間と「予定あり」だけ。登録者の色・1文字も出さない（決定 12-A）。
  */
 
-type Visibility = 'private' | 'busy' | 'full'
-
-export type EventView =
-  | {
-      id: string
-      mine: boolean
-      visibility: Visibility
-      title: string
-      location: string | null
-      memo: string | null
-      category: string | null
-      allDay: boolean
-      startAt: number
-      endAt: number
-      ownerMemberId: string | null
-      memberIds: string[]
-    }
-  | { id: string; mine: false; visibility: 'busy'; allDay: boolean; startAt: number; endAt: number }
-
-type Member = { id: string; displayName: string; color: string; shortLabel: string }
-
 type Data =
   | { status: 'loading' }
   | { status: 'error'; message: string }
-  | { status: 'ok'; events: EventView[]; members: Map<string, Member> }
+  | {
+      status: 'ok'
+      events: EventView[]
+      members: Map<string, Member>
+      /** 端末の控えを出しているとき、その時点（ミリ秒） */
+      savedAt?: number
+    }
+
+type View =
+  | { kind: 'month' }
+  | { kind: 'form'; event?: DetailedEvent }
+  | { kind: 'detail'; event: DetailedEvent }
 
 const BUSY_COLOR = '#9aa5a0'
-
-function isDetailed(e: EventView): e is Extract<EventView, { title: string }> {
-  return 'title' in e
-}
 
 function dotColor(e: EventView, members: Map<string, Member>): string {
   if (!isDetailed(e) || !e.ownerMemberId) return BUSY_COLOR
@@ -61,8 +51,9 @@ function todayYmd(): Ymd {
   return ymdOf(Math.floor(Date.now() / 1000))
 }
 
-export function SchedulePage({ today = todayYmd() }: { today?: Ymd }) {
+export function SchedulePage({ userId, today = todayYmd() }: { userId: string; today?: Ymd }) {
   const [month, setMonth] = useState({ y: today.y, m: today.m })
+  const [view, setView] = useState<View>({ kind: 'month' })
   const [selected, setSelected] = useState<Ymd>(today)
   const [data, setData] = useState<Data>({ status: 'loading' })
   const [reload, setReload] = useState(0)
@@ -78,6 +69,7 @@ export function SchedulePage({ today = todayYmd() }: { today?: Ymd }) {
     ])
       .then(([ev, fam]) => {
         if (!alive) return
+        saveMonth(userId, grid.from, ev.events, fam.members)
         setData({
           status: 'ok',
           events: ev.events,
@@ -86,6 +78,17 @@ export function SchedulePage({ today = todayYmd() }: { today?: Ymd }) {
       })
       .catch((e: unknown) => {
         if (!alive) return
+        // 通信が無いときは、最後に読めた控えを出す
+        const saved = e instanceof ApiError && e.status === 0 ? loadMonth(userId, grid.from) : null
+        if (saved) {
+          setData({
+            status: 'ok',
+            events: saved.events,
+            members: new Map(saved.members.map((m) => [m.id, m])),
+            savedAt: saved.savedAt,
+          })
+          return
+        }
         setData({
           status: 'error',
           message: e instanceof ApiError ? e.message : 'うまくいきませんでした',
@@ -94,7 +97,7 @@ export function SchedulePage({ today = todayYmd() }: { today?: Ymd }) {
     return () => {
       alive = false
     }
-  }, [grid.from, grid.to, reload])
+  }, [grid.from, grid.to, reload, userId])
 
   const move = (n: number) => {
     const next = addMonths(month.y, month.m, n)
@@ -109,8 +112,54 @@ export function SchedulePage({ today = todayYmd() }: { today?: Ymd }) {
     .filter((e) => overlapsDay(e, selected))
     .sort((a, b) => Number(b.allDay) - Number(a.allDay))
 
+  const backToMonth = (day?: Ymd) => {
+    if (day) {
+      setMonth({ y: day.y, m: day.m })
+      setSelected(day)
+    }
+    setView({ kind: 'month' })
+    setReload((n) => n + 1)
+  }
+
+  if (view.kind === 'form') {
+    return (
+      <EventForm
+        event={view.event}
+        day={selected}
+        members={[...members.values()]}
+        onSaved={(e) => backToMonth(ymdOf(e.startAt))}
+        onDeleted={() => backToMonth()}
+        onCancel={() => setView({ kind: 'month' })}
+      />
+    )
+  }
+  if (view.kind === 'detail') {
+    return (
+      <EventDetail event={view.event} members={members} onBack={() => setView({ kind: 'month' })} />
+    )
+  }
+
+  const addButton = (
+    <button
+      type="button"
+      onClick={() => setView({ kind: 'form' })}
+      disabled={data.status !== 'ok' || data.savedAt !== undefined}
+      className="inline-flex min-h-11 items-center gap-1 px-2 font-bold text-schedule-strong disabled:opacity-40"
+    >
+      <Plus aria-hidden className="size-5" />
+      予定を追加
+    </button>
+  )
+
   return (
     <>
+      {data.status === 'ok' && data.savedAt !== undefined && (
+        <p role="status" className="rounded-xl bg-kondate/10 p-3 text-sm">
+          通信がありません。{new Date(data.savedAt).getHours()}時
+          {String(new Date(data.savedAt).getMinutes()).padStart(2, '0')}
+          分の時点の内容です（家族の予定は時間だけ）。
+        </p>
+      )}
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"
@@ -184,9 +233,12 @@ export function SchedulePage({ today = todayYmd() }: { today?: Ymd }) {
       </section>
 
       <section aria-labelledby="day-title" className="flex flex-col gap-3">
-        <h2 id="day-title" className="text-lg">
-          {dayLabel(selected)}
-        </h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 id="day-title" className="text-lg">
+            {dayLabel(selected)}
+          </h2>
+          {addButton}
+        </div>
         {data.status === 'loading' && <p className="text-ink/70">読み込んでいます…</p>}
         {data.status === 'error' && (
           <div className="flex flex-col gap-2 rounded-2xl bg-white p-4 shadow-sm">
@@ -209,7 +261,19 @@ export function SchedulePage({ today = todayYmd() }: { today?: Ymd }) {
           <ul className="flex flex-col gap-2">
             {dayEvents.map((e) => (
               <li key={e.id}>
-                <EventRow event={e} day={selected} members={members} />
+                <EventRow
+                  event={e}
+                  day={selected}
+                  members={members}
+                  onOpen={
+                    isDetailed(e) && data.status === 'ok' && data.savedAt === undefined
+                      ? () =>
+                          setView(
+                            e.mine ? { kind: 'form', event: e } : { kind: 'detail', event: e },
+                          )
+                      : undefined
+                  }
+                />
               </li>
             ))}
           </ul>
@@ -236,10 +300,12 @@ function EventRow({
   event: e,
   day,
   members,
+  onOpen,
 }: {
   event: EventView
   day: Ymd
   members: Map<string, Member>
+  onOpen?: () => void
 }) {
   const time = timeLabel(e, day)
   if (!isDetailed(e)) {
@@ -260,12 +326,15 @@ function EventRow({
   const owner = e.ownerMemberId ? members.get(e.ownerMemberId) : undefined
   const who = e.memberIds.map((id) => members.get(id)).filter((m): m is Member => Boolean(m))
   return (
-    <div
-      className="flex items-start gap-3 rounded-2xl bg-white p-4 shadow-sm"
+    <button
+      type="button"
+      onClick={onOpen}
+      disabled={!onOpen}
+      className="flex w-full items-start gap-3 rounded-2xl bg-white p-4 text-left shadow-sm"
       style={{ borderLeft: `4px solid ${owner?.color ?? BUSY_COLOR}` }}
     >
       <div className="min-w-0 flex-1">
-        {/* 長い件名は2行で省く（全文は 2-3 の詳細で見る） */}
+        {/* 長い件名は2行で省く（全文はフォーム・詳細で見る） */}
         <p className="line-clamp-2 break-words font-bold">{e.title}</p>
         <p className="text-ink/70 text-sm">
           {time}
@@ -283,6 +352,6 @@ function EventRow({
           <MemberMark key={m.id} m={m} />
         ))}
       </div>
-    </div>
+    </button>
   )
 }

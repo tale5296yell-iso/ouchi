@@ -72,3 +72,32 @@ export function timeLabel(e: { startAt: number; endAt: number; allDay: boolean }
 export function dayLabel(day: Ymd): string {
   return `${day.m}月${day.d}日（${WEEKDAYS[weekdayOf(day)]}）`
 }
+
+/** 日付の入力欄の値（YYYY-MM-DD、日本時間） */
+export function dateInput(t: number): string {
+  const { y, m, d } = ymdOf(t)
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+}
+
+/** 時刻の入力欄の値（HH:MM、日本時間） */
+export function timeInput(t: number): string {
+  return hhmm(t).padStart(5, '0')
+}
+
+export function parseDate(v: string): Ymd | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v)
+  if (!m) return null
+  const day = { y: Number(m[1]), m: Number(m[2]), d: Number(m[3]) }
+  return sameYmd(ymdOf(startOfDay(day)), day) ? day : null
+}
+
+/** 日付と時刻の入力欄から、日本時間の時刻を作る。読めなければ null */
+export function fromInputs(date: string, time: string): number | null {
+  const day = parseDate(date)
+  const m = /^(\d{2}):(\d{2})$/.exec(time)
+  if (!day || !m) return null
+  const h = Number(m[1])
+  const min = Number(m[2])
+  if (h > 23 || min > 59) return null
+  return startOfDay(day) + h * 3600 + min * 60
+}

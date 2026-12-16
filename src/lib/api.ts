@@ -1,9 +1,12 @@
 /** API を呼ぶ。失敗したら、サーバーの決まった形のエラーの文を投げる */
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  /** エラーの応答の中身（409 のときの最新の予定など） */
+  data: Record<string, unknown>
+  constructor(status: number, message: string, data: Record<string, unknown> = {}) {
     super(message)
     this.status = status
+    this.data = data
   }
 }
 
@@ -23,6 +26,8 @@ export async function api<T>(
     throw new ApiError(0, 'サーバーにつながりませんでした')
   }
   const data = (await res.json().catch(() => ({}))) as { error?: { message?: string } }
-  if (!res.ok) throw new ApiError(res.status, data.error?.message ?? 'うまくいきませんでした')
+  if (!res.ok) {
+    throw new ApiError(res.status, data.error?.message ?? 'うまくいきませんでした', data)
+  }
   return data as T
 }

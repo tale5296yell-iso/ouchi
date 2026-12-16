@@ -39,7 +39,11 @@ export function App() {
       <Layout tab={tab} onNavigate={navigate}>
         {tab.id === 'home' && <HomePage me={me} />}
         {tab.id === 'schedule' &&
-          (me.member ? <SchedulePage /> : <PlaceholderPage what="予定と車の予約" />)}
+          (me.member ? (
+            <SchedulePage userId={me.user.id} />
+          ) : (
+            <PlaceholderPage what="予定と車の予約" />
+          ))}
         {tab.id === 'todo' && <PlaceholderPage what="Todo" />}
         {tab.id === 'kondate' && <PlaceholderPage what="こんだてへの入口" />}
         {tab.id === 'life' && <LifePage me={me} onSignedOut={reloadMe} onChanged={reloadMe} />}
