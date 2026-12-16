@@ -111,15 +111,20 @@ export function PushTrial() {
 
   const send = (delay: number, dedupeKey?: string) =>
     run(async () => {
-      const r = await api<{ duplicate: boolean }>('/push/test', {
+      const r = await api<{ duplicate: boolean; delivered: boolean | null }>('/push/test', {
         method: 'POST',
         body: { delay, dedupeKey },
       })
       if (r.duplicate) return '同じ通知はもう送ったので、送りませんでした（重複を防げています）。'
+      if (delay === 0 && !r.delivered) {
+        return '届けられませんでした。先に「この端末で通知を受け取る」を押して、通知を許可してください。'
+      }
       return delay === 0
-        ? '送りました。'
+        ? '送りました。通知が出たか確かめてください。'
         : `${delay} 秒ほど後に送ります（1分ごとに確かめるので、少しずれます）。`
     })
+
+  const ready = devices.some((d) => !d.disabledAt)
 
   if (unsupported) return <p>{unsupported}</p>
 
@@ -132,17 +137,22 @@ export function PushTrial() {
       <button type="button" className={`${primary} self-start`} disabled={busy} onClick={subscribe}>
         この端末で通知を受け取る
       </button>
+      {!ready && (
+        <p className="text-sm">
+          まず上のボタンを押して、通知を許可してください。許可すると、送るボタンを押せるようになります。
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={button} disabled={busy} onClick={() => send(0)}>
+        <button type="button" className={button} disabled={busy || !ready} onClick={() => send(0)}>
           今すぐ送る
         </button>
-        <button type="button" className={button} disabled={busy} onClick={() => send(60)}>
+        <button type="button" className={button} disabled={busy || !ready} onClick={() => send(60)}>
           1分後に送る
         </button>
         <button
           type="button"
           className={button}
-          disabled={busy}
+          disabled={busy || !ready}
           onClick={() => send(0, 'dup-check')}
         >
           同じ通知をもう一度

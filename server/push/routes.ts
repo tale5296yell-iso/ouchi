@@ -93,8 +93,9 @@ push.post('/test', async (c) => {
     .bind(id, user.id, now + delay, `test:${user.id}:${key}`, now, now)
     .run()
   if (!r.meta.changes) return c.json({ duplicate: true, dedupeKey: key })
-  if (delay === 0) await dispatchDue(c.env, now, id)
-  return c.json({ duplicate: false, id, dedupeKey: key }, 201)
+  // 今すぐのときは、届けられたかも返す（届け先が無いときに「送りました」と出さないため）
+  const delivered = delay === 0 ? (await dispatchDue(c.env, now, id)) > 0 : null
+  return c.json({ duplicate: false, id, dedupeKey: key, delivered }, 201)
 })
 
 /** 送る前の通知を取り消す（本人の物だけ） */
