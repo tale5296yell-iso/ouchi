@@ -25,7 +25,7 @@ concurrency:
 
 env:
   BUILD_COMMAND: pnpm check # プロジェクトに合わせる（型・lint・単体テスト・ビルド・素材の検査）
-  PRE_DEPLOY_COMMAND: "" # プロジェクトに合わせる（例：`d1 migrations apply <DB名> --remote`。wrangler の引数だけを書く）
+  PRE_DEPLOY_COMMAND: "d1 migrations apply ouchi --remote" # 公開の前に、まだ当てていない移行を当てる
 
 jobs:
   deploy:

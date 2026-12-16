@@ -18,5 +18,14 @@
   // 仮公開（PR ごとの https://pr-<番号>-ouchi.<サブドメイン>.workers.dev）も本番と同じ D1・R2 を使う
   // （いそ、2026-12-16。docs/plans/decisions.md の「後から決めたこと」）。素材はログインの後だけ API から配る
   "preview_urls": true,
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  // 家族のデータ。仮公開も同じ DB を使う。表の形は migrations/ の SQL で変える（家族のデータが入った後は足すだけ）
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ouchi",
+      "database_id": "5d8a7d07-cfd5-4aed-bca2-182c85a77cb2",
+      "migrations_dir": "migrations"
+    }
+  ]
 }

@@ -4,7 +4,9 @@
 
 ## 1. いまの段階
 
-- 段階は**設計**。いその承認まで本実装しない（設計文書だけを書く）。
+- 段階は**実装（M0）**。設計は承認済み（2026-12-16、[plans/](plans/)）。[ロードマップ](plans/roadmap.md) の順に進める。
+- 済み：0-1a 骨組みと仮公開（PR #6）、0-2 PWA の枠（PR #7）、0-1b D1 と移行（この版）。次は 0-3 Google でログイン、0-4 家族の作成と招待。
+- 以下は設計の段階の記録。
 - 企画・機能要件・デザインは、いそ が Codex と検討済み。資料は [design/](design/) にある（ZIP「Ouchi-v3.1」の中身をそのまま入れた）。
   - まず [design/README.md](design/README.md)（Claude Code への申し送り）と [design/Ouchi-Brief-v8.md](design/Ouchi-Brief-v8.md)（企画書）を読む
   - [design/screens/](design/screens/) の 01〜05 は、1枚に3画面ずつ、計15画面。読み順は design/README.md
@@ -56,6 +58,14 @@
 5. 設計文書だけの**下書きの PR**を作り、ラベル `review:skip` を付ける（`@codex review`・`@claude` は書かない）。いそ に URL と「重点レビューが必要です」を報告する
 6. いそ が Codex のチャット（推論「高」）でレビューを頼む。**企画を作ったチャットとは別の、新しいチャットで頼む**（自分の案を甘く見ないように）。完了の印で `deep-review-fix.yml` が直す。往復は2回まで
 7. いその承認 → マージの許可は別に聞く → 本実装はクラウドのセッションで
+
+## 本番の公開と D1（0-1b、2026-12-16）
+
+- D1 は `ouchi`（ID `5d8a7d07-cfd5-4aed-bca2-182c85a77cb2`、場所はアジア太平洋）。クラウドのセッションが Cloudflare の API で作った。仮公開と本番で同じ DB を使う。
+- 表の形は `migrations/` の SQL（`0001_init.sql` から通し番号）。テストは `server/migrations.test.ts`（Node の SQLite に当てて決まりを確かめる）。
+- 移行を当てる所：仮公開（`preview.yml` の `PRE_UPLOAD_COMMAND`）と本番の公開（`deploy.yml` の `PRE_DEPLOY_COMMAND`）。どちらも `d1 migrations apply ouchi --remote`。**PR の移行は、仮公開の時点で本番の DB に当たる**ので、家族のデータが入った後は足すだけの変更にする（消す・作り直すときは、いそに知らせる）。
+- 本番の公開の手順（いそ）：PR をマージ → GitHub の Actions →「本番の公開」→「Run workflow」→ 入力に `公開` → 実行。移行 → 確認 → 公開の順に回る。
+- Actions の秘密 `CLOUDFLARE_API_TOKEN` にも、Workers の編集と D1 の編集の権限が要る。
 
 ## 6. 守ること
 
