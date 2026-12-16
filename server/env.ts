@@ -1,10 +1,15 @@
-/** Worker のバインディング。R2 は、使う PR で足す */
+/** Worker のバインディング */
 export type Bindings = {
   ASSETS: Fetcher
   /** 家族のデータ（D1）。仮公開も本番と同じ DB */
   DB: D1Database
   /** セッションなどの合言葉をハッシュにするときに混ぜる値（秘密の値） */
   SESSION_PEPPER: string
+  /**
+   * 非公開の素材（家と車の画像）を置く R2。ログインの後だけ API から渡す（server/assets/routes.ts）。
+   * まだ無ければ画像を出さない
+   */
+  PRIVATE_ASSETS?: R2Bucket
   /** Web Push の送り手の鍵（VAPID。P-256 の JWK の文字列。秘密の値） */
   VAPID_KEY?: string
 }

@@ -2,6 +2,7 @@ import { useState } from 'react'
 
 import { logout, type Me } from '@/auth/useMe'
 import { FamilySection } from '@/family/FamilySection'
+import { HomeDiorama } from '@/home/HomeDiorama'
 import { InstallHintCard, InstallSection } from '@/pwa/InstallSection'
 import { CarConflictNotice } from '@/schedule/CarConflicts'
 import { TextSizeSetting } from '@/settings/TextSizeSetting'
@@ -29,6 +30,7 @@ export function HomePage({ me, onNavigate }: { me: Me; onNavigate?: (path: strin
         <h2 className="text-lg">{me.member.displayName}さん、おかえりなさい</h2>
         <p>{me.member.family.name}</p>
       </Card>
+      <HomeDiorama />
       {onNavigate && <CarConflictNotice onOpen={() => onNavigate('/schedule')} />}
       <InstallHintCard />
     </>
