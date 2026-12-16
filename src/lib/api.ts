@@ -1,3 +1,5 @@
+import { clearEventCache } from '@/schedule/cache'
+
 /** API を呼ぶ。失敗したら、サーバーの決まった形のエラーの文を投げる */
 export class ApiError extends Error {
   status: number
@@ -27,6 +29,8 @@ export async function api<T>(
   }
   const data = (await res.json().catch(() => ({}))) as { error?: { message?: string } }
   if (!res.ok) {
+    // ログインが切れたら、端末の予定の控えを全部消す（architecture.md 4.3）
+    if (res.status === 401) clearEventCache()
     throw new ApiError(res.status, data.error?.message ?? 'うまくいきませんでした', data)
   }
   return data as T
