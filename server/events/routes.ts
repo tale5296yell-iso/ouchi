@@ -187,7 +187,7 @@ async function readFields(
 
 function memberStatements(c: C, eventId: string, memberIds: string[], version: number) {
   const db = c.env.DB
-  // 予定の書き換えが通った（版が version になった）ときだけ、対象の家族を入れ替える
+  // 予定の版がまだ version のとき（同じ一括の中で、予定の書き換えより前）だけ、対象の家族を入れ替える
   const guard = 'EXISTS (SELECT 1 FROM events WHERE id = ? AND version = ?)'
   return [
     db
@@ -272,35 +272,36 @@ events.patch('/:id', async (c) => {
   const f = await readFields(c, body, rec)
   if (typeof f === 'string') return bad(c, f)
   const next = rec.version + 1
-  // 予定の書き換えを先に単独で行い、通った要求だけが対象の家族を書き換える。
-  // （同時の2要求は同じ次の版になるので、版だけの条件では負けた側を見分けられない）
-  const upd = await c.env.DB.prepare(
+  // 対象の家族の入れ替え（読んだ版の条件つき）と予定の書き換えを、1回の一括（同じトランザクション）で行う。
+  // 入れ替えを先に置くので、負けた側（版が進んでいる）は何も書き換えず、勝った側だけが両方とも通る。
+  const update = c.env.DB.prepare(
     `UPDATE events SET visibility = ?, title = ?, location = ?, memo = ?, category = ?, all_day = ?,
             start_at = ?, end_at = ?, version = ?, updated_at = ?
       WHERE id = ? AND owner_user_id = ? AND version = ? AND deleted_at IS NULL`,
+  ).bind(
+    f.visibility,
+    f.title,
+    f.location,
+    f.memo,
+    f.category,
+    f.allDay ? 1 : 0,
+    f.startAt,
+    f.endAt,
+    next,
+    nowSec(),
+    id,
+    c.get('user').id,
+    rec.version,
   )
-    .bind(
-      f.visibility,
-      f.title,
-      f.location,
-      f.memo,
-      f.category,
-      f.allDay ? 1 : 0,
-      f.startAt,
-      f.endAt,
-      next,
-      nowSec(),
-      id,
-      c.get('user').id,
-      rec.version,
-    )
-    .run()
-  if (!upd.meta.changes) {
+  const results = await c.env.DB.batch([
+    ...memberStatements(c, id, f.memberIds, rec.version),
+    update,
+  ])
+  if (!results[results.length - 1].meta.changes) {
     // 読んだ後に、ほかの端末が先に書き換えた・消した
     const now = await findVisible(c, id)
     return now ? conflict(c, now) : notFound(c)
   }
-  await c.env.DB.batch(memberStatements(c, id, f.memberIds, next))
   const after = await findVisible(c, id)
   return c.json({ event: after && projectEventFor(c.get('user').id, after) })
 })
