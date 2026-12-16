@@ -33,7 +33,7 @@ concurrency:
 env:
   BUILD_COMMAND: pnpm build # プロジェクトに合わせる（例：pnpm build）
   WRANGLER_ENV: "" # プロジェクトに合わせる（おうちは仮公開も本番と同じリソースを使う。いそ、2026-12-16）
-  PRE_UPLOAD_COMMAND: "" # プロジェクトに合わせる（例：D1 のマイグレーション `d1 migrations apply <DB名> --remote --env staging`。wrangler の引数だけを書く）
+  PRE_UPLOAD_COMMAND: "d1 migrations apply ouchi --remote" # 仮公開も本番と同じ D1 なので、PR の移行はここで本番の DB に当たる（足すだけの変更にする）
 
 jobs:
   preview:
