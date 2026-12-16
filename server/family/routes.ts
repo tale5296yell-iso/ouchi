@@ -1,8 +1,7 @@
 import { type Context, Hono } from 'hono'
-import { createMiddleware } from 'hono/factory'
 
-import { requireUser } from '../auth/require'
-import type { AppEnv, MemberRef } from '../env'
+import { requireMember, requireUser } from '../auth/require'
+import type { AppEnv } from '../env'
 import { hashToken, nowSec, randomToken } from '../lib/crypto'
 import { memberColor, oneChar, text } from '../lib/validate'
 
@@ -20,25 +19,6 @@ const bad = (c: C, message: string) => c.json({ error: { code: 'bad_request', me
 const notFound = (c: C) => c.json({ error: { code: 'not_found', message: '見つかりません' } }, 404)
 const forbidden = (c: C) =>
   c.json({ error: { code: 'forbidden', message: '管理者だけができます' } }, 403)
-
-type Me = MemberRef
-
-async function myMember(c: C): Promise<Me | null> {
-  return c.env.DB.prepare(
-    `SELECT id AS memberId, family_id AS familyId, role FROM members
-      WHERE user_id = ? AND deleted_at IS NULL`,
-  )
-    .bind(c.get('user').id)
-    .first<Me>()
-}
-
-/** 家族に入っている人だけ。通ったら c.var.me で読める */
-const requireMember = createMiddleware<AppEnv>(async (c, next) => {
-  const me = await myMember(c)
-  if (!me) return c.json({ error: { code: 'no_family', message: '家族に入っていません' } }, 403)
-  c.set('me', me)
-  await next()
-})
 
 family.use('*', requireUser)
 family.use('/*', requireMember)

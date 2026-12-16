@@ -29,6 +29,8 @@ describe('移行', () => {
       .map((r) => r.name)
     expect(names).toEqual([
       'devices',
+      'event_members',
+      'events',
       'families',
       'invitations',
       'login_failures',
@@ -93,5 +95,24 @@ describe('移行', () => {
         )
         .run('i1', 'f1', 'h', 'adult', 'accepted', now, now, now),
     ).toThrow(/CHECK/)
+  })
+})
+
+describe('予定の表（0006）', () => {
+  it('長さ0・逆転した予定と、知らない共有範囲は入らない', () => {
+    const db = migrated()
+    db.exec(`
+      INSERT INTO families VALUES ('f1', 'いその家', 'Asia/Tokyo', 0, 0);
+      INSERT INTO users (id, google_sub, email, display_name, created_at, updated_at)
+        VALUES ('u1', 'local:u1', '', 'いそ', 0, 0);
+    `)
+    const ins = db.prepare(
+      `INSERT INTO events (id, family_id, owner_user_id, visibility, title, start_at, end_at, created_at, updated_at)
+       VALUES (?, 'f1', 'u1', ?, 'x', ?, ?, 0, 0)`,
+    )
+    expect(() => ins.run('a', 'full', now, now)).toThrow()
+    expect(() => ins.run('b', 'full', now + 60, now)).toThrow()
+    expect(() => ins.run('c', 'public', now, now + 60)).toThrow()
+    ins.run('d', 'busy', now, now + 60)
   })
 })
