@@ -272,12 +272,14 @@ events.patch('/:id', async (c) => {
   const f = await readFields(c, body, rec)
   if (typeof f === 'string') return bad(c, f)
   const next = rec.version + 1
-  const [upd] = await c.env.DB.batch([
-    c.env.DB.prepare(
-      `UPDATE events SET visibility = ?, title = ?, location = ?, memo = ?, category = ?, all_day = ?,
-              start_at = ?, end_at = ?, version = ?, updated_at = ?
-        WHERE id = ? AND owner_user_id = ? AND version = ? AND deleted_at IS NULL`,
-    ).bind(
+  // 予定の書き換えを先に単独で行い、通った要求だけが対象の家族を書き換える。
+  // （同時の2要求は同じ次の版になるので、版だけの条件では負けた側を見分けられない）
+  const upd = await c.env.DB.prepare(
+    `UPDATE events SET visibility = ?, title = ?, location = ?, memo = ?, category = ?, all_day = ?,
+            start_at = ?, end_at = ?, version = ?, updated_at = ?
+      WHERE id = ? AND owner_user_id = ? AND version = ? AND deleted_at IS NULL`,
+  )
+    .bind(
       f.visibility,
       f.title,
       f.location,
@@ -291,14 +293,14 @@ events.patch('/:id', async (c) => {
       id,
       c.get('user').id,
       rec.version,
-    ),
-    ...memberStatements(c, id, f.memberIds, next),
-  ])
-  if (!upd?.meta.changes) {
+    )
+    .run()
+  if (!upd.meta.changes) {
     // 読んだ後に、ほかの端末が先に書き換えた・消した
     const now = await findVisible(c, id)
     return now ? conflict(c, now) : notFound(c)
   }
+  await c.env.DB.batch(memberStatements(c, id, f.memberIds, next))
   const after = await findVisible(c, id)
   return c.json({ event: after && projectEventFor(c.get('user').id, after) })
 })
