@@ -1,35 +1,61 @@
-# 重点レビュー（レベル3）が終わったら、Claude が自動で直す（dev-kit のひな形）
+# 重点レビュー（レベル3）が終わったら、Claude が自動で直す。2回目は自動で Codex に頼む（dev-kit のひな形）
 #
-# 計画：dev-kit の docs/plans/deep-review-auto.md（2026-12-16 に承認）
+# 計画：dev-kit の docs/plans/deep-review-auto.md（2026-12-16 に承認）、docs/plans/deep-review-round2-auto.md（同日）
 #
-# きっかけ：PR の会話に、持ち主が「完了の印」のコメントを書いたとき（Codex のチャットが書く。書き忘れたら人が手で書く）
-#   <!-- deep-review:done review=<レビューの数値の ID> commit=<見たコミット 40 桁> -->
+# 流れ：
+#   1回目：人が Codex のチャット（推論「高」）で頼む → Codex がレビューと「完了の印」を書く → ここで直す
+#   2回目：1回目の直しが終わったら（done・no-change）、ここが人のトークン（AI_PUSH_TOKEN）で「@codex review」を書く
+#          → Codex のボットのレビューで、ここがもう一度動いて直す。Codex が「大きな問題なし」だけを返したときは、
+#          待つジョブ（wait-codex）が見つけて締める。最長15分たっても返事が無ければ知らせて止まる
+#   終わり・止まったとき：スマホに知らせる（シークレット NTFY_TOPIC があるとき。ntfy.sh）
+# きっかけ：
+#   - PR の会話に、持ち主が「完了の印」のコメントを書いたとき
+#       <!-- deep-review:done review=<レビューの数値の ID> commit=<見たコミット 40 桁> -->
+#   - Codex のボットが、下書きの PR にレビューを書いたとき（台帳に、2回目を頼んだ行があるときだけ直す）
 # 対象：下書き・ラベル review:skip・本文に「重点レビュー（レベル3）」・設計文書（DEEP_REVIEW_PATHS）だけを変えた PR
 # 往復は2回まで。回数と状態は、PR の会話の「台帳」（<!-- deep-review:ledger v1 -->）に書く。
 # Claude は設計文書を直すだけ。判定・コミット・プッシュ・記録は、AI を使わない手順が行う。
-# しないこと：「レビュー待ち」にする、マージする、Codex を呼ぶ、review:skip を外す。
+# Claude が範囲の外のファイルを変えたときは、その変更だけを捨てて続ける（対応のコメントに書く）。
+# しないこと：「レビュー待ち」にする、マージする、review:skip を外す、3回目を頼む。
 # 手で引き継ぐときは、PR にラベル「人の確認待ち」を付けて自動を止める（CLAUDE.md の重点レビューの流れ）。
 #
 # 変えられる値（リポジトリの Variables）：
 #   DEEP_REVIEW_PATHS（既定 docs/plans/*.md。空白で区切って複数）
+#   CODEX_BOT（既定 chatgpt-codex-connector[bot]）
 #   DEEP_REVIEW_TEST_FAIL_RECORD（試しの間だけ。レビューの ID を入れると、そのレビューの記録の前でわざと失敗する）
+# シークレット：CLAUDE_CODE_OAUTH_TOKEN（直す）、AI_PUSH_TOKEN（プッシュと Codex の呼びかけ）、NTFY_TOPIC（任意。知らせ）
 
 name: 重点レビューの直し
 
 on:
   issue_comment:
     types: [created]
+  pull_request_review:
+    types: [submitted]
 
 jobs:
   fix:
-    # 入口：PR の会話で、本文が印の形で始まる物だけ（台帳・対応のコメントは別の形で始まるので、ここで外れる）
+    # 入口：PR の会話で本文が印の形で始まる物、または下書きの PR への Codex のボットのレビューだけ
+    # （台帳・対応のコメントは別の形で始まるので、ここで外れる）
     if: >-
-      github.event.issue.pull_request &&
-      startsWith(github.event.comment.body, '<!-- deep-review:done ')
+      (
+        github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request &&
+        startsWith(github.event.comment.body, '<!-- deep-review:done ')
+      ) || (
+        github.event_name == 'pull_request_review' &&
+        github.event.pull_request.draft &&
+        github.event.review.user.login == (vars.CODEX_BOT || 'chatgpt-codex-connector[bot]')
+      )
     # 判定から記録までを1つのジョブにし、同じ PR では1つずつ動かす（途中で止めない）
     concurrency:
-      group: deep-review-fix-${{ github.event.issue.number }}
+      group: deep-review-fix-${{ github.event.issue.number || github.event.pull_request.number }}
       cancel-in-progress: false
+    outputs:
+      requested: ${{ steps.request.outputs.requested }}
+      requested_at: ${{ steps.request.outputs.requested_at }}
+      request_comment: ${{ steps.request.outputs.request_comment }}
+      request_commit: ${{ steps.request.outputs.request_commit }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -41,10 +67,12 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
-      PR: ${{ github.event.issue.number }}
+      PR: ${{ github.event.issue.number || github.event.pull_request.number }}
       OWNER_ID: ${{ github.repository_owner_id }}
       RUN_ID: ${{ github.run_id }}
       PATHS: ${{ vars.DEEP_REVIEW_PATHS || 'docs/plans/*.md' }}
+      CODEX_BOT: ${{ vars.CODEX_BOT || 'chatgpt-codex-connector[bot]' }}
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
       HUMAN_LABEL: 人の確認待ち
     steps:
       - name: 道具を用意する
@@ -73,14 +101,40 @@ jobs:
           # そのレビューの行（無ければ空）
           ledger_get() { jq -c --arg r "$1" '[.[] | select(.review == $r)][0] // empty' <<<"$LEDGER"; }
 
-          # 回数：stopped でない行の、異なるレビューの数（$1 のレビューは除く）
-          ledger_rounds() { jq --arg r "${1:-}" '[.[] | select(.state != "stopped" and .review != $r) | .review] | unique | length' <<<"$LEDGER"; }
+          # 回数：stopped・requested でない行の、異なるレビューの数（$1 のレビューは除く）
+          ledger_rounds() { jq --arg r "${1:-}" '[.[] | select(.state != "stopped" and .state != "requested" and .review != $r) | .review] | unique | length' <<<"$LEDGER"; }
+
+          # 2回目を頼んだ行（state が requested）。無ければ空
+          ledger_requested() { jq -c '[.[] | select(.state == "requested")][0] // empty' <<<"$LEDGER"; }
+
+          # $1 のレビューの行を消す（2回目を頼んだ行を、届いたレビューの行に置き換えるとき）
+          ledger_del() {
+            ledger_load || return $?
+            LEDGER=$(jq -c --arg r "$1" 'map(select(.review != $r))' <<<"$LEDGER")
+            ledger_write
+          }
+
+          # スマホに知らせる（NTFY_TOPIC があるときだけ。中身はリポジトリ名・PR の番号・状態だけ）。失敗しても止めない
+          notify() { # $1 状態の短い言葉 $2 補足（1行）
+            [ -n "${NTFY_TOPIC:-}" ] || { echo "知らせ：NTFY_TOPIC が無いので送らない（$1）"; return 0; }
+            local body
+            body=$(jq -nc --arg t "$NTFY_TOPIC" --arg title "重点レビュー：$1" \
+              --arg m "${REPO#*/} PR #$PR　${2:-}" --arg c "https://github.com/$REPO/pull/$PR" \
+              '{topic: $t, title: $title, message: $m, click: $c, tags: ["memo"]}')
+            curl -fsS -m 20 -H 'Content-Type: application/json' -d "$body" https://ntfy.sh/ >/dev/null \
+              && echo "知らせた：$1" || echo "::warning::知らせを送れなかった（$1）"
+          }
 
           # $1 の JSON（review を含む）を、同じレビューの行に重ねて書く
           ledger_set() {
             ledger_load || return $?
             LEDGER=$(jq -c --argjson e "$1" \
               '(map(select(.review == $e.review))[0] // {}) as $o | map(select(.review != $e.review)) + [$o * $e + {updated: (now | todate)}]' <<<"$LEDGER")
+            ledger_write
+          }
+
+          # 今の LEDGER を台帳のコメントに書く（無ければ作る）
+          ledger_write() {
             local body
             body=$(printf '%s\n## 重点レビューの台帳\n\n自動で書き換える（`.github/workflows/deep-review-fix.yml`）。手で直すときも、下の JSON の形を崩さない。回数は、state が stopped でない行の、異なる review の数（上限2）。\n\n```json\n%s\n```\n' \
               "$LEDGER_HEAD" "$(jq . <<<"$LEDGER")")
@@ -93,7 +147,13 @@ jobs:
 
           # 本文の全体の「@」にゼロ幅の空白を挟む（ほかの AI やワークフローを呼ばない）
           nozw() { sed -E 's/@([A-Za-z0-9_-])/@\xE2\x80\x8B\1/g'; }
-          pr_comment() { gh api "repos/$REPO/issues/$PR/comments" -f body="$(printf '%s' "$1" | nozw)" >/dev/null; }
+          # 止めたときのコメント（<!-- deep-review:stopped で始まる物）は、スマホにも知らせる
+          pr_comment() {
+            gh api "repos/$REPO/issues/$PR/comments" -f body="$(printf '%s' "$1" | nozw)" >/dev/null
+            case "$1" in
+              '<!-- deep-review:stopped'*) notify "止まりました" "$(sed -n 2p <<<"$1" | sed 's/^ *//' | cut -c1-80)" ;;
+            esac
+          }
 
           # 対応のコメント。$1 回目 $2 レビュー $3 対象コミット $4 直したコミット（空なら変更なし）$5 状態 $6 まとめ
           respond() {
@@ -114,14 +174,21 @@ jobs:
 
           $6
           $last"
+            if [ "$5" = needs-human ]; then notify "人の判断が要る" "${1}回目の直しで止まりました"
+            elif [ "$1" -ge 2 ]; then notify "承認待ち" "2回の往復が終わりました"
+            fi
           }
           DEEP_REVIEW_LIB
 
       - name: 判定する（AI を使わない）
         id: judge
         env:
+          EVENT: ${{ github.event_name }}
           COMMENT_BODY: ${{ github.event.comment.body }}
           COMMENT_USER_ID: ${{ github.event.comment.user.id }}
+          BOT_REVIEW_ID: ${{ github.event.review.id }}
+          BOT_REVIEW_COMMIT: ${{ github.event.review.commit_id }}
+          BOT_REVIEW_USER: ${{ github.event.review.user.login }}
         run: |
           set -euo pipefail
           # shellcheck source=/dev/null
@@ -130,22 +197,49 @@ jobs:
           done_() { echo "止める：$1"; out action none; exit 0; }
           out action none
 
-          first=$(head -n1 <<<"$COMMENT_BODY" | tr -d '\r')
-          re='^<!-- deep-review:done review=([0-9]+) commit=([0-9a-f]{40}) -->$'
-          if [[ ! "$first" =~ $re ]]; then done_ "印の形が違う：$first"; fi
-          REVIEW=${BASH_REMATCH[1]}
-          MCOMMIT=${BASH_REMATCH[2]}
-          out review "$REVIEW"
-          out mcommit "$MCOMMIT"
+          if [ "$EVENT" = pull_request_review ]; then
+            # ---- 2回目（自動）：Codex のボットのレビュー ----
+            [ "$BOT_REVIEW_USER" = "$CODEX_BOT" ] || done_ "Codex のボットのレビューでない"
+            REVIEW=$BOT_REVIEW_ID
+            MCOMMIT=$BOT_REVIEW_COMMIT
+            ledger_load || done_ "台帳が読めない（ふつうの PR か、壊れている）"
+            req=$(ledger_requested)
+            if [ -n "$req" ]; then
+              [ "$(jq -r .commit <<<"$req")" = "$MCOMMIT" ] || done_ "頼んだ版（$(jq -r .commit <<<"$req" | cut -c1-7)）と違う版へのレビュー"
+              out review "$REVIEW"
+              out mcommit "$MCOMMIT"
+              # 頼んだ行を消し、このレビューの行として下で書き直す
+              ledger_del "$(jq -r .review <<<"$req")"
+            elif ledger_get "$REVIEW" | jq -e '.state == "stopped" and .retry == "可"' >/dev/null 2>&1; then
+              # 前に途中で失敗したこのレビュー（Actions の画面で実行をやり直したとき）
+              out review "$REVIEW"
+              out mcommit "$MCOMMIT"
+            else
+              done_ "2回目を頼んでいない（ふつうの Codex のレビュー）"
+            fi
+          else
+            first=$(head -n1 <<<"$COMMENT_BODY" | tr -d '\r')
+            re='^<!-- deep-review:done review=([0-9]+) commit=([0-9a-f]{40}) -->$'
+            if [[ ! "$first" =~ $re ]]; then done_ "印の形が違う：$first"; fi
+            REVIEW=${BASH_REMATCH[1]}
+            MCOMMIT=${BASH_REMATCH[2]}
+            out review "$REVIEW"
+            out mcommit "$MCOMMIT"
 
-          # ---- A. 満たすべき条件（1・4 が外れたときは台帳に書かない） ----
-          # 1. 印を書いた人が持ち主
-          [ "$COMMENT_USER_ID" = "$OWNER_ID" ] || done_ "印を書いた人（$COMMENT_USER_ID）が持ち主（$OWNER_ID）でない"
-          # 4. レビューが実在し、持ち主の物で、「重点レビュー」があり、コミットが印と同じ
-          rv=$(gh api "repos/$REPO/pulls/$PR/reviews/$REVIEW" 2>/dev/null) || done_ "レビュー $REVIEW がこの PR に無い"
-          [ "$(jq -r .user.id <<<"$rv")" = "$OWNER_ID" ] || done_ "レビューの投稿者が持ち主でない"
-          jq -r .body <<<"$rv" | grep -q '重点レビュー' || done_ "レビューの本文に「重点レビュー」が無い"
-          [ "$(jq -r .commit_id <<<"$rv")" = "$MCOMMIT" ] || done_ "レビューのコミットと印のコミットが違う"
+            # ---- A. 満たすべき条件（1・4 が外れたときは台帳に書かない） ----
+            # 1. 印を書いた人が持ち主
+            [ "$COMMENT_USER_ID" = "$OWNER_ID" ] || done_ "印を書いた人（$COMMENT_USER_ID）が持ち主（$OWNER_ID）でない"
+            # 4. レビューが実在し、持ち主の物で、「重点レビュー」があり、コミットが印と同じ
+            rv=$(gh api "repos/$REPO/pulls/$PR/reviews/$REVIEW" 2>/dev/null) || done_ "レビュー $REVIEW がこの PR に無い"
+            [ "$(jq -r .user.id <<<"$rv")" = "$OWNER_ID" ] || done_ "レビューの投稿者が持ち主でない"
+            jq -r .body <<<"$rv" | grep -q '重点レビュー' || done_ "レビューの本文に「重点レビュー」が無い"
+            [ "$(jq -r .commit_id <<<"$rv")" = "$MCOMMIT" ] || done_ "レビューのコミットと印のコミットが違う"
+            # 2回目を頼んで待っている間に、人がチャットで頼んだ：頼んだ行は消して、人の印を優先する
+            if ledger_load; then
+              req=$(ledger_requested)
+              if [ -n "$req" ]; then ledger_del "$(jq -r .review <<<"$req")"; fi
+            fi
+          fi
 
           if ! ledger_load; then
             pr_comment "<!-- deep-review:stopped review=$REVIEW -->
@@ -333,6 +427,8 @@ jobs:
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # 2回目は Codex のボットのレビューで動くので、そのボットを許す（許さないと「人でない者が始めた」で断られる）
+          allowed_bots: ${{ vars.CODEX_BOT || 'chatgpt-codex-connector[bot]' }}
           claude_args: '--permission-mode acceptEdits --allowedTools "Read,Edit,Write,Glob,Grep" --max-turns 60'
           prompt: |
             あなたは PR #${{ env.PR }} の設計文書の作者です。この PR は重点レビュー（レベル3）の対象で、Codex のレビューが付きました（${{ steps.judge.outputs.round }}回目／上限2回）。今日は ${{ steps.judge.outputs.today }}（日本時間）。
@@ -351,7 +447,7 @@ jobs:
             2. P0・P1・「必須」だけを直す。それ以外は直さない。
             3. 設計判断で意見が分かれる物、どちらが正しいか決められない物、人の決定（承認済みの決めごと）を変える物は、直さずに「判断が要る」にする。両案と理由を短く書く。
             4. 1つでも直したときだけ、文書の「レビュー対応」の節（無ければ末尾に作る）に、この回の見出し（何回目、日付、対象のコミット、レビューの ID）と、指摘ごとの対応の表を書き足す。直した物が1つも無いとき（指摘が無い、直さなかった・判断が要る物だけ）は、文書を変えない（記録は対応のコメントに残る）。
-            5. 上のファイル以外を作る・変える・消すことはしない（`.deep-review/result.json` だけは例外）。コミット・プッシュ・コメントはしない。
+            5. 上のファイル以外を作る・変える・消すことはしない（`.deep-review/result.json` だけは例外）。計画の中で「スキル・ワークフロー・CLAUDE.md などを直す」と書いてあっても、それは承認の後の別の PR で行う物なので、ここでは計画の文書の書き方を直すだけにする。指摘が他のファイルの変更を求めていても、計画の文書に「どう直すか」を書くことで対応する。コミット・プッシュ・コメントはしない。
             6. 最後に `.deep-review/result.json` を、次の形の JSON で書く：
                {"summary": "全体のまとめ（2〜4行。Markdown 可）",
                 "items": [{"id": "P1-1 など", "result": "直した｜直さなかった｜判断が要る｜残り", "note": "1行"}]}
@@ -359,6 +455,7 @@ jobs:
                指摘が1つも無いときは items を空にする。
 
       - name: 反映する（AI を使わない）
+        id: reflect
         if: steps.judge.outputs.action == 'fix' && steps.materials.outputs.ok == 'true'
         env:
           REVIEW: ${{ steps.judge.outputs.review }}
@@ -396,7 +493,33 @@ jobs:
 
           $table"
 
-          # 1. 範囲の確認
+          # 1. 範囲の確認。範囲の外の変更（PR で変えていない・設計文書の外・新しい・消した）は捨てて、範囲の中だけを残す
+          inscope() {
+            local f=$1 p
+            grep -qxF "$f" <<<"$PR_FILES" || return 1
+            for p in $PATHS; do
+              # shellcheck disable=SC2053
+              if [[ "$f" == $p ]]; then return 0; fi
+            done
+            return 1
+          }
+          dropped=""
+          while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            st=${line:0:2}
+            f=${line:3}
+            if [ "$st" = ' M' ] && inscope "$f"; then continue; fi
+            case "$st" in
+              '??') rm -f -- "$f" ;;
+              *) git checkout -q HEAD -- "$f" 2>/dev/null || rm -f -- "$f" ;;
+            esac
+            dropped="$dropped $f"
+          done < <(git -c core.quotePath=false status --porcelain --untracked-files=all)
+          if [ -n "$dropped" ]; then
+            body="$body
+
+          （範囲の外の変更は捨てました：\`${dropped# }\`。計画の文書の直しだけを反映しています）"
+          fi
           changed=$(git -c core.quotePath=false status --porcelain --untracked-files=all)
           if [ -n "$changed" ]; then
             bad=$(grep -v '^ M ' <<<"$changed" || true)
@@ -445,7 +568,52 @@ jobs:
           # 4. 対応のコメント → 台帳
           respond "$ROUND" "$REVIEW" "$HEAD_SHA" "$fix" "$final" "$body"
           ledger_set "$(jq -nc --arg r "$REVIEW" --arg s "$final" '{review: $r, state: $s}')"
+          echo "final=$final" >>"$GITHUB_OUTPUT"
+          echo "newhead=${fix:-$HEAD_SHA}" >>"$GITHUB_OUTPUT"
           echo "終わり：$final ${fix:0:7}"
+
+      - name: 2回目を Codex に頼む（1回目の直しが終わったとき）
+        id: request
+        if: >-
+          steps.judge.outputs.action == 'fix' &&
+          steps.judge.outputs.round == '1' &&
+          (steps.reflect.outputs.final == 'done' || steps.reflect.outputs.final == 'no-change')
+        env:
+          NEWHEAD: ${{ steps.reflect.outputs.newhead }}
+          # Codex は、ボット（github-actions）の書いた「@codex review」を無視する（2026-12-15 に確かめた）。人のトークンで書く
+          PAT: ${{ secrets.AI_PUSH_TOKEN }}
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          source "$RUNNER_TEMP/deep-review-lib.sh"
+          echo "requested=no" >>"$GITHUB_OUTPUT"
+          if [ -z "$PAT" ]; then
+            pr_comment "<!-- deep-review:stopped review=request-2 -->
+          2回目を Codex に自動で頼めませんでした：シークレット AI_PUSH_TOKEN がありません。Codex のチャットで2回目を頼んでください。"
+            exit 0
+          fi
+          # 頼む直前にもう一度：PR がそのままか（下書き・review:skip・人の確認待ちが無い・先端が直した版）
+          pr=$(gh api "repos/$REPO/pulls/$PR")
+          labels=$(jq -r '.labels[].name' <<<"$pr")
+          if [ "$(jq -r .state <<<"$pr")" != open ] || [ "$(jq -r .draft <<<"$pr")" != true ] \
+            || ! grep -qx 'review:skip' <<<"$labels" || grep -qx "$HUMAN_LABEL" <<<"$labels" \
+            || [ "$(jq -r .head.sha <<<"$pr")" != "$NEWHEAD" ]; then
+            pr_comment "<!-- deep-review:stopped review=request-2 -->
+          2回目を Codex に自動で頼むのをやめました：1回目の直しの後に、PR の状態（下書き・ラベル・先端の版）が変わりました。人が確かめてください。"
+            exit 0
+          fi
+          now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          cid=$(GH_TOKEN="$PAT" gh api "repos/$REPO/issues/$PR/comments" --jq .id -f body="@codex review
+          重点レビュー（レベル3）の2回目です。対象のコミットは ${NEWHEAD} です。AGENTS.md の「設計文書のレビューの観点」で、docs/plans/ の設計文書を見てください。1回目の指摘への対応は、PR の「重点レビューの対応（1回目・自動）」のコメントにあります。すべて日本語で書き、指摘は P0・P1・必須を分け、行ごとの指摘にしてください。ファイルは変えないでください。")
+          ledger_set "$(jq -nc --arg c "$NEWHEAD" --arg at "$now" --arg cid "$cid" \
+            '{review: "request-2", round: 2, by: "auto", state: "requested", commit: $c, requested_at: $at, request_comment: $cid}')"
+          {
+            echo "requested=yes"
+            echo "requested_at=$now"
+            echo "request_comment=$cid"
+            echo "request_commit=$NEWHEAD"
+          } >>"$GITHUB_OUTPUT"
+          echo "2回目を頼んだ：コメント $cid、版 ${NEWHEAD:0:7}"
 
       - name: 失敗したときの記録
         if: failure() && steps.judge.outputs.review != ''
@@ -462,8 +630,86 @@ jobs:
           if [ "$(jq -r .state <<<"$row")" = running ] && [ "$(jq -r .run <<<"$row")" = "$RUN_ID" ]; then
             ledger_set "$(jq -nc --arg r "$REVIEW" '{review: $r, state: "stopped", reason: "transient", retry: "可"}')"
             pr_comment "<!-- deep-review:stopped review=$REVIEW -->
-          重点レビューの自動の対応が、プッシュの前に失敗しました（実行 $RUN_ID）。PR は変わっていません。同じ印を出し直せば、もう一度動きます。"
+          重点レビューの自動の対応が、プッシュの前に失敗しました（実行 $RUN_ID）。PR は変わっていません。1回目なら同じ印を出し直すと、2回目（Codex のボットのレビュー）なら Actions の画面でこの実行をやり直すと、もう一度動きます。"
           elif [ "$(jq -r .state <<<"$row")" = pushed ]; then
             pr_comment "<!-- deep-review:stopped review=$REVIEW -->
           重点レビューの直しはプッシュしましたが、記録の途中で失敗しました（実行 $RUN_ID）。同じ印を出し直せば、記録だけが直ります。"
+          else
+            notify "止まりました" "自動の対応が途中で失敗しました（実行 $RUN_ID）"
           fi
+
+  wait-codex:
+    # 2回目を頼んだ後、Codex の返事を最長15分待つ。
+    #   - Codex のレビューが付いた → 何もしない（fix のジョブが、そのレビューで動いて直す）
+    #   - 「大きな問題なし」のコメントか 👍 だけが返った → 2回目を「変更なし」で締め、承認待ちを知らせる
+    #   - 返事が無い → 頼んだ行を止めて、知らせる
+    # fix とは別の並び（concurrency）にする（Codex のレビューで動く fix を待たせない・取り消さない）
+    needs: fix
+    if: needs.fix.outputs.requested == 'yes'
+    concurrency:
+      group: deep-review-wait-${{ github.event.issue.number || github.event.pull_request.number }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.issue.number || github.event.pull_request.number }}
+      OWNER_ID: ${{ github.repository_owner_id }}
+      CODEX_BOT: ${{ vars.CODEX_BOT || 'chatgpt-codex-connector[bot]' }}
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+      REQ_AT: ${{ needs.fix.outputs.requested_at }}
+      REQ_COMMENT: ${{ needs.fix.outputs.request_comment }}
+      REQ_COMMIT: ${{ needs.fix.outputs.request_commit }}
+    steps:
+      - name: 道具を用意する
+        run: |
+          # fix のジョブと同じ道具（ジョブをまたいで渡せないので、ワークフローの中の文を写す）
+          curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw" \
+            "https://api.github.com/repos/$REPO/contents/.github/workflows/deep-review-fix.yml?ref=$GITHUB_SHA" \
+            | awk '/<<.DEEP_REVIEW_LIB.$/{f=1;next} /^ *DEEP_REVIEW_LIB$/{f=0} f' | sed 's/^          //' >"$RUNNER_TEMP/deep-review-lib.sh"
+          grep -q '^ledger_load()' "$RUNNER_TEMP/deep-review-lib.sh"
+
+      - name: Codex の返事を待つ
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          source "$RUNNER_TEMP/deep-review-lib.sh"
+          for i in $(seq 1 30); do
+            sleep 30
+            # 頼んだ行が無くなった（fix が動いた・人が引き継いだ）→ 終わり
+            ledger_load || exit 0
+            req=$(ledger_requested)
+            if [ -z "$req" ] || [ "$(jq -r .request_comment <<<"$req")" != "$REQ_COMMENT" ]; then echo "頼んだ行が片付いた"; exit 0; fi
+            # Codex のレビューが付いた → fix に任せる
+            n=$(gh api "repos/$REPO/pulls/$PR/reviews?per_page=100" --paginate \
+              --jq "[.[] | select(.user.login == \"$CODEX_BOT\" and .submitted_at >= \"$REQ_AT\")] | length" | jq -s add)
+            if [ "${n:-0}" -gt 0 ]; then echo "Codex のレビューが付いた（fix が直す）"; exit 0; fi
+            # 「大きな問題なし」のコメントか 👍 だけが返った
+            # 見分け方：決まり文句（Didn't find any major issues）か、Codex の状態の印（頼んだ版で指摘なし・完了）
+            ok=$(gh api "repos/$REPO/issues/$PR/comments?per_page=100" --paginate \
+              --jq "[.[] | select(.user.login == \"$CODEX_BOT\" and (.created_at >= \"$REQ_AT\" or .updated_at >= \"$REQ_AT\")) | .body
+                | select(test(\"major issues|大きな問題\"; \"i\") or (contains(\"\\\"commit_sha\\\":\\\"$REQ_COMMIT\\\"\") and contains(\"\\\"has_any_findings\\\":false\") and contains(\"\\\"status\\\":\\\"completed\\\"\")))] | length" | jq -s add)
+            up=$(gh api "repos/$REPO/issues/comments/$REQ_COMMENT/reactions" \
+              --jq "[.[] | select(.user.login == \"$CODEX_BOT\" and .content == \"+1\")] | length")
+            if [ "${ok:-0}" -gt 0 ] || [ "${up:-0}" -gt 0 ]; then
+              # 念のため、レビューが無いことをもう一度確かめてから締める
+              sleep 20
+              n=$(gh api "repos/$REPO/pulls/$PR/reviews?per_page=100" --paginate \
+                --jq "[.[] | select(.user.login == \"$CODEX_BOT\" and .submitted_at >= \"$REQ_AT\")] | length" | jq -s add)
+              if [ "${n:-0}" -gt 0 ]; then echo "Codex のレビューが付いた（fix が直す）"; exit 0; fi
+              ledger_del request-2
+              ledger_set "$(jq -nc --arg c "$REQ_COMMIT" '{review: "codex-ok-2", commit: $c, round: 2, by: "auto", state: "no-change", reason: null, retry: null}')"
+              respond 2 "（Codex のボット）" "$REQ_COMMIT" "" no-change "Codex の2回目は「大きな問題なし」でした（行ごとの指摘なし）。文書は変えていません。"
+              exit 0
+            fi
+            echo "待っている（$i/30）"
+          done
+          # 頼んだ行は requested のまま残す（後から Codex のレビューが付けば、fix が直す）
+          ledger_set "$(jq -nc '{review: "request-2", late: true}')"
+          pr_comment "<!-- deep-review:stopped review=request-2 -->
+          Codex に2回目を頼んでから15分たっても、返事がありませんでした。後から Codex のレビューが付けば、自動で直します。急ぐときは、PR の会話に人が「@codex review」と書いてください（PR の版が変わっていなければ、付いたレビューを自動で直します）。"
