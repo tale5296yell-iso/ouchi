@@ -1,0 +1,154 @@
+# AI レビューの入口（dev-kit のひな形）
+#
+# PR が「レビュー待ち」になったときに1回だけ、変更の大きさを見て、レビューを回すかを決める。
+#   文書だけ・小さい変更 → 回さない（CI だけ）
+#   ふつうの変更           → Codex だけ
+#   大きい・危ない所       → Codex と Claude
+# 判定に AI は使わない。人はラベル「review:full」「review:skip」で上書きできる。
+# 下書き（draft）の PR では何も回らない。
+#
+# 要る物：シークレット CLAUDE_CODE_OAUTH_TOKEN（`claude setup-token` で作る。MAX の枠で動く）、
+#         Claude の GitHub アプリ（https://github.com/apps/claude）、Codex の GitHub アプリ、
+#         シークレット AI_PUSH_TOKEN（人の fine-grained PAT。Codex はボットの「@codex review」を無視するので、人として呼ぶのに使う）。
+# 変えられる値（リポジトリの Variables）：AI_REVIEW_SMALL_LINES（既定 30）
+# 危ない所の一覧：.github/ai-review-paths.txt（1行に1つ、bash のパターン）
+
+name: AI レビュー
+
+on:
+  pull_request:
+    types: [opened, ready_for_review, reopened]
+
+concurrency:
+  group: ai-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: レビューを回すか決める
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      level: ${{ steps.decide.outputs.level }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SMALL: ${{ vars.AI_REVIEW_SMALL_LINES || '30' }}
+        run: |
+          set -euo pipefail
+          labels=$(gh pr view "$PR" --json labels --jq '.labels[].name')
+          if grep -qx 'review:skip' <<<"$labels"; then echo "level=skip" >>"$GITHUB_OUTPUT"; echo "ラベルで skip"; exit 0; fi
+          if grep -qx 'review:full' <<<"$labels"; then echo "level=full" >>"$GITHUB_OUTPUT"; echo "ラベルで full"; exit 0; fi
+
+          files=$(gh pr view "$PR" --json files --jq '.files[].path')
+          lines=$(gh pr view "$PR" --json additions,deletions --jq '.additions + .deletions')
+
+          risky=no
+          if [ -f .github/ai-review-paths.txt ]; then
+            while IFS= read -r f; do
+              while IFS= read -r p; do
+                p=${p%$'\r'}  # Windows で書いた CRLF の行末を落とす
+                case "$p" in ''|'#'*) continue ;; esac
+                # shellcheck disable=SC2053
+                if [[ "$f" == $p ]]; then risky=yes; echo "危ない所：$f（$p）"; fi
+              done < .github/ai-review-paths.txt
+            done <<<"$files"
+          fi
+
+          docs_only=yes
+          while IFS= read -r f; do
+            case "$f" in *.md|docs/*) ;; *) docs_only=no ;; esac
+          done <<<"$files"
+
+          if [ "$risky" = yes ]; then level=full
+          elif [ "$docs_only" = yes ]; then level=skip
+          elif [ "$lines" -lt "$SMALL" ]; then level=skip
+          else level=codex
+          fi
+          echo "変えた行：$lines、文書だけ：$docs_only、危ない所：$risky → $level"
+          echo "level=$level" >>"$GITHUB_OUTPUT"
+
+  codex:
+    name: Codex にレビューを頼む
+    needs: gate
+    if: needs.gate.outputs.level == 'codex' || needs.gate.outputs.level == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      # Codex は、ボット（github-actions）が書いた「@codex review」を無視する（2026-12-15、quiz-rpg で確かめた）。
+      # だから人のトークン（シークレット AI_PUSH_TOKEN。リポジトリを絞った fine-grained PAT）で書く。
+      # 無ければ、人が自分で書くように頼むコメントを残す。
+      - env:
+          GH_TOKEN: ${{ secrets.AI_PUSH_TOKEN || github.token }}
+          HAS_PAT: ${{ secrets.AI_PUSH_TOKEN != '' }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$HAS_PAT" = true ]; then
+            gh pr comment "$PR" --repo "$REPO" --body "@codex review
+          日本語で、P0・P1 の指摘だけを書いてください。"
+          else
+            echo "::warning::AI_PUSH_TOKEN が無いので、Codex を呼べません"
+            gh pr comment "$PR" --repo "$REPO" --body "シークレット AI_PUSH_TOKEN が無いので、Codex を呼べませんでした（Codex はボットの呼びかけに応じない）。人が「@&#8203;codex review」と書いてください。"
+          fi
+
+  claude:
+    name: Claude のレビュー
+    needs: gate
+    if: needs.gate.outputs.level == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      id-token: write
+    outputs:
+      found: ${{ steps.count.outputs.found }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          plugin_marketplaces: "https://github.com/anthropics/claude-plugins-official.git"
+          plugins: "code-review@claude-plugins-official"
+          prompt: "/code-review:code-review --comment ${{ github.repository }}/pull/${{ github.event.pull_request.number }}"
+          # 何も言わないと、まとめのコメントが英語の決まり文句になる（2026-12-15、quiz-rpg で確かめた）
+          claude_args: '--allowedTools "mcp__github_inline_comment__create_inline_comment" --max-turns 30 --append-system-prompt "PR に書くコメント（行ごとの指摘とまとめ）は、すべて日本語で書く。英語でよいのはコード・ファイル名・固有名詞だけ。指摘がなければ「指摘なし（バグと CLAUDE.md・AGENTS.md の決まりを確かめた）」と書く。"'
+      # 行ごとの指摘が1つも無ければ、直す役を動かさない（往復の回数を無駄に使わない）
+      - id: count
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          n=$(gh api "repos/$REPO/pulls/$PR/comments" --paginate --jq '.[] | select(.user.login == "claude[bot]") | .id' | wc -l)
+          echo "Claude の行ごとの指摘：$n"
+          if [ "$n" -gt 0 ]; then echo "found=yes" >>"$GITHUB_OUTPUT"; else echo "found=no" >>"$GITHUB_OUTPUT"; fi
+
+  claude-fix:
+    name: Claude の指摘を直す
+    needs: claude
+    if: needs.claude.outputs.found == 'yes'
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+    uses: ./.github/workflows/ai-fix.yml
+    with:
+      pr: ${{ github.event.pull_request.number }}
+    secrets: inherit
