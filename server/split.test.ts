@@ -116,6 +116,19 @@ describe('この回以降', () => {
     expect(db.prepare('SELECT count(*) AS n FROM event_exceptions').get()).toEqual({ n: 0 })
   })
 
+  it('繰り返しを外すと、分割点の回の変更も確かめの対象になる', async () => {
+    const { env, admin } = await family()
+    const ev = await pickup(env, admin)
+    const key = START + 2 * WEEK
+    await api(env, admin, `/events/${ev.id}/occurrences/${key}`, 'PUT', {
+      version: 1,
+      title: '送迎（発表会）',
+    })
+    const res = await split(env, admin, ev.id, { version: 2, key, rrule: null })
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ affected: [key] })
+  })
+
   it('回数で終わる規則は、残りの回数を引き継ぐ', async () => {
     const { env, admin } = await family()
     const ev = await pickup(env, admin, 'FREQ=WEEKLY;COUNT=4')

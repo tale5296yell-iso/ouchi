@@ -488,7 +488,17 @@ export function EventForm({
                 className="min-h-11 self-start rounded-xl border border-ink/20 bg-white px-4 font-bold"
                 onClick={() => {
                   const latest = status.latest as DetailedEvent
-                  setDraft(draftOf(latest, day))
+                  // この回以降のときは、最新の内容でも選んだ回の日時に合わせる（系列の初日に戻さない）
+                  const key = event?.occurrenceKey
+                  const base =
+                    split && typeof key === 'number'
+                      ? {
+                          ...latest,
+                          startAt: key,
+                          endAt: key + (latest.endAt - latest.startAt),
+                        }
+                      : latest
+                  setDraft(draftOf(base, day))
                   setVersion(latest.version)
                   setStatus({ kind: 'idle' })
                 }}
