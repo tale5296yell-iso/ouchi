@@ -225,3 +225,31 @@ export function lastEnd(rule: Rule, dtstart: number, duration: number): number |
   }
   return last + duration
 }
+
+/** 規則の文字列の終わり（UNTIL・COUNT）を取り替える。until は YYYYMMDD、count は回数（どちらも無ければ終わり無し） */
+export function withEnd(rule: string, end: { until?: string; count?: number }): string {
+  const body = rule
+    .split(';')
+    .filter((p) => !p.startsWith('UNTIL=') && !p.startsWith('COUNT='))
+    .join(';')
+  if (end.until) return `${body};UNTIL=${end.until}`
+  if (end.count) return `${body};COUNT=${end.count}`
+  return body
+}
+
+/** 日本時間の日付（YYYYMMDD） */
+export function jstYmd(t: number): string {
+  const dt = new Date((t + JST) * 1000)
+  return `${dt.getUTCFullYear()}${String(dt.getUTCMonth() + 1).padStart(2, '0')}${String(dt.getUTCDate()).padStart(2, '0')}`
+}
+
+/** key より前に始まる回の数 */
+export function countBefore(rule: Rule, dtstart: number, key: number): number {
+  let n = 0
+  for (const s of starts(rule, dtstart)) {
+    if (s >= key) break
+    if (rule.count !== undefined && n >= rule.count) break
+    n++
+  }
+  return n
+}

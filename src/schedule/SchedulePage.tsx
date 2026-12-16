@@ -39,7 +39,7 @@ type Data =
 
 type View =
   | { kind: 'month' }
-  | { kind: 'form'; event?: DetailedEvent; mode?: 'event' | 'occurrence' }
+  | { kind: 'form'; event?: DetailedEvent; mode?: 'event' | 'occurrence' | 'split' }
   | { kind: 'scope'; event: DetailedEvent }
   | { kind: 'detail'; event: DetailedEvent }
 
@@ -153,6 +153,35 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
           className="min-h-12 rounded-xl bg-schedule-strong font-bold text-white"
         >
           この回だけ（{dayLabel(ymdOf(e.startAt))}）
+        </button>
+        <button
+          type="button"
+          onClick={async () => {
+            try {
+              // この回以降：繰り返しの中身に、この回の時刻と識別子を入れて開く。最初の回なら「すべて」と同じ
+              const r = await api<{ event: DetailedEvent }>(`/events/${e.id}`)
+              setView(
+                e.occurrenceKey === r.event.startAt
+                  ? { kind: 'form', event: r.event }
+                  : {
+                      kind: 'form',
+                      mode: 'split',
+                      event: {
+                        ...r.event,
+                        startAt: e.startAt,
+                        endAt: e.endAt,
+                        occurrenceKey: e.occurrenceKey,
+                      },
+                    },
+              )
+            } catch {
+              setView({ kind: 'month' })
+              setReload((n) => n + 1)
+            }
+          }}
+          className="min-h-12 rounded-xl border border-ink/20 font-bold"
+        >
+          この回以降
         </button>
         <button
           type="button"

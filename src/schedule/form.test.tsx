@@ -479,3 +479,90 @@ describe('繰り返し', () => {
     expect(screen.getByRole('button', { name: 'すべての回を消す' })).toBeInTheDocument()
   })
 })
+
+describe('この回以降', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  })
+
+  const occ = mine({ rrule: 'FREQ=MONTHLY;BYDAY=3SA', occurrenceKey: S + 14 * 3600 })
+  const base = mine({
+    rrule: 'FREQ=MONTHLY;BYDAY=3SA',
+    occurrenceKey: null,
+    startAt: S - 28 * 86400 + 14 * 3600,
+    endAt: S - 28 * 86400 + 15 * 3600,
+  })
+
+  it('この回の時刻で開き、分割の API に回の識別子を付けて送る', async () => {
+    const user = userEvent.setup()
+    const calls = serve(
+      {
+        'GET /api/events/e1': () => Response.json({ event: base }),
+        'POST /api/events/e1/split': () => Response.json({ event: occ }, { status: 201 }),
+      },
+      [occ],
+    )
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(await screen.findByRole('button', { name: /スイミング/ }))
+    await user.click(screen.getByRole('button', { name: 'この回以降' }))
+    expect(await screen.findByRole('heading', { name: 'この回以降を変える' })).toBeInTheDocument()
+    expect(screen.getByLabelText('始まりの日')).toHaveValue('2026-12-19')
+    expect(screen.queryByRole('button', { name: /消す/ })).not.toBeInTheDocument()
+    await user.clear(screen.getByLabelText('始まりの時刻'))
+    await user.type(screen.getByLabelText('始まりの時刻'), '15:00')
+    await user.clear(screen.getByLabelText('終わりの時刻'))
+    await user.type(screen.getByLabelText('終わりの時刻'), '16:00')
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    await screen.findByRole('heading', { name: '2026年12月' })
+    expect(calls.find((c) => c.key === 'POST /api/events/e1/split')?.body).toMatchObject({
+      version: 1,
+      key: S + 14 * 3600,
+      startAt: S + 15 * 3600,
+      rrule: 'FREQ=MONTHLY;BYDAY=3SA',
+      confirm: false,
+    })
+  })
+
+  it('当てはまらない回があれば、その日を示し、確かめてから送り直す', async () => {
+    const user = userEvent.setup()
+    let n = 0
+    const calls = serve(
+      {
+        'GET /api/events/e1': () => Response.json({ event: base }),
+        'POST /api/events/e1/split': () =>
+          ++n === 1
+            ? Response.json(
+                {
+                  error: { code: 'split_confirm', message: '' },
+                  affected: [S + 28 * 86400 + 14 * 3600],
+                },
+                { status: 409 },
+              )
+            : Response.json({ event: occ }, { status: 201 }),
+      },
+      [occ],
+    )
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(await screen.findByRole('button', { name: /スイミング/ }))
+    await user.click(screen.getByRole('button', { name: 'この回以降' }))
+    await user.click(await screen.findByRole('button', { name: '保存する' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('1月16日（土）')
+    await user.click(screen.getByRole('button', { name: '消して保存する' }))
+    await screen.findByRole('heading', { name: '2026年12月' })
+    const posts = calls.filter((c) => c.key === 'POST /api/events/e1/split')
+    expect(posts[1]?.body).toMatchObject({ confirm: true })
+  })
+
+  it('最初の回なら「すべての回」と同じ形で開く', async () => {
+    const user = userEvent.setup()
+    serve(
+      { 'GET /api/events/e1': () => Response.json({ event: { ...occ, occurrenceKey: null } }) },
+      [occ],
+    )
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(await screen.findByRole('button', { name: /スイミング/ }))
+    await user.click(screen.getByRole('button', { name: 'この回以降' }))
+    expect(await screen.findByRole('heading', { name: '予定を変える' })).toBeInTheDocument()
+  })
+})

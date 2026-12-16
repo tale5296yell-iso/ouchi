@@ -4,6 +4,7 @@ import { ApiError, api } from '@/lib/api'
 import {
   DAY,
   dateInput,
+  dayLabel,
   fromInputs,
   hhmm,
   parseDate,
@@ -39,7 +40,7 @@ type Props = {
    * occurrence：繰り返しの「この回だけ」を変える（event はその回。件名・場所・メモ・時刻だけ）。
    * 共有範囲・だれの予定か・繰り返し・車は、予定の全体で1つなので出さない
    */
-  mode?: 'event' | 'occurrence'
+  mode?: 'event' | 'occurrence' | 'split'
   onSaved: (e: { startAt: number }) => void
   onDeleted: () => void
   onCancel: () => void
@@ -181,6 +182,7 @@ type Status =
   | { kind: 'error'; message: string }
   | { kind: 'conflict'; latest: DetailedEvent | null }
   | { kind: 'car'; conflicts: CarView[] }
+  | { kind: 'split'; affected: number[] }
 
 const field = 'min-h-11 w-full rounded-xl border border-ink/20 bg-white px-3'
 
@@ -194,6 +196,8 @@ export function EventForm({
   onCancel,
 }: Props) {
   const once = mode === 'occurrence'
+  /** この回以降（event は繰り返しの中身に、この回の時刻と識別子を入れた物） */
+  const split = mode === 'split'
   const [draft, setDraft] = useState(() => draftOf(event, day))
   const [version, setVersion] = useState(event?.version)
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
@@ -203,7 +207,9 @@ export function EventForm({
 
   /** 失敗を、入力を残したまま知らせる */
   const fail = (e: unknown) => {
-    if (e instanceof ApiError && e.status === 409 && Array.isArray(e.data.conflicts)) {
+    if (e instanceof ApiError && e.status === 409 && Array.isArray(e.data.affected)) {
+      setStatus({ kind: 'split', affected: e.data.affected as number[] })
+    } else if (e instanceof ApiError && e.status === 409 && Array.isArray(e.data.conflicts)) {
       setStatus({ kind: 'car', conflicts: e.data.conflicts as CarView[] })
     } else if (e instanceof ApiError && e.status === 409) {
       setStatus({ kind: 'conflict', latest: (e.data.event as DetailedEvent | undefined) ?? null })
@@ -223,7 +229,7 @@ export function EventForm({
     }
   }
 
-  const save = async (d: Draft = draft) => {
+  const save = async (d: Draft = draft, confirm = false) => {
     const body = toBody(d)
     if (typeof body === 'string') {
       setStatus({ kind: 'error', message: body })
@@ -235,6 +241,14 @@ export function EventForm({
     }
     setStatus({ kind: 'saving' })
     try {
+      if (split && event) {
+        await api(`/events/${event.id}/split`, {
+          method: 'POST',
+          body: { ...body, version, key: event.occurrenceKey, confirm },
+        })
+        onSaved({ startAt: body.startAt as number })
+        return
+      }
       if (once && event) {
         await api(`/events/${event.id}/occurrences/${event.occurrenceKey}`, {
           method: 'PUT',
@@ -253,7 +267,7 @@ export function EventForm({
       const r = event
         ? await api<{ event: DetailedEvent }>(`/events/${event.id}`, {
             method: 'PATCH',
-            body: { ...body, version },
+            body: { ...body, version, confirm },
           })
         : await api<{ event: DetailedEvent }>('/events', { method: 'POST', body })
       onSaved(r.event)
@@ -293,7 +307,13 @@ export function EventForm({
       }}
     >
       <h2 className="text-xl text-schedule-strong">
-        {once ? 'この回を変える' : event ? '予定を変える' : '予定を追加'}
+        {once
+          ? 'この回を変える'
+          : split
+            ? 'この回以降を変える'
+            : event
+              ? '予定を変える'
+              : '予定を追加'}
       </h2>
 
       <label className="flex flex-col gap-1">
@@ -447,7 +467,7 @@ export function EventForm({
         </fieldset>
       )}
 
-      {!once && <CarSection draft={draft} setDraft={setDraft} />}
+      {!once && !split && <CarSection draft={draft} setDraft={setDraft} />}
 
       {status.kind === 'error' && (
         <p role="alert" className="rounded-xl bg-todo/10 p-3">
@@ -468,7 +488,17 @@ export function EventForm({
                 className="min-h-11 self-start rounded-xl border border-ink/20 bg-white px-4 font-bold"
                 onClick={() => {
                   const latest = status.latest as DetailedEvent
-                  setDraft(draftOf(latest, day))
+                  // この回以降のときは、最新の内容でも選んだ回の日時に合わせる（系列の初日に戻さない）
+                  const key = event?.occurrenceKey
+                  const base =
+                    split && typeof key === 'number'
+                      ? {
+                          ...latest,
+                          startAt: key,
+                          endAt: key + (latest.endAt - latest.startAt),
+                        }
+                      : latest
+                  setDraft(draftOf(base, day))
                   setVersion(latest.version)
                   setStatus({ kind: 'idle' })
                 }}
@@ -522,7 +552,7 @@ export function EventForm({
 
       <button
         type="submit"
-        disabled={status.kind === 'saving' || status.kind === 'conflict'}
+        disabled={status.kind === 'saving' || status.kind === 'conflict' || status.kind === 'split'}
         className="min-h-12 rounded-xl bg-schedule-strong font-bold text-white disabled:opacity-50"
       >
         {status.kind === 'saving' ? '保存しています…' : '保存する'}
@@ -535,7 +565,25 @@ export function EventForm({
         やめる
       </button>
 
+      {status.kind === 'split' && (
+        <div role="alert" className="flex flex-col gap-2 rounded-xl bg-kondate/10 p-3">
+          <p className="font-bold">新しい繰り返しに当てはまらない回があります</p>
+          <p className="text-sm">
+            次の回の「この回だけ」の変更・取消は、保存すると消えます：
+            {status.affected.map((k) => dayLabel(ymdOf(k))).join('、')}
+          </p>
+          <button
+            type="button"
+            className="min-h-11 self-start rounded-xl border border-ink/20 bg-white px-4 font-bold"
+            onClick={() => void save(draft, true)}
+          >
+            消して保存する
+          </button>
+        </div>
+      )}
+
       {event &&
+        !split &&
         (confirmDelete ? (
           <div className="flex flex-col gap-2 rounded-xl border border-todo/40 p-3">
             <p>
