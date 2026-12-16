@@ -1,183 +1,123 @@
-import { app } from './index'
-import {
-  APP,
-  cookieHeader,
-  cookiesOf,
-  googleReturns,
-  loginOnApp,
-  PREVIEW,
-  setup,
-  type TestEnv,
-} from './test/login'
+import { hashPassword, verifyPassword } from './auth/password'
+import { ADMIN, api, join, login, setup, setupFamily } from './test/login'
 
-/*
- * ログインの流れ（server/auth/routes.ts）。Google のトークンの窓口は fetch の差し替えで模す。
- */
-describe('ログイン', () => {
-  afterEach(() => vi.unstubAllGlobals())
+/* ID とパスワードのログイン（server/auth/routes.ts） */
 
-  it('Google へは openid・email・profile だけを求め、PKCE と state を付ける', async () => {
-    const { env } = setup()
-    const res = await app.request(`${APP}/api/auth/login`, {}, env)
-    const url = new URL(res.headers.get('location') ?? '')
-    expect(url.searchParams.get('scope')).toBe('openid email profile')
-    expect(url.searchParams.get('redirect_uri')).toBe(`${APP}/api/auth/callback`)
-    expect(url.searchParams.get('code_challenge_method')).toBe('S256')
-    expect(url.searchParams.get('state')).toBeTruthy()
-    expect(res.headers.getSetCookie().join()).toMatch(/__Host-ouchi_oauth=.*HttpOnly.*Secure/)
+describe('パスワードの保存', () => {
+  it('同じパスワードでも毎回ちがう形になり、照らせる', async () => {
+    const a = await hashPassword('secret-pass')
+    const b = await hashPassword('secret-pass')
+    expect(a).not.toBe(b)
+    expect(a.startsWith('pbkdf2$20000$')).toBe(true)
+    expect(await verifyPassword('secret-pass', a)).toBe(true)
+    expect(await verifyPassword('secret-pasS', a)).toBe(false)
+    expect(await verifyPassword('x', null)).toBe(false)
+  })
+})
+
+describe('最初の家族を作る', () => {
+  it('家族が無いときだけ作れ、作るとそのままログインした状態になる', async () => {
+    const { env, db } = setup()
+    expect(await (await api(env, '', '/auth/status')).json()).toEqual({ setupNeeded: true })
+    const admin = await setupFamily(env)
+    expect(admin).toMatch(/^__Host-ouchi_session=/)
+    expect(await (await api(env, '', '/auth/status')).json()).toEqual({ setupNeeded: false })
+
+    const me = await (await api(env, admin, '/me')).json()
+    expect(me).toMatchObject({
+      user: { loginId: 'iso', displayName: 'いそ' },
+      isAdmin: true,
+      member: { role: 'admin', family: { name: 'いその家' } },
+    })
+    // パスワードはハッシュだけ
+    const row = db.prepare('SELECT password_hash FROM users').get() as { password_hash: string }
+    expect(row.password_hash).not.toContain(ADMIN.password)
+
+    // 2回目は作れない（だれかが URL を見つけても、家族を作り直せない）
+    const again = await api(env, '', '/auth/setup', 'POST', {
+      ...ADMIN,
+      loginId: 'other',
+      familyName: 'よその家',
+    })
+    expect(again.status).toBe(409)
+    expect(db.prepare('SELECT count(*) AS n FROM users').get()).toEqual({ n: 1 })
   })
 
-  it('管理者のメールなら入れ、セッションの Cookie で /api/me が読める', async () => {
-    const { env, db } = setup()
-    const cb = await loginOnApp(env)
-    expect(cb.status).toBe(302)
-    expect(cb.headers.get('location')).toBe(`${APP}/`)
-    const set = cb.headers.getSetCookie().find((s) => s.startsWith('__Host-ouchi_session='))
+  it('ID・パスワード・名前の決まりに合わなければ断る', async () => {
+    const { env } = setup()
+    for (const patch of [{ loginId: 'a' }, { password: 'short' }, { color: '#000000' }]) {
+      const res = await api(env, '', '/auth/setup', 'POST', { ...ADMIN, ...patch, familyName: 'x' })
+      expect(res.status).toBe(400)
+    }
+  })
+})
+
+describe('ログイン', () => {
+  it('正しい ID とパスワードで入れ、Cookie は HttpOnly・Secure・SameSite=Lax', async () => {
+    const { env } = setup()
+    await setupFamily(env)
+    const { res, cookie } = await login(env, 'ISO', ADMIN.password)
+    expect(res.status).toBe(200)
+    const set = res.headers.getSetCookie().join()
     expect(set).toMatch(/HttpOnly/)
     expect(set).toMatch(/Secure/)
     expect(set).toMatch(/SameSite=Lax/)
-    expect(set).toMatch(/Path=\//)
-
-    // DB にはハッシュだけ
-    const token = cookiesOf(cb)['__Host-ouchi_session']
-    const row = db.prepare('SELECT id_hash FROM sessions').get() as { id_hash: string }
-    expect(row.id_hash).not.toBe(token)
-
-    const me = await app.request(
-      `${APP}/api/me`,
-      { headers: { cookie: `__Host-ouchi_session=${token}` } },
-      env,
-    )
-    expect(me.status).toBe(200)
-    expect(await me.json()).toMatchObject({
-      user: { email: 'admin@example.com', displayName: 'いそ' },
-      isAdmin: true,
-      member: null,
-    })
+    expect((await api(env, cookie, '/me')).status).toBe(200)
   })
 
-  it('招待されていない人は入れず、記録も残さない', async () => {
-    const { env, db } = setup()
-    const cb = await loginOnApp(env, { email: 'other@example.com', sub: 'other' })
-    expect(cb.headers.get('location')).toBe(`${APP}/?login_error=not_invited`)
-    expect(cb.headers.getSetCookie().some((s) => s.startsWith('__Host-ouchi_session='))).toBe(false)
-    expect(db.prepare('SELECT count(*) AS n FROM users').get()).toEqual({ n: 0 })
-  })
-
-  it('メールが確かめられていない・宛先が違う・nonce が違う id_token は断る', async () => {
-    for (const claims of [{ email_verified: false }, { aud: 'other' }, { nonce: 'x' }]) {
-      const { env } = setup()
-      const cb = await loginOnApp(env, claims)
-      expect(cb.headers.get('location')).toBe(`${APP}/?login_error=google`)
-    }
-  })
-
-  it('Cookie の state と合わない戻りは断る（別の人のログインを踏まされない）', async () => {
+  it('パスワードが違う・ID が無いときは、同じ文で断る', async () => {
     const { env } = setup()
-    const start = await app.request(`${APP}/api/auth/login`, {}, env)
-    const cb = await app.request(googleReturns(start.headers.get('location') ?? ''), {}, env)
-    expect(cb.headers.get('location')).toBe(`${APP}/?login_error=state`)
+    await setupFamily(env)
+    const a = await login(env, 'iso', 'wrong-password')
+    const b = await login(env, 'nobody', 'wrong-password')
+    expect(a.res.status).toBe(401)
+    expect(b.res.status).toBe(401)
+    expect(await a.res.json()).toEqual(await b.res.json())
+    expect(a.cookie).toBe('')
   })
 
-  it('同じ state は2回使えない', async () => {
+  it('同じ ID で 10 回失敗すると、正しいパスワードでもしばらく入れない', async () => {
     const { env } = setup()
-    const start = await app.request(`${APP}/api/auth/login`, {}, env)
-    const url = googleReturns(start.headers.get('location') ?? '')
-    const init = { headers: { cookie: cookieHeader(cookiesOf(start)) } }
-    expect((await app.request(url, init, env)).headers.get('location')).toBe(`${APP}/`)
-    expect((await app.request(url, init, env)).headers.get('location')).toBe(
-      `${APP}/?login_error=state`,
-    )
+    await setupFamily(env)
+    for (let i = 0; i < 10; i++) await login(env, 'iso', 'wrong-password')
+    expect((await login(env, 'iso', ADMIN.password)).res.status).toBe(429)
   })
 
   it('ログアウトすると、その Cookie ではもう読めない', async () => {
     const { env } = setup()
-    const token = cookiesOf(await loginOnApp(env))['__Host-ouchi_session']
-    const cookie = `__Host-ouchi_session=${token}`
-    const out = await app.request(
-      `${APP}/api/auth/logout`,
-      { method: 'POST', headers: { cookie, origin: APP } },
-      env,
-    )
-    expect(out.status).toBe(200)
-    const me = await app.request(`${APP}/api/me`, { headers: { cookie } }, env)
-    expect(me.status).toBe(401)
+    const admin = await setupFamily(env)
+    expect((await api(env, admin, '/auth/logout', 'POST')).status).toBe(200)
+    expect((await api(env, admin, '/me')).status).toBe(401)
   })
 
   it('ログインしていなければ /api/me は 401', async () => {
     const { env } = setup()
-    expect((await app.request(`${APP}/api/me`, {}, env)).status).toBe(401)
-  })
-})
-
-describe('仮公開の URL でのログイン', () => {
-  afterEach(() => vi.unstubAllGlobals())
-
-  async function previewFlow(env: TestEnv) {
-    // 1. 仮公開で始める → 本番の URL へ
-    const p1 = await app.request(`${PREVIEW}/api/auth/login`, {}, env)
-    const toApp = p1.headers.get('location') ?? ''
-    expect(toApp.startsWith(`${APP}/api/auth/login?`)).toBe(true)
-    // 2. 本番の URL → Google
-    const a1 = await app.request(toApp, {}, env)
-    // 3. Google から本番の URL に戻る → 仮公開の handoff へ
-    const cb = await app.request(
-      googleReturns(a1.headers.get('location') ?? ''),
-      { headers: { cookie: cookieHeader(cookiesOf(a1)) } },
-      env,
-    )
-    return { previewCookies: cookiesOf(p1), handoff: cb.headers.get('location') ?? '' }
-  }
-
-  it('本番の URL を経由して、仮公開の URL にセッションができる', async () => {
-    const { env } = setup()
-    const { previewCookies, handoff } = await previewFlow(env)
-    expect(handoff.startsWith(`${PREVIEW}/api/auth/handoff?code=`)).toBe(true)
-    const done = await app.request(
-      handoff,
-      { headers: { cookie: cookieHeader(previewCookies) } },
-      env,
-    )
-    expect(done.headers.get('location')).toBe(`${PREVIEW}/`)
-    const token = cookiesOf(done)['__Host-ouchi_session']
-    expect(token).toBeTruthy()
-    const me = await app.request(
-      `${PREVIEW}/api/me`,
-      { headers: { cookie: `__Host-ouchi_session=${token}` } },
-      env,
-    )
-    expect(me.status).toBe(200)
+    expect((await api(env, '', '/me')).status).toBe(401)
   })
 
-  it('合言葉は、始めた端末の控えが無いと使えず、2回も使えない', async () => {
+  it('ほかのサイトからのログアウトの書き込みは断る', async () => {
     const { env } = setup()
-    const { previewCookies, handoff } = await previewFlow(env)
-    // 控えの Cookie が無い（別の端末で踏まされた）
-    expect((await app.request(handoff, {}, env)).headers.get('location')).toBe(
-      `${PREVIEW}/?login_error=handoff`,
-    )
-    // 上で消えたので、控えがあっても、もう使えない
-    const again = await app.request(
-      handoff,
-      { headers: { cookie: cookieHeader(previewCookies) } },
+    const admin = await setupFamily(env)
+    const { app } = await import('./index')
+    const res = await app.request(
+      'https://ouchi.kondate-home.workers.dev/api/auth/logout',
+      {
+        method: 'POST',
+        headers: {
+          cookie: admin,
+          origin: 'https://evil.example.com',
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+      },
       env,
     )
-    expect(again.headers.get('location')).toBe(`${PREVIEW}/?login_error=handoff`)
+    expect(res.status).toBe(403)
   })
 
-  it('知らない URL には戻さない', async () => {
+  it('招待の合言葉が無ければ、家族に入れない', async () => {
     const { env } = setup()
-    const bad = await app.request(
-      `${APP}/api/auth/login?return_origin=${encodeURIComponent('https://evil.example.com')}&handoff=x`,
-      {},
-      env,
-    )
-    expect(bad.status).toBe(400)
-    const other = await app.request(
-      'https://pr-1-other.kondate-home.workers.dev/api/auth/login',
-      {},
-      env,
-    )
-    expect(other.status).toBe(400)
+    await setupFamily(env)
+    const { res } = await join(env, 'no-such-token')
+    expect(res.status).toBe(410)
   })
 })

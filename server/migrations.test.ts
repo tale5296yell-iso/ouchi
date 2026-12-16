@@ -30,6 +30,7 @@ describe('移行', () => {
     expect(names).toEqual([
       'families',
       'invitations',
+      'login_failures',
       'login_handoffs',
       'members',
       'oauth_states',
@@ -47,14 +48,9 @@ describe('移行', () => {
       now,
       now,
     )
-    db.prepare('INSERT INTO users VALUES (?, ?, ?, ?, ?, ?)').run(
-      'u1',
-      'sub1',
-      'a@example.com',
-      'いそ',
-      now,
-      now,
-    )
+    db.prepare(
+      'INSERT INTO users (id, google_sub, email, display_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+    ).run('u1', 'sub1', 'a@example.com', 'いそ', now, now)
     const member = db.prepare(
       'INSERT INTO members (id, family_id, user_id, role, display_name, color, short_label, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     )
