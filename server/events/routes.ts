@@ -6,7 +6,7 @@ import type { AppEnv } from '../env'
 import { nowSec } from '../lib/crypto'
 import { isJstMidnight, MAX_LENGTH, MAX_RANGE, minuteAt } from '../lib/time'
 import { text } from '../lib/validate'
-import { expand, isOccurrence, lastEnd, parseRule } from './rrule'
+import { countBefore, expand, isOccurrence, jstYmd, lastEnd, parseRule, withEnd } from './rrule'
 import { type EventRecord, projectEventFor, type Visibility } from './share'
 
 /*
@@ -713,4 +713,168 @@ events.put('/:id/occurrences/:key', async (c) => {
     return cur ? conflict(c, cur) : notFound(c)
   }
   return c.json({ ok: true, version: rec.version + 1 })
+})
+
+/**
+ * 繰り返しの「この回以降」を変える（分割。architecture.md の 3.3）。
+ * 旧の繰り返しは分割点の前の日までにし、分割点から新しい繰り返しを作る（1つの batch）。
+ * 本文：PATCH と同じ項目（新しい繰り返しの中身。startAt・endAt は分割点の回の新しい時刻）と
+ *   { version, key（分割点の回の識別子）, confirm? }
+ * 分割点以降の「この回だけ」の変更・取消は、時刻の差（新しい始まり − key）で新しい繰り返しの回へ移す。
+ * 対応する回が無い物があれば、confirm: true が来るまで保存せず、その回を返す（409 split_confirm）。
+ */
+events.post('/:id/split', async (c) => {
+  const id = c.req.param('id')
+  const body = await c.req.json().catch(() => null)
+  if (!body || typeof body !== 'object') return bad(c, '入力を確かめてください')
+  const own = await ownEvent(c, id, body.version)
+  if (own.res) return own.res
+  const rec = own.rec
+  const oldRule = parseRule(rec.rrule)
+  const key = Number(body.key)
+  if (
+    !oldRule ||
+    !rec.rrule ||
+    !Number.isInteger(key) ||
+    !isOccurrence(oldRule, rec.startAt, key)
+  ) {
+    return notFound(c)
+  }
+  if (key <= rec.startAt) return bad(c, '最初の回からなら「すべての回」を変えてください')
+  if ('car' in body && body.car) return noCarForRecurring(c)
+  const f = await readFields(c, body, {
+    ...rec,
+    startAt: key,
+    endAt: key + (rec.endAt - rec.startAt),
+  })
+  if (typeof f === 'string') return bad(c, f)
+  const newRule = f.rrule ? parseRule(f.rrule) : null
+
+  // 回数で終わる規則は、旧は分割点の前の日まで、新は残りの回数にする
+  const before = countBefore(oldRule, rec.startAt, key)
+  const oldRrule = withEnd(rec.rrule, { until: jstYmd(key - 24 * 60 * 60) })
+  let newRrule = f.rrule
+  if (newRule && f.rrule && oldRule.count !== undefined && newRule.count === oldRule.count) {
+    newRrule = withEnd(f.rrule, { count: Math.max(1, oldRule.count - before) })
+  }
+  const nf: Fields = { ...f, rrule: newRrule }
+  const nRule = newRrule ? parseRule(newRrule) : null
+
+  // 分割点以降の例外を、新しい繰り返しの回へ対応づける
+  const db = c.env.DB
+  const xs = (
+    await db
+      .prepare(
+        `SELECT occurrence_key AS occurrenceKey, kind, start_at AS startAt, end_at AS endAt,
+                title, location, memo
+           FROM event_exceptions WHERE event_id = ? AND occurrence_key >= ?`,
+      )
+      .bind(id, key)
+      .all<Omit<Exception, 'eventId'>>()
+  ).results
+  const delta = nf.startAt - key
+  const mapped = xs.map((x) => {
+    const to = x.occurrenceKey + delta
+    const ok = to === nf.startAt || (nRule !== null && isOccurrence(nRule, nf.startAt, to))
+    return { x, to: ok ? to : null }
+  })
+  const lost = mapped.filter((m) => m.to === null).map((m) => m.x.occurrenceKey)
+  if (lost.length > 0 && body.confirm !== true) {
+    return c.json(
+      {
+        error: {
+          code: 'split_confirm',
+          message: '新しい繰り返しに当てはまらない、1回だけの変更・取消があります',
+        },
+        affected: lost,
+      },
+      409,
+    )
+  }
+
+  const me = c.get('me')
+  const newId = crypto.randomUUID()
+  const now = nowSec()
+  const guard = 'EXISTS (SELECT 1 FROM events WHERE id = ? AND version = ? AND deleted_at IS NULL)'
+  const g = [id, rec.version]
+  const results = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO events (id, family_id, owner_user_id, visibility, title, location, memo, category,
+                             all_day, start_at, end_at, rrule, rrule_until, version, created_at, updated_at)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ? WHERE ${guard}`,
+      )
+      .bind(
+        newId,
+        me.familyId,
+        c.get('user').id,
+        nf.visibility,
+        nf.title,
+        nf.location,
+        nf.memo,
+        nf.category,
+        nf.allDay ? 1 : 0,
+        nf.startAt,
+        nf.endAt,
+        nf.rrule,
+        rruleUntil(nf),
+        now,
+        now,
+        ...g,
+      ),
+    ...memberStatements(c, newId, nf.memberIds, 1),
+    // 対応のついた例外を新しい繰り返しへ移す（時刻を動かした回は、その時刻のまま）
+    ...mapped
+      .filter((m) => m.to !== null)
+      .map((m) =>
+        db
+          .prepare(
+            `INSERT INTO event_exceptions (event_id, occurrence_key, kind, start_at, end_at, title,
+                                           location, memo, created_at, updated_at)
+             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM events WHERE id = ?)`,
+          )
+          .bind(
+            newId,
+            m.to,
+            m.x.kind,
+            m.x.startAt,
+            m.x.endAt,
+            m.x.title,
+            m.x.location,
+            m.x.memo,
+            now,
+            now,
+            newId,
+          ),
+      ),
+    // 旧の繰り返しに残った分割点以降の例外は消す
+    db
+      .prepare(
+        `DELETE FROM event_exceptions WHERE event_id = ? AND occurrence_key >= ? AND ${guard}`,
+      )
+      .bind(id, key, ...g),
+    db
+      .prepare(
+        `UPDATE events SET rrule = ?, rrule_until = ?, version = version + 1, updated_at = ?
+          WHERE id = ? AND owner_user_id = ? AND version = ? AND deleted_at IS NULL`,
+      )
+      .bind(
+        oldRrule,
+        lastEnd(
+          parseRule(oldRrule) as NonNullable<ReturnType<typeof parseRule>>,
+          rec.startAt,
+          rec.endAt - rec.startAt,
+        ),
+        now,
+        id,
+        c.get('user').id,
+        rec.version,
+      ),
+  ])
+  if (!results[results.length - 1]?.meta.changes) {
+    const cur = await findVisible(c, id)
+    return cur ? conflict(c, cur) : notFound(c)
+  }
+  const made = await findVisible(c, newId)
+  return c.json({ event: made && projectEventFor(c.get('user').id, made) }, 201)
 })
