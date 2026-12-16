@@ -16,7 +16,7 @@ import {
 } from './date'
 import { EventDetail } from './EventDetail'
 import { EventForm } from './EventForm'
-import { type DetailedEvent, type EventView, isDetailed, type Member } from './types'
+import { type CarView, type DetailedEvent, type EventView, isDetailed, type Member } from './types'
 
 /*
  * 予定のタブ：月間の表示と、選んだ日の一覧（PR 2-2）と、追加・編集・詳細への入口（PR 2-3）。
@@ -31,6 +31,7 @@ type Data =
       status: 'ok'
       events: EventView[]
       members: Map<string, Member>
+      cars: CarView[]
       /** 端末の控えを出しているとき、その時点（ミリ秒） */
       savedAt?: number
     }
@@ -66,13 +67,15 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
     Promise.all([
       api<{ events: EventView[] }>(`/events?from=${grid.from}&to=${grid.to}`),
       api<{ members: Member[] }>('/family'),
+      api<{ reservations: CarView[] }>(`/car?from=${grid.from}&to=${grid.to}`),
     ])
-      .then(([ev, fam]) => {
+      .then(([ev, fam, cr]) => {
         if (!alive) return
-        saveMonth(userId, grid.from, ev.events, fam.members)
+        saveMonth(userId, grid.from, ev.events, fam.members, cr.reservations)
         setData({
           status: 'ok',
           events: ev.events,
+          cars: cr.reservations,
           members: new Map(fam.members.map((m) => [m.id, m])),
         })
       })
@@ -84,6 +87,7 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
           setData({
             status: 'ok',
             events: saved.events,
+            cars: saved.cars ?? [],
             members: new Map(saved.members.map((m) => [m.id, m])),
             savedAt: saved.savedAt,
           })
@@ -111,6 +115,7 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
   const dayEvents = events
     .filter((e) => overlapsDay(e, selected))
     .sort((a, b) => Number(b.allDay) - Number(a.allDay))
+  const dayCars = (data.status === 'ok' ? data.cars : []).filter((r) => overlapsDay(r, selected))
 
   const backToMonth = (day?: Ymd) => {
     if (day) {
@@ -279,6 +284,38 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
           </ul>
         )}
       </section>
+
+      {data.status === 'ok' && (
+        <section aria-labelledby="car-title" className="flex flex-col gap-3">
+          <h2 id="car-title" className="text-lg">
+            車の予約
+          </h2>
+          {dayCars.length === 0 ? (
+            <p className="rounded-2xl bg-white p-4 text-ink/70 shadow-sm">
+              この日は車の予約はありません。
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-2">
+              {dayCars.map((r) => {
+                const who = r.reservedBy ? members.get(r.reservedBy) : undefined
+                return (
+                  <li
+                    key={r.id}
+                    className="flex items-center justify-between gap-3 rounded-2xl bg-white p-4 shadow-sm"
+                    style={{ borderLeft: `4px solid ${who?.color ?? BUSY_COLOR}` }}
+                  >
+                    <span>
+                      <span className="sr-only">{r.label}：</span>
+                      {timeLabel({ ...r, allDay: false }, selected)}
+                    </span>
+                    <span className="text-ink/70">{who?.displayName ?? ''}</span>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </section>
+      )}
     </>
   )
 }

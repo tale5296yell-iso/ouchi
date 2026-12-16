@@ -25,7 +25,11 @@ export type EventRecord = {
   endAt: number
   version: number
   memberIds: string[]
+  /** 紐づく確定の車の予約（本人の応答にだけ出す） */
+  car: EventCar | null
 }
+
+export type EventCar = { id: string; startAt: number; endAt: number; version: number }
 
 /** 本人が見る形：すべての項目と、編集に使う版 */
 export type OwnEventView = {
@@ -42,10 +46,14 @@ export type OwnEventView = {
   ownerMemberId: string | null
   memberIds: string[]
   version: number
+  car: EventCar | null
 }
 
-/** 家族が見る「内容まで共有」の形（版は持たない。編集できるのは本人だけ） */
-export type SharedEventView = Omit<OwnEventView, 'mine' | 'version' | 'visibility'> & {
+/**
+ * 家族が見る「内容まで共有」の形（版は持たない。編集できるのは本人だけ）。
+ * 車の予約との対応も出さない（車の予約は、車の一覧で時間と予約者だけを見せる。4.1）
+ */
+export type SharedEventView = Omit<OwnEventView, 'mine' | 'version' | 'visibility' | 'car'> & {
   mine: false
   visibility: 'full'
 }
@@ -81,6 +89,7 @@ export function projectEventFor(viewerUserId: string, e: EventRecord): EventView
       ownerMemberId: e.ownerMemberId,
       memberIds: [...e.memberIds],
       version: e.version,
+      car: e.car ? { ...e.car } : null,
     }
   }
   switch (e.visibility) {

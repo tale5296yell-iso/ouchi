@@ -18,6 +18,20 @@ export type DetailedEvent = {
   memberIds: string[]
   /** 本人の予定だけ */
   version?: number
+  /** 本人の予定だけ：紐づく確定の車の予約 */
+  car?: { id: string; startAt: number; endAt: number; version: number } | null
+}
+
+/** 車の予約（家族には時間・定型文・予約者だけ。server/car/share.ts） */
+export type CarView = {
+  id: string
+  mine: boolean
+  label: string
+  reservedBy: string | null
+  startAt: number
+  endAt: number
+  eventId?: string | null
+  version?: number
 }
 
 /** 家族の「時間帯のみ共有」の予定：時間と「予定あり」だけ */

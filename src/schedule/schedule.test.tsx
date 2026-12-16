@@ -35,6 +35,7 @@ function serve(events: unknown[] | (() => Response)) {
   return route({
     'GET /api/events': () => (typeof events === 'function' ? events() : Response.json({ events })),
     'GET /api/family': () => Response.json({ members: MEMBERS }),
+    'GET /api/car': () => Response.json({ reservations: [] }),
   })
 }
 
