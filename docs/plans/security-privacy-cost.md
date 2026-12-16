@@ -15,7 +15,7 @@
 | Claude API の料金（6章の表） | **確かめた**（2026-12-16） | https://platform.claude.com/docs/en/about-claude/pricing |
 | 画像のトークン数の計算（6章） | Anthropic の SDK の資料で確かめた。公式のページで再確認する | https://platform.claude.com/docs/en/build-with-claude/vision |
 | Claude API に送った入力の保持期間・学習に使わない条件・ゼロデータ保持 | **未確認** | https://privacy.claude.com/ 、Anthropic の商用の利用規約 |
-| Google の OAuth：「テスト中」のアプリの更新トークンが約7日で切れる。「本番」の未確認のアプリは警告が出るが少人数なら使える。カレンダーの権限は機密性の高いスコープ | **未確認**（HANDOFF の見込み） | https://developers.google.com/identity/protocols/oauth2 、https://support.google.com/cloud/answer/7454865 、https://developers.google.com/workspace/calendar/api/auth |
+| Google の OAuth：「テスト中」の外部のアプリはテストの利用者が 100 人まで、更新トークンは7日で切れる。**ただし求めるのが `openid`・`email`・`profile` だけなら、テストの利用者の登録は要らず、警告も出ず、7日で切れない**。機密性の高くないスコープだけなら、Google の確認の手続きは必須ではない（アプリの名前とロゴを同意の画面に出すときだけ軽い確認）。「テスト中」の間は確認が要らない。カレンダーの権限は機密性の高いスコープ（段階7で確かめる） | **確かめた**（2026-12-16、ログインの分） | https://developers.google.com/identity/protocols/oauth2 、https://support.google.com/cloud/answer/15549945 、https://support.google.com/cloud/answer/13463073 、https://support.google.com/cloud/answer/10311615 |
 | Cloudflare Workers・D1・R2・Cron・静的アセットの無料の枠と料金 | **確かめた**（2026-12-16。7.2） | https://developers.cloudflare.com/workers/platform/pricing/ ほか（7章） |
 | iPhone の Safari に `BarcodeDetector` が無い | **未確認**（HANDOFF の見込み） | https://developer.mozilla.org/en-US/docs/Web/API/BarcodeDetector |
 | iPhone の Web Push は iOS 16.4 以降、ホーム画面に追加した後だけ | **未確認**（HANDOFF の見込み） | https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/ |
@@ -42,7 +42,7 @@
 - 招待リンクは、知っている人ならだれでも開ける。リンクを開いた人と、招待したい相手が同じかを確かめる（招待の宛先のメールと、Google の確かめ済みのメールを照らすか、管理者が承認する。[architecture.md](architecture.md) の2章と「決めてほしいこと」8）。確かめるまでは、家と車の画像を含めて家族の情報を1つも見せない。招待の消費と家族への参加は1回の条件付きの書き込みで行い、同時に開いても入れるのは1人だけにする。
 - セッション：ランダムな値を `__Host-` の付いた Cookie（`HttpOnly`・`Secure`・`SameSite=Lax`・`Path=/`）に入れ、DB にはハッシュだけを持つ。期限は 30日（使うたびに延ばす）。ログアウトと「ほかの端末をすべてログアウト」を設定に置く。
 - 書き込みの API は `Origin` の確認をする。
-- Google の OAuth のアプリの状態：ログインだけ（機密性の高いスコープなし）の段階では、「本番」にしても確認の手続きは要らない見込み（**未確認**）。これは初版のログインに関わるので、**PR 0-3 の前**に確かめる。カレンダーの権限を足すときの扱いは、連携の段階で0章の事実を確かめてから、「決めてほしいこと」3 で選ぶ。
+- Google の OAuth のアプリの状態：ログインだけ（`openid`・`email`・`profile`）の段階では、「テスト中」のままで家族が使え、確認の手続きも要らない（**確かめた**、0章）。初版は「テスト中」のままにする。カレンダーの権限を足すときの扱いは、連携の段階で0章の事実を確かめてから、「決めてほしいこと」3 で選ぶ。
 
 ## 2. Google カレンダーの連携（後回しの段階）
 
@@ -219,7 +219,7 @@
 | `ANTHROPIC_API_KEY` | プリントの読み取り | プリントの段階 |
 | `KONDATE_SERVICE_TOKEN` | こんだての API | こんだての段階② |
 
-- 仮公開と本番で別の値にする。仮公開の Google の OAuth のクライアントも本番と分ける。
+- 仮公開と本番は同じ Worker の版なので、秘密の値も共有する（decisions.md の「後から決めたこと」）。Google に登録する戻り先は本番の URL の `/api/auth/callback` だけで、仮公開の URL のログインは本番の URL を経由して1回だけの合言葉で渡す（`server/auth/routes.ts`）。
 
 ## 10. 運用
 

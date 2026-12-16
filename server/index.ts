@@ -1,7 +1,9 @@
 import { Hono } from 'hono'
 import { csrf } from 'hono/csrf'
 
+import { auth } from './auth/routes'
 import type { AppEnv } from './env'
+import { me } from './me'
 
 /*
  * おうちの API（/api/*）。画面のファイルは wrangler.jsonc の assets が Worker を通さずに配る。
@@ -12,6 +14,8 @@ export const app = new Hono<AppEnv>().basePath('/api')
 app.use(csrf())
 
 app.get('/health', (c) => c.json({ ok: true }))
+app.route('/auth', auth)
+app.route('/me', me)
 
 app.notFound((c) => c.json({ error: { code: 'not_found', message: '見つかりません' } }, 404))
 app.onError((err, c) => {

@@ -19,6 +19,8 @@
   // （いそ、2026-12-16。docs/plans/decisions.md の「後から決めたこと」）。素材はログインの後だけ API から配る
   "preview_urls": true,
   "observability": { "enabled": true },
+  // Google の戻り先にする本番の URL。仮公開の URL でのログインも、ここを経由する（server/auth/routes.ts）
+  "vars": { "APP_ORIGIN": "https://ouchi.kondate-home.workers.dev" },
   // 家族のデータ。仮公開も同じ DB を使う。表の形は migrations/ の SQL で変える（家族のデータが入った後は足すだけ）
   "d1_databases": [
     {
