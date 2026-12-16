@@ -127,7 +127,7 @@
 ## ジオラマ（2-6、2026-12-16）
 
 - 画像はログインの後だけ `GET /api/assets/home-image?state=home|away`（`server/assets/routes.ts`）。非公開の R2（バインディング `PRIVATE_ASSETS`、キー `home.png`・`away.png`）から返す。`private, no-store`。
-- **R2 はまだ有効になっていない**（2026-12-16、API が「ダッシュボードで R2 を有効にしてください」と返した）。有効になったら：バケット `ouchi-private` を API で作る → `docs/design/assets/home.png`・`away.png` を入れる（`checksums.txt` と照合）→ `wrangler.jsonc` に `r2_buckets` の `PRIVATE_ASSETS` を足す。それまで API は 503 で、ホームは同じ比率の無地の枠。
+- R2（2026-12-16 にいそが有効にした）：バケット `ouchi-private`（場所はアジア太平洋、公開の URL は無効）に `home.png`・`away.png` を API で入れ、読み戻して `checksums.txt` と一致を確かめた。`wrangler.jsonc` の `r2_buckets` で `PRIVATE_ASSETS` につないでいる。仮公開も同じバケットを使う。
 - ホーム（`src/home/HomeDiorama.tsx`）：今の時刻にかかる確定の車の予約があれば `away`。1分ごとに見直す。今日の車の予約を「車の予約あり」で並べ、無ければ「今日は車の予約はありません」。背景の色で朝・昼・夕・夜。
 
 ## 6. 守ること

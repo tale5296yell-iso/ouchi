@@ -30,5 +30,7 @@
       "database_id": "5d8a7d07-cfd5-4aed-bca2-182c85a77cb2",
       "migrations_dir": "migrations"
     }
-  ]
+  ],
+  // 家と車の画像（非公開。公開の URL は無効）。ログインの後だけ /api/assets/home-image から渡す
+  "r2_buckets": [{ "binding": "PRIVATE_ASSETS", "bucket_name": "ouchi-private" }]
 }
