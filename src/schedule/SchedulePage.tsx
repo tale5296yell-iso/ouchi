@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Lock, Plus } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Lock, Plus, Repeat } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { ApiError, api } from '@/lib/api'
@@ -16,6 +16,7 @@ import {
 } from './date'
 import { EventDetail } from './EventDetail'
 import { EventForm } from './EventForm'
+import { describeRule } from './repeat'
 import { type CarView, type DetailedEvent, type EventView, isDetailed, type Member } from './types'
 
 /*
@@ -38,7 +39,8 @@ type Data =
 
 type View =
   | { kind: 'month' }
-  | { kind: 'form'; event?: DetailedEvent }
+  | { kind: 'form'; event?: DetailedEvent; mode?: 'event' | 'occurrence' }
+  | { kind: 'scope'; event: DetailedEvent }
   | { kind: 'detail'; event: DetailedEvent }
 
 const BUSY_COLOR = '#9aa5a0'
@@ -130,12 +132,52 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
     return (
       <EventForm
         event={view.event}
+        mode={view.mode}
         day={selected}
         members={[...members.values()]}
         onSaved={(e) => backToMonth(ymdOf(e.startAt))}
         onDeleted={() => backToMonth()}
         onCancel={() => setView({ kind: 'month' })}
       />
+    )
+  }
+  if (view.kind === 'scope') {
+    const e = view.event
+    return (
+      <section className="flex flex-col gap-3">
+        <h2 className="break-words text-xl text-schedule-strong">{e.title}</h2>
+        <p>繰り返しの予定です。どちらを変えますか？</p>
+        <button
+          type="button"
+          onClick={() => setView({ kind: 'form', event: e, mode: 'occurrence' })}
+          className="min-h-12 rounded-xl bg-schedule-strong font-bold text-white"
+        >
+          この回だけ（{dayLabel(ymdOf(e.startAt))}）
+        </button>
+        <button
+          type="button"
+          onClick={async () => {
+            try {
+              // すべての回：繰り返しの元（最初の回の日時）を読み直して開く
+              const r = await api<{ event: DetailedEvent }>(`/events/${e.id}`)
+              setView({ kind: 'form', event: r.event })
+            } catch {
+              setView({ kind: 'month' })
+              setReload((n) => n + 1)
+            }
+          }}
+          className="min-h-12 rounded-xl border border-ink/20 font-bold"
+        >
+          すべての回
+        </button>
+        <button
+          type="button"
+          onClick={() => setView({ kind: 'month' })}
+          className="min-h-11 rounded-xl px-4 text-ink/70"
+        >
+          やめる
+        </button>
+      </section>
     )
   }
   if (view.kind === 'detail') {
@@ -223,7 +265,7 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
                 <span aria-hidden className="flex h-1.5 items-center gap-0.5">
                   {list.slice(0, 3).map((e) => (
                     <span
-                      key={e.id}
+                      key={`${e.id}:${e.startAt}`}
                       className="size-1.5 rounded-full"
                       style={{
                         backgroundColor: isSelected ? 'white' : dotColor(e, members),
@@ -265,7 +307,7 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
         {dayEvents.length > 0 && (
           <ul className="flex flex-col gap-2">
             {dayEvents.map((e) => (
-              <li key={e.id}>
+              <li key={`${e.id}:${e.startAt}`}>
                 <EventRow
                   event={e}
                   day={selected}
@@ -274,7 +316,11 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
                     isDetailed(e) && data.status === 'ok' && data.savedAt === undefined
                       ? () =>
                           setView(
-                            e.mine ? { kind: 'form', event: e } : { kind: 'detail', event: e },
+                            !e.mine
+                              ? { kind: 'detail', event: e }
+                              : e.rrule
+                                ? { kind: 'scope', event: e }
+                                : { kind: 'form', event: e },
                           )
                       : undefined
                   }
@@ -377,6 +423,12 @@ function EventRow({
           {time}
           {e.location ? ` ・ ${e.location}` : ''}
         </p>
+        {e.rrule && (
+          <p className="mt-1 flex items-center gap-1 text-ink/60 text-xs">
+            <Repeat aria-hidden className="size-3" />
+            {describeRule(e.rrule, ymdOf(e.startAt))}
+          </p>
+        )}
         {e.mine && e.visibility !== 'full' && (
           <p className="mt-1 inline-flex items-center gap-1 text-ink/60 text-xs">
             <Lock aria-hidden className="size-3" />

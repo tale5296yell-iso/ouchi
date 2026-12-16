@@ -27,6 +27,10 @@ export type EventRecord = {
   memberIds: string[]
   /** 紐づく確定の車の予約（本人の応答にだけ出す） */
   car: EventCar | null
+  /** 繰り返しの規則（本人の応答にだけ出す） */
+  rrule: string | null
+  /** 繰り返しの回の識別子（元の回の始まりの時刻）。本人の応答にだけ出す（動かした回の元の時刻を漏らさない） */
+  occurrenceKey: number | null
 }
 
 export type EventCar = { id: string; startAt: number; endAt: number; version: number }
@@ -47,13 +51,18 @@ export type OwnEventView = {
   memberIds: string[]
   version: number
   car: EventCar | null
+  rrule: string | null
+  occurrenceKey: number | null
 }
 
 /**
  * 家族が見る「内容まで共有」の形（版は持たない。編集できるのは本人だけ）。
  * 車の予約との対応も出さない（車の予約は、車の一覧で時間と予約者だけを見せる。4.1）
  */
-export type SharedEventView = Omit<OwnEventView, 'mine' | 'version' | 'visibility' | 'car'> & {
+export type SharedEventView = Omit<
+  OwnEventView,
+  'mine' | 'version' | 'visibility' | 'car' | 'rrule' | 'occurrenceKey'
+> & {
   mine: false
   visibility: 'full'
 }
@@ -90,6 +99,8 @@ export function projectEventFor(viewerUserId: string, e: EventRecord): EventView
       memberIds: [...e.memberIds],
       version: e.version,
       car: e.car ? { ...e.car } : null,
+      rrule: e.rrule,
+      occurrenceKey: e.occurrenceKey,
     }
   }
   switch (e.visibility) {
