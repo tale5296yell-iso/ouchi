@@ -75,7 +75,7 @@
 - 毎回 GitHub から新しく取ってくるので、PC の未プッシュの物は無い。始めに `git log -1` で今の版を確かめる。
 - `gh pr`・`gh issue` は使えない（GitHub の GraphQL が断られる）。PR は組み込みの GitHub の道具か `gh api repos/<持ち主>/<名前>/pulls/...` で扱う。Actions の結果は `gh run list`・`gh run view <番号> --log-failed`。
 - 開発サーバーを人に見せる手段は無い。人の確認は仮公開の URL で行う。
-- Cloudflare の API（セッションにつながっている物）で、D1・R2 などのリソースを作る・読むのはよい（いそ、2026-12-16）。本番の公開と秘密の値はいそが行う（公開は Actions の「本番の公開」）。
+- Cloudflare の API（セッションにつながっている物）で、D1・R2 などのリソースを作る・読むのはよい（いそ、2026-12-16）。本番の公開はいそが行う（Actions の「本番の公開」）。秘密の値のうち、外部サービスの鍵（Google のクライアントなど）はいそが入れる。Claude が作れる値（`SESSION_PEPPER` などのでたらめな文字列）と `ADMIN_EMAILS` は、Claude が API で入れてよい（いそ、2026-12-16）。値はチャット・ログ・リポジトリに出さない。
 - dev-kit の説明書は https://github.com/tale5296yell-iso/dev-kit/blob/main/docs/GUIDE.md 。
 
 ### PC（Windows・メモリ 8GB）
