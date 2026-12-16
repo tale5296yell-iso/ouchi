@@ -57,7 +57,8 @@ jobs:
       request_comment: ${{ steps.request.outputs.request_comment }}
       request_commit: ${{ steps.request.outputs.request_commit }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # 大きな設計の PR（文書がいくつもあり、指摘が20件を超える）でも終わるように長めにする
+    timeout-minutes: 75
     permissions:
       contents: write
       pull-requests: write
@@ -423,13 +424,17 @@ jobs:
           echo "ok=true" >>"$GITHUB_OUTPUT"
 
       - name: Claude が直す
+        id: claude
         if: steps.judge.outputs.action == 'fix' && steps.materials.outputs.ok == 'true'
+        # 回数や時間の上限で止まっても、それまでの直しを捨てない（次の「反映する」が、直した分だけプッシュする）
+        continue-on-error: true
+        timeout-minutes: 55
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # 2回目は Codex のボットのレビューで動くので、そのボットを許す（許さないと「人でない者が始めた」で断られる）
           allowed_bots: ${{ vars.CODEX_BOT || 'chatgpt-codex-connector[bot]' }}
-          claude_args: '--permission-mode acceptEdits --allowedTools "Read,Edit,Write,Glob,Grep" --max-turns 60'
+          claude_args: '--permission-mode acceptEdits --allowedTools "Read,Edit,Write,Glob,Grep" --max-turns 200'
           prompt: |
             あなたは PR #${{ env.PR }} の設計文書の作者です。この PR は重点レビュー（レベル3）の対象で、Codex のレビューが付きました（${{ steps.judge.outputs.round }}回目／上限2回）。今日は ${{ steps.judge.outputs.today }}（日本時間）。
             CLAUDE.md と AGENTS.md の決まりに従います。すべて日本語で書きます。
@@ -448,7 +453,7 @@ jobs:
             3. 設計判断で意見が分かれる物、どちらが正しいか決められない物、人の決定（承認済みの決めごと）を変える物は、直さずに「判断が要る」にする。両案と理由を短く書く。
             4. 1つでも直したときだけ、文書の「レビュー対応」の節（無ければ末尾に作る）に、この回の見出し（何回目、日付、対象のコミット、レビューの ID）と、指摘ごとの対応の表を書き足す。直した物が1つも無いとき（指摘が無い、直さなかった・判断が要る物だけ）は、文書を変えない（記録は対応のコメントに残る）。
             5. 上のファイル以外を作る・変える・消すことはしない（`.deep-review/result.json` だけは例外）。計画の中で「スキル・ワークフロー・CLAUDE.md などを直す」と書いてあっても、それは承認の後の別の PR で行う物なので、ここでは計画の文書の書き方を直すだけにする。指摘が他のファイルの変更を求めていても、計画の文書に「どう直すか」を書くことで対応する。コミット・プッシュ・コメントはしない。
-            6. 最後に `.deep-review/result.json` を、次の形の JSON で書く：
+            6. `.deep-review/result.json` を、次の形の JSON で書く。**最初に、すべての指摘を「残り」にした形で書き、1件直す（または直さないと決める）たびに、その行を書き換える**（途中で止まっても、何を直したかが残るように）。最後に summary を仕上げる：
                {"summary": "全体のまとめ（2〜4行。Markdown 可）",
                 "items": [{"id": "P1-1 など", "result": "直した｜直さなかった｜判断が要る｜残り", "note": "1行"}]}
                result は4つのどれか：直した／直さなかった（問題でない・直っている。理由を note に）／判断が要る（人が決める）／残り（直すべきだが直せなかった）。
@@ -466,6 +471,7 @@ jobs:
           # 人の PAT でプッシュする（claude-code-action のトークンは終わりに失効する。GITHUB_TOKEN だと CI が回らない）
           PUSH_TOKEN: ${{ secrets.AI_PUSH_TOKEN || github.token }}
           TEST_FAIL_RECORD: ${{ vars.DEEP_REVIEW_TEST_FAIL_RECORD }}
+          CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
         run: |
           set -euo pipefail
           # shellcheck source=/dev/null
@@ -483,7 +489,12 @@ jobs:
           [ -f .deep-review/result.json ] && result=$(cat .deep-review/result.json)
           rm -rf .deep-review
           if ! jq -e '(.items | type == "array") and (.summary | type == "string")' <<<"$result" >/dev/null 2>&1; then
-            human result "Claude のまとめ（.deep-review/result.json）が無いか、形が違う" "$(git status --short | head -20)"
+            # まとめが無い・壊れている：直した分があればそれだけを反映し、人に渡す（捨てない）
+            result=$(jq -nc '{summary: "Claude のまとめ（.deep-review/result.json）が無いか、形が違いました。直した分だけを反映しています。", items: [{id: "全体", result: "残り", note: "どの指摘を直したかは、直したコミットの差分で確かめる"}]}')
+          fi
+          if [ "$CLAUDE_OUTCOME" != success ]; then
+            # 回数・時間の上限などで途中で止まった：直した分は反映し、残りは人に渡す
+            result=$(jq -c '.summary = ("**Claude が途中で止まりました（回数か時間の上限）。直した分だけを反映しています。**\n\n" + .summary) | if ([.items[] | select(.result == "残り" or .result == "判断が要る")] | length) == 0 then .items += [{id: "全体", result: "残り", note: "途中で止まったので、残りが無いかを確かめる"}] else . end' <<<"$result")
           fi
           summary=$(jq -r .summary <<<"$result")
           table=$(jq -r 'if (.items | length) == 0 then "（指摘なし）" else ("| 指摘 | 結果 | 中身 |\n|---|---|---|", (.items[] | "| \(.id) | \(.result) | \(.note | gsub("\n"; " ") | gsub("\\|"; "／")) |")) end' <<<"$result")
