@@ -1,0 +1,268 @@
+import '@testing-library/jest-dom/vitest'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+
+import { route } from '@/test/route'
+import { clearEventCache, forCache, loadMonth, saveMonth } from './cache'
+import { monthGrid, startOfDay } from './date'
+import { SchedulePage } from './SchedulePage'
+import type { DetailedEvent } from './types'
+
+/* 予定の追加・編集・削除、家族の予定の詳細、端末の控え（PR 2-3） */
+
+const TODAY = { y: 2026, m: 12, d: 19 }
+const S = startOfDay(TODAY)
+const GRID = monthGrid(2026, 12)
+const MEMBERS = [
+  { id: 'm1', displayName: 'いそ', color: '#3a7bd5', shortLabel: 'い' },
+  { id: 'm2', displayName: 'はな', color: '#e0607e', shortLabel: 'は' },
+  { id: 'm3', displayName: 'こたろう', color: '#e9a03b', shortLabel: 'こ' },
+]
+const mine = (over: Partial<DetailedEvent> = {}): DetailedEvent => ({
+  id: 'e1',
+  mine: true,
+  visibility: 'full',
+  title: 'スイミング',
+  location: 'プール',
+  memo: null,
+  category: null,
+  allDay: false,
+  startAt: S + 14 * 3600,
+  endAt: S + 15 * 3600,
+  ownerMemberId: 'm1',
+  memberIds: ['m3'],
+  version: 1,
+  ...over,
+})
+
+function serve(
+  extra: Record<string, (init?: RequestInit) => Response> = {},
+  events: unknown[] = [],
+) {
+  return route({
+    'GET /api/events': () => Response.json({ events }),
+    'GET /api/family': () => Response.json({ members: MEMBERS }),
+    ...extra,
+  })
+}
+
+describe('予定の追加', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  })
+
+  it('選んだ日に追加でき、送る中身は日本時間の整数の時刻', async () => {
+    const user = userEvent.setup()
+    const calls = serve({
+      'POST /api/events': () => Response.json({ event: mine() }, { status: 201 }),
+    })
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await screen.findByText('この日の予定はありません。')
+    await user.click(screen.getByRole('button', { name: '予定を追加' }))
+    await user.type(screen.getByLabelText('件名'), ' 歯医者 ')
+    await user.clear(screen.getByLabelText('始まりの時刻'))
+    await user.type(screen.getByLabelText('始まりの時刻'), '13:30')
+    await user.clear(screen.getByLabelText('終わりの時刻'))
+    await user.type(screen.getByLabelText('終わりの時刻'), '14:00')
+    await user.click(screen.getByLabelText('こたろう'))
+    await user.click(screen.getByLabelText(/時間帯のみ共有/))
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    await screen.findByRole('heading', { name: '2026年12月' })
+    expect(calls.find((c) => c.key === 'POST /api/events')?.body).toEqual({
+      title: '歯医者',
+      allDay: false,
+      startAt: S + 13.5 * 3600,
+      endAt: S + 14 * 3600,
+      location: null,
+      memo: null,
+      visibility: 'busy',
+      memberIds: ['m3'],
+    })
+  })
+
+  it('終日は、終わりの日の翌日0時までで送る', async () => {
+    const user = userEvent.setup()
+    const calls = serve({
+      'POST /api/events': () => Response.json({ event: mine() }, { status: 201 }),
+    })
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(await screen.findByRole('button', { name: '予定を追加' }))
+    await user.type(screen.getByLabelText('件名'), '旅行')
+    await user.click(screen.getByLabelText('終日'))
+    await user.clear(screen.getByLabelText('終わりの日'))
+    await user.type(screen.getByLabelText('終わりの日'), '2026-12-20')
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    await screen.findByRole('heading', { name: '2026年12月' })
+    expect(calls.find((c) => c.key === 'POST /api/events')?.body).toMatchObject({
+      allDay: true,
+      startAt: S,
+      endAt: S + 2 * 86400,
+    })
+  })
+
+  it('終わりが始まりより前なら送らない', async () => {
+    const user = userEvent.setup()
+    const calls = serve()
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(await screen.findByRole('button', { name: '予定を追加' }))
+    await user.type(screen.getByLabelText('件名'), 'x')
+    await user.clear(screen.getByLabelText('終わりの時刻'))
+    await user.type(screen.getByLabelText('終わりの時刻'), '09:00')
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('終わりは始まりより後にしてください')
+    expect(calls.some((c) => c.key.startsWith('POST'))).toBe(false)
+  })
+
+  it('通信が無いときは保存せず、入力を残す', async () => {
+    const user = userEvent.setup()
+    serve({
+      'POST /api/events': () => {
+        throw new TypeError('Failed to fetch')
+      },
+    })
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(await screen.findByRole('button', { name: '予定を追加' }))
+    await user.type(screen.getByLabelText('件名'), '歯医者')
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('通信が戻ったら保存してください')
+    expect(screen.getByLabelText('件名')).toHaveValue('歯医者')
+  })
+
+  it('サーバーのエラーでも入力を残し、もう一度押せる', async () => {
+    const user = userEvent.setup()
+    let n = 0
+    serve({
+      'POST /api/events': () =>
+        ++n === 1
+          ? Response.json({ error: { message: 'サーバーでエラーが起きました' } }, { status: 500 })
+          : Response.json({ event: mine() }, { status: 201 }),
+    })
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(await screen.findByRole('button', { name: '予定を追加' }))
+    await user.type(screen.getByLabelText('件名'), '歯医者')
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('保存できませんでした')
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    expect(await screen.findByRole('heading', { name: '2026年12月' })).toBeInTheDocument()
+  })
+})
+
+describe('予定の編集と削除', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  })
+
+  it('自分の予定を押すと、今の内容でフォームが開き、版を付けて送る', async () => {
+    const user = userEvent.setup()
+    const calls = serve(
+      { 'PATCH /api/events/e1': () => Response.json({ event: mine({ version: 2 }) }) },
+      [mine()],
+    )
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(await screen.findByRole('button', { name: /スイミング/ }))
+    expect(screen.getByLabelText('件名')).toHaveValue('スイミング')
+    expect(screen.getByLabelText('始まりの時刻')).toHaveValue('14:00')
+    await user.clear(screen.getByLabelText('件名'))
+    await user.type(screen.getByLabelText('件名'), '水泳')
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    await screen.findByRole('heading', { name: '2026年12月' })
+    expect(calls.find((c) => c.key === 'PATCH /api/events/e1')?.body).toMatchObject({
+      title: '水泳',
+      version: 1,
+      memberIds: ['m3'],
+    })
+  })
+
+  it('版の不一致では上書きせず、最新で編集し直せる', async () => {
+    const user = userEvent.setup()
+    const latest = mine({ title: 'スイミング（変更）', version: 2 })
+    const calls = serve(
+      {
+        'PATCH /api/events/e1': () =>
+          Response.json({ error: { message: '変わりました' }, event: latest }, { status: 409 }),
+      },
+      [mine()],
+    )
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(await screen.findByRole('button', { name: /スイミング/ }))
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('上書きしていません')
+    expect(screen.getByRole('button', { name: '保存する' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: '最新の内容で編集し直す' }))
+    expect(screen.getByLabelText('件名')).toHaveValue('スイミング（変更）')
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    const patches = calls.filter((c) => c.key === 'PATCH /api/events/e1')
+    expect(patches[1]?.body).toMatchObject({ version: 2 })
+  })
+
+  it('消すときは確かめてから、版を付けて消す', async () => {
+    const user = userEvent.setup()
+    const calls = serve({ 'DELETE /api/events/e1': () => Response.json({ ok: true }) }, [mine()])
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(await screen.findByRole('button', { name: /スイミング/ }))
+    await user.click(screen.getByRole('button', { name: 'この予定を消す' }))
+    await user.click(screen.getByRole('button', { name: '消す' }))
+    await screen.findByRole('heading', { name: '2026年12月' })
+    expect(calls.some((c) => c.key === 'DELETE /api/events/e1?version=1')).toBe(true)
+  })
+
+  it('家族の予定は詳細だけ（フォームを開かない）。全文を出す', async () => {
+    const user = userEvent.setup()
+    const memo = '持ち物：水着\nタオル'
+    serve({}, [mine({ mine: false, version: undefined, ownerMemberId: 'm2', memo })])
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(await screen.findByRole('button', { name: /スイミング/ }))
+    expect(screen.queryByLabelText('件名')).not.toBeInTheDocument()
+    expect(screen.getByText('はな')).toBeInTheDocument()
+    expect(screen.getByText(/タオル/)).toBeInTheDocument()
+    expect(screen.getByText('変えられるのは、登録した人だけです。')).toBeInTheDocument()
+  })
+})
+
+describe('端末の控え', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  })
+
+  it('ほかの家族の予定は、内容まで共有でも時間だけにして残す', () => {
+    const theirs = mine({ id: 'x', mine: false, version: undefined, title: '家族の件名' })
+    saveMonth('u1', GRID.from, [mine(), theirs], MEMBERS)
+    const saved = loadMonth('u1', GRID.from)
+    expect(JSON.stringify(saved)).not.toContain('家族の件名')
+    expect(saved?.events[1]).toEqual(forCache([theirs])[0])
+    expect(saved?.events[0]).toMatchObject({ title: 'スイミング' })
+  })
+
+  it('月を読み直すと丸ごと置き換わり、来なかった予定は消える', () => {
+    saveMonth('u1', GRID.from, [mine()], MEMBERS)
+    saveMonth('u1', GRID.from, [], MEMBERS)
+    expect(loadMonth('u1', GRID.from)?.events).toEqual([])
+  })
+
+  it('通信が無いときは、控えを時点つきで出し、追加・編集はさせない', async () => {
+    saveMonth('u1', GRID.from, [mine()], MEMBERS)
+    route({
+      'GET /api/events': () => {
+        throw new TypeError('Failed to fetch')
+      },
+      'GET /api/family': () => {
+        throw new TypeError('Failed to fetch')
+      },
+    })
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    expect(await screen.findByRole('status')).toHaveTextContent('時点の内容です')
+    expect(screen.getByText('スイミング')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '予定を追加' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /スイミング/ })).toBeDisabled()
+  })
+
+  it('別の人の控えは使わない。全部消せる', () => {
+    saveMonth('u1', GRID.from, [mine()], MEMBERS)
+    expect(loadMonth('u2', GRID.from)).toBeNull()
+    clearEventCache()
+    expect(loadMonth('u1', GRID.from)).toBeNull()
+  })
+})

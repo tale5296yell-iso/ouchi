@@ -43,7 +43,7 @@ describe('予定のタブ', () => {
 
   it('選んだ日の予定を、件名・時間・対象の家族で並べる', async () => {
     const calls = serve([full()])
-    render(<SchedulePage today={TODAY} />)
+    render(<SchedulePage userId="u1" today={TODAY} />)
     expect(screen.getByRole('heading', { name: '2026年12月' })).toBeInTheDocument()
     expect(await screen.findByText('スイミング')).toBeInTheDocument()
     expect(screen.getByText('14:00 – 15:00 ・ プール')).toBeInTheDocument()
@@ -68,7 +68,7 @@ describe('予定のタブ', () => {
         endAt: S + 10 * 3600,
       },
     ])
-    render(<SchedulePage today={TODAY} />)
+    render(<SchedulePage userId="u1" today={TODAY} />)
     const row = (await screen.findByText('予定あり')).closest('div')?.parentElement as HTMLElement
     expect(within(row).getByText('9:00 – 10:00')).toBeInTheDocument()
     for (const m of MEMBERS) expect(screen.queryByText(m.displayName)).not.toBeInTheDocument()
@@ -93,7 +93,7 @@ describe('予定のタブ', () => {
         memberIds: [],
       }),
     ])
-    render(<SchedulePage today={TODAY} />)
+    render(<SchedulePage userId="u1" today={TODAY} />)
     expect(await screen.findByText('自分だけ')).toBeInTheDocument()
     expect(screen.getByText('家族には時間だけ')).toBeInTheDocument()
   })
@@ -101,7 +101,7 @@ describe('予定のタブ', () => {
   it('別の日を選ぶと、その日の一覧になる。空の日は「予定はありません」', async () => {
     const user = userEvent.setup()
     serve([full()])
-    render(<SchedulePage today={TODAY} />)
+    render(<SchedulePage userId="u1" today={TODAY} />)
     await screen.findByText('スイミング')
     await user.click(screen.getByRole('button', { name: '12月20日（日）' }))
     expect(screen.getByRole('heading', { name: '12月20日（日）' })).toBeInTheDocument()
@@ -112,7 +112,7 @@ describe('予定のタブ', () => {
   it('次の月に進むと、その月を読み直し、1日を選ぶ', async () => {
     const user = userEvent.setup()
     const calls = serve([])
-    render(<SchedulePage today={TODAY} />)
+    render(<SchedulePage userId="u1" today={TODAY} />)
     await screen.findByText('この日の予定はありません。')
     await user.click(screen.getByRole('button', { name: '次の月' }))
     expect(screen.getByRole('heading', { name: '2027年1月' })).toBeInTheDocument()
@@ -124,7 +124,7 @@ describe('予定のタブ', () => {
   it('長い件名も行に収め、全文は読み上げられる', async () => {
     const title = '運動会'.repeat(13) + '🏃'
     serve([full({ title })])
-    render(<SchedulePage today={TODAY} />)
+    render(<SchedulePage userId="u1" today={TODAY} />)
     expect(await screen.findByText(title)).toHaveClass('line-clamp-2')
   })
 
@@ -136,7 +136,7 @@ describe('予定のタブ', () => {
         ? Response.json({ error: { message: 'サーバーでエラーが起きました' } }, { status: 500 })
         : Response.json({ events: [] }),
     )
-    render(<SchedulePage today={TODAY} />)
+    render(<SchedulePage userId="u1" today={TODAY} />)
     expect(await screen.findByRole('alert')).toHaveTextContent('予定を読み込めませんでした')
     fail = false
     await user.click(screen.getByRole('button', { name: 'もう一度' }))

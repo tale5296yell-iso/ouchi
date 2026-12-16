@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
+import { clearEventCache } from '@/schedule/cache'
+
 export type Me = {
   user: { id: string; loginId: string; displayName: string }
   isAdmin: boolean
@@ -31,8 +33,10 @@ export function useMe(): [MeState, () => void] {
     fetch('/api/me', { credentials: 'same-origin' })
       .then(async (res) => {
         if (!alive) return
-        if (res.status === 401) setState({ status: 'signed-out' })
-        else if (res.ok) setState({ status: 'signed-in', me: (await res.json()) as Me })
+        if (res.status === 401) {
+          clearEventCache()
+          setState({ status: 'signed-out' })
+        } else if (res.ok) setState({ status: 'signed-in', me: (await res.json()) as Me })
         else setState({ status: 'error' })
       })
       .catch(() => alive && setState({ status: 'error' }))
@@ -45,5 +49,6 @@ export function useMe(): [MeState, () => void] {
 }
 
 export async function logout(): Promise<void> {
+  clearEventCache()
   await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
 }
