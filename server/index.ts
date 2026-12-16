@@ -4,6 +4,7 @@ import { HTTPException } from 'hono/http-exception'
 
 import { auth } from './auth/routes'
 import type { AppEnv } from './env'
+import { events } from './events/routes'
 import { family } from './family/routes'
 import { nowSec } from './lib/crypto'
 import { me } from './me'
@@ -21,6 +22,7 @@ app.get('/health', (c) => c.json({ ok: true }))
 app.route('/auth', auth)
 app.route('/me', me)
 app.route('/family', family)
+app.route('/events', events)
 app.route('/push', push)
 
 app.notFound((c) => c.json({ error: { code: 'not_found', message: '見つかりません' } }, 404))
