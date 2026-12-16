@@ -1,6 +1,6 @@
 # 技術選定：おうち
 
-- 状態：**案**（いその承認待ち）
+- 状態：**承認済み**（2026-12-16、いそ。決定は [decisions.md](decisions.md)）
 - 書いた日：2026-12-16
 - 前提：[requirements.md](requirements.md)。アプリの形が PWA であることは【決定】（HANDOFF の2章）
 

@@ -1,6 +1,6 @@
 # 要件定義：おうち
 
-- 状態：**案**（いその承認待ち。承認まで本実装しない）
+- 状態：**承認済み**（2026-12-16、いそ。決定は [decisions.md](decisions.md)）
 - 書いた日：2026-12-16
 - もとにした資料：[企画書 Ver.8](../design/Ouchi-Brief-v8.md)、[デザインの申し送り](../design/README.md)、[引き継ぎ](../HANDOFF.md)
 - 関係する文書：[技術選定](tech-selection.md)・[システム構成と DB](architecture.md)・[こんだてとの統合](kondate-integration.md)・[セキュリティ・プライバシー・費用](security-privacy-cost.md)・[ロードマップ](roadmap.md)
