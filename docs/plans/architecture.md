@@ -22,7 +22,7 @@ flowchart LR
     KW["Worker：kondate"]
     KD1[("D1：kondate")]
   end
-  Google["Google<br/>ログイン（OIDC）／カレンダー API"]
+  Google["Google<br/>ログイン（OIDC）だけ"]
   Claude["Claude API<br/>学校プリントの読み取り"]
   Push["ブラウザーの通知の配信<br/>（Google・Apple のサーバー）"]
   Weather["天気の提供元（未定）"]
@@ -136,30 +136,9 @@ CREATE TABLE devices (
 );
 ```
 
-### 3.2 Google の連携（後回しの段階で作る）
+### 3.2 Google カレンダーの連携
 
-```sql
-CREATE TABLE google_connections (
-  id TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL UNIQUE REFERENCES users(id),  -- 初期は1人1アカウント
-  google_sub TEXT NOT NULL,
-  scopes TEXT NOT NULL,
-  refresh_token_enc TEXT,            -- AES-GCM で暗号化（鍵は Worker の秘密の値）
-  status TEXT NOT NULL CHECK (status IN ('active','revoked','error')),
-  revoked_at INTEGER
-);
-
-CREATE TABLE google_calendars (
-  id TEXT PRIMARY KEY,
-  connection_id TEXT NOT NULL REFERENCES google_connections(id),
-  google_calendar_id TEXT NOT NULL,
-  summary TEXT NOT NULL,
-  selected INTEGER NOT NULL DEFAULT 0,  -- 本人が連携元に選んだか
-  sync_token TEXT
-);
-```
-
-- 連携しただけでは何も共有しない。Google の予定は、本人が選んで共有範囲を付けたときに初めて `events` に入る（企画書の設計案）。選ばなかった予定は D1 にも入れない（取り込みの候補の一覧は、その場で Google から読んで本人にだけ返す）。
+作らない（2026-12-16 いその変更）。Google はログインだけに使い、カレンダーの権限は求めない。`google_connections`・`google_calendars` の表も作らない。
 
 ### 3.3 予定と繰り返し
 
@@ -210,7 +189,7 @@ CREATE INDEX event_exceptions_moved ON event_exceptions(start_at);  -- 動かし
 - **展開は日本時間で行う**。`DTSTART` を `Asia/Tokyo` の日時として持ち、曜日・第何週・月の境は日本時間で決めてから、各回を整数の時刻に戻す。UTC のまま `BYDAY=2SA` を当てると、第2土曜の朝8時（UTC では金曜23時）がずれる。
 - **回の識別子**（`occurrence_key`）は「元の回の始まりの時刻」で固定する。回を動かしても、例外・車の予約・Todo の完了・通知は、すべてこの識別子でその回を指す。
 - 表示の期間の外にある元の回を、期間の中へ動かした例外も拾う（`event_exceptions.start_at` でも探す）。テスト：月末の回を翌月の初めに動かし、翌月の表示に出ること。
-- 「この回だけ」「この回以降」「すべて」の変更：この回だけ → `event_exceptions`。この回以降 → 元の行の `rrule` に UNTIL を付けて切り、新しい行を作る（Google カレンダーと同じ扱い）。
+- 「この回だけ」「この回以降」「すべて」の変更：この回だけ → `event_exceptions`。この回以降 → 元の行の `rrule` に UNTIL を付けて切り、新しい行を作る（一般のカレンダーのアプリと同じ扱い）。
 - **「この回だけ」で時刻を変えるとき**：片方（開始だけ・終了だけ）の変更が来ても、サーバーが元の回の長さと合わせて開始・終了の両方を計算して保存し、`start_at < end_at` を満たさなければ 400 で拒否する（上の CHECK でも止まる）。試験：開始を終了より後にする変更は保存されない。件名だけの変更と取消は時刻を NULL で保存でき、元の時刻のまま表示される。
 - **「この回以降」の分割で、取消・例外・予約・通知を引き継ぐ**：分割の取引の中で、旧系列の分割点以降の回と新系列の回を、**元の回の始まりの時刻（`occurrence_key`）と新しい開始時刻の差**で1対1に対応づける（例：開始を1時間遅らせたなら、旧の各回の1時間後が新の回）。この対応で、`event_exceptions`・`car_exceptions`・`car_reservations`（`event_id` と `occurrence_key` を付け替える）・通知の予約を新系列へ移し、旧系列に残った分割点以降の行は消す（旧枠が新系列の重複相手にならない）。曜日や第何週を変えるなど、対応が一意に決まらないときは、自動で決めず、対象の回を示して本人に確認する（確認までその分割は確定しない）。試験：来月の送迎を1回取り消した後、今週以降の開始を1時間遅らせても、その回は取り消されたままで、旧枠が重複相手として残らない。
 - 共有範囲は予定の全体で1つ。1回分だけ共有範囲を広げることはしない（企画書「無断で共有範囲を広げない」）。
