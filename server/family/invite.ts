@@ -45,7 +45,6 @@ export async function acceptInvitation(
     [...new Intl.Segmenter('ja', { granularity: 'grapheme' }).segment(identity.name)][0]?.segment ??
     '?'
 
-  const consumedByMe = `SELECT 1 FROM invitations WHERE id = ? AND status = 'used' AND used_by_user_id = ?`
   await db.batch([
     db
       .prepare(
@@ -53,35 +52,52 @@ export async function acceptInvitation(
          ON CONFLICT(google_sub) DO UPDATE SET email = excluded.email, display_name = excluded.display_name, updated_at = excluded.updated_at`,
       )
       .bind(userId, identity.sub, identity.email, identity.name, now, now),
-    db
-      .prepare(
-        `UPDATE invitations SET status = 'used', used_by_user_id = ?, updated_at = ?
-          WHERE id = ? AND status = 'open' AND expires_at > ?`,
-      )
-      .bind(userId, now, inv.id, now),
-    inv.member_id
-      ? db
-          .prepare(
-            `UPDATE members SET user_id = ?, updated_at = ?
-              WHERE id = ? AND user_id IS NULL AND deleted_at IS NULL AND EXISTS (${consumedByMe})`,
-          )
-          .bind(userId, now, inv.member_id, inv.id, userId)
-      : db
-          .prepare(
-            `INSERT INTO members (id, family_id, user_id, role, display_name, color, short_label, created_at, updated_at)
-             SELECT ?, family_id, ?, role, ?, ?, ?, ?, ? FROM invitations WHERE id = ? AND status = 'used' AND used_by_user_id = ?`,
-          )
-          .bind(
-            crypto.randomUUID(),
-            userId,
-            identity.name,
-            color,
-            shortLabel,
-            now,
-            now,
-            inv.id,
-            userId,
-          ),
+    // 既存プロフィールへの紐付けは、先にプロフィールを結び、結べたときだけ招待を消費する
+    ...(inv.member_id
+      ? [
+          db
+            .prepare(
+              `UPDATE members SET user_id = ?, updated_at = ?
+                WHERE id = ? AND user_id IS NULL AND deleted_at IS NULL
+                  AND EXISTS (SELECT 1 FROM invitations WHERE id = ? AND status = 'open' AND expires_at > ?)`,
+            )
+            .bind(userId, now, inv.member_id, inv.id, now),
+          db
+            .prepare(
+              `UPDATE invitations SET status = 'used', used_by_user_id = ?, updated_at = ?
+                WHERE id = ? AND status = 'open' AND expires_at > ?
+                  AND EXISTS (SELECT 1 FROM members WHERE id = ? AND user_id = ?)`,
+            )
+            .bind(userId, now, inv.id, now, inv.member_id, userId),
+        ]
+      : [
+          db
+            .prepare(
+              `UPDATE invitations SET status = 'used', used_by_user_id = ?, updated_at = ?
+                WHERE id = ? AND status = 'open' AND expires_at > ?`,
+            )
+            .bind(userId, now, inv.id, now),
+        ]),
+    ...(inv.member_id
+      ? []
+      : [
+          db
+            .prepare(
+              `INSERT INTO members (id, family_id, user_id, role, display_name, color, short_label, created_at, updated_at)
+               SELECT ?, family_id, ?, role, ?, ?, ?, ?, ? FROM invitations WHERE id = ? AND status = 'used' AND used_by_user_id = ?`,
+            )
+            .bind(
+              crypto.randomUUID(),
+              userId,
+              identity.name,
+              color,
+              shortLabel,
+              now,
+              now,
+              inv.id,
+              userId,
+            ),
+        ]),
   ])
 
   const member = await db
