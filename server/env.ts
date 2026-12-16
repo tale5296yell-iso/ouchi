@@ -14,7 +14,11 @@ export type Bindings = {
   ADMIN_EMAILS: string
 }
 
+/** 家族の中の本人（requireMember を通った後だけ） */
+export type MemberRef = { memberId: string; familyId: string; role: 'admin' | 'adult' | 'child' }
+
 export type Variables = {
+  me: MemberRef
   /** ログインした人（requireUser を通った後だけ） */
   user: { id: string; email: string; displayName: string }
 }

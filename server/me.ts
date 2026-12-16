@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 
 import { requireUser } from './auth/require'
 import type { AppEnv } from './env'
+import { adminEmails } from './lib/admin'
 
 /** GET /api/me：本人と、結び付いた家族のプロフィール（家族の作成と招待は PR 0-4） */
 export const me = new Hono<AppEnv>()
@@ -23,10 +24,7 @@ me.get('/', requireUser, async (c) => {
       short_label: string
       family_name: string
     }>()
-  const isAdmin = (c.env.ADMIN_EMAILS ?? '')
-    .split(',')
-    .map((s) => s.trim().toLowerCase())
-    .includes(user.email)
+  const isAdmin = member ? member.role === 'admin' : adminEmails(c.env).includes(user.email)
   return c.json({
     user,
     isAdmin,

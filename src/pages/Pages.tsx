@@ -1,6 +1,8 @@
 import { useState } from 'react'
 
 import { logout, type Me } from '@/auth/useMe'
+import { CreateFamily } from '@/family/CreateFamily'
+import { FamilySection } from '@/family/FamilySection'
 import { InstallHintCard, InstallSection } from '@/pwa/InstallSection'
 import { TextSizeSetting } from '@/settings/TextSizeSetting'
 
@@ -12,16 +14,23 @@ function Card({ children }: { children: React.ReactNode }) {
   )
 }
 
-export function HomePage({ me }: { me: Me }) {
+export function HomePage({ me, onChanged }: { me: Me; onChanged: () => void }) {
+  if (!me.member) {
+    return (
+      <Card>
+        {me.isAdmin ? (
+          <CreateFamily me={me} onDone={onChanged} />
+        ) : (
+          <p>まだ家族に入っていません。家族から届いた招待のリンクを開いてください。</p>
+        )}
+      </Card>
+    )
+  }
   return (
     <>
       <Card>
-        <h2 className="text-lg">{me.user.displayName}さん、ようこそ</h2>
-        {me.member ? (
-          <p>{me.member.family.name}</p>
-        ) : (
-          <p>まだ家族がありません。家族の作成と招待は、次の更新で使えるようになります。</p>
-        )}
+        <h2 className="text-lg">{me.member.displayName}さん、おかえりなさい</h2>
+        <p>{me.member.family.name}</p>
       </Card>
       <InstallHintCard />
     </>
@@ -61,9 +70,22 @@ function AccountSection({ me, onSignedOut }: { me: Me; onSignedOut: () => void }
   )
 }
 
-export function LifePage({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
+export function LifePage({
+  me,
+  onSignedOut,
+  onChanged,
+}: {
+  me: Me
+  onSignedOut: () => void
+  onChanged: () => void
+}) {
   return (
     <>
+      {me.member && (
+        <Card>
+          <FamilySection me={me} onChanged={onChanged} />
+        </Card>
+      )}
       <Card>
         <TextSizeSetting />
       </Card>

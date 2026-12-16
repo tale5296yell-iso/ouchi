@@ -2,6 +2,8 @@ import { type Context, Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 
 import type { AppEnv } from '../env'
+import { acceptInvitation } from '../family/invite'
+import { adminEmails } from '../lib/admin'
 import { hashToken, nowSec, pkceChallenge, randomToken } from '../lib/crypto'
 import { authorizeUrl, exchangeCode, GoogleLoginError } from './google'
 import { endOtherSessions, endSession, readSession, startSession } from './session'
@@ -43,13 +45,6 @@ export function isAllowedOrigin(appOrigin: string, origin: string): boolean {
 const failed = (c: C, reason: string, origin = c.env.APP_ORIGIN) =>
   c.redirect(`${origin}/?login_error=${encodeURIComponent(reason)}`)
 
-function adminEmails(env: AppEnv['Bindings']): string[] {
-  return (env.ADMIN_EMAILS ?? '')
-    .split(',')
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean)
-}
-
 // 秘密の値がまだ入っていない間は、Google へ送らずに止める
 auth.use('*', async (c, next) => {
   const e = c.env
@@ -82,6 +77,8 @@ auth.get('/login', async (c) => {
       return_origin: here,
       handoff: await hashToken(c.env.SESSION_PEPPER, nonce),
     })
+    const invite = c.req.query('invite')
+    if (invite) q.set('invite', invite)
     return c.redirect(`${appOrigin}/api/auth/login?${q}`)
   }
 
@@ -90,13 +87,17 @@ auth.get('/login', async (c) => {
   const handoffNonceHash = returnOrigin === appOrigin ? null : (c.req.query('handoff') ?? null)
   if (returnOrigin !== appOrigin && !handoffNonceHash) return c.text('控えがありません', 400)
 
+  // 招待のリンク（/api/auth/login?invite=…）から始めたとき
+  const invite = c.req.query('invite')
+  const inviteHash = invite ? await hashToken(c.env.SESSION_PEPPER, invite) : null
+
   const state = randomToken()
   const nonce = randomToken()
   const codeVerifier = randomToken(48)
   const now = nowSec()
   await c.env.DB.prepare(
-    `INSERT INTO oauth_states (state_hash, code_verifier, nonce, return_origin, handoff_nonce_hash, expires_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO oauth_states (state_hash, code_verifier, nonce, return_origin, handoff_nonce_hash, invite_hash, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       await hashToken(c.env.SESSION_PEPPER, state),
@@ -104,6 +105,7 @@ auth.get('/login', async (c) => {
       nonce,
       returnOrigin,
       handoffNonceHash,
+      inviteHash,
       now + FLOW_TTL,
       now,
     )
@@ -145,7 +147,7 @@ auth.get('/callback', async (c) => {
   const now = nowSec()
   const flow = await c.env.DB.prepare(
     `DELETE FROM oauth_states WHERE state_hash = ? AND expires_at > ?
-     RETURNING code_verifier, nonce, return_origin, handoff_nonce_hash`,
+     RETURNING code_verifier, nonce, return_origin, handoff_nonce_hash, invite_hash`,
   )
     .bind(await hashToken(c.env.SESSION_PEPPER, state), now)
     .first<{
@@ -153,6 +155,7 @@ auth.get('/callback', async (c) => {
       nonce: string
       return_origin: string
       handoff_nonce_hash: string | null
+      invite_hash: string | null
     }>()
   if (!flow) return failed(c, 'state')
 
@@ -175,7 +178,7 @@ auth.get('/callback', async (c) => {
     throw e
   }
 
-  // 入ってよい人か（管理者のメール、または家族のプロフィールに結び付いたアカウント）
+  // 入ってよい人か：管理者のメール、家族のプロフィールに結び付いたアカウント、または宛先の合う招待
   const existing = await c.env.DB.prepare(
     `SELECT u.id, m.id AS member_id FROM users u
        LEFT JOIN members m ON m.user_id = u.id AND m.deleted_at IS NULL
@@ -183,23 +186,35 @@ auth.get('/callback', async (c) => {
   )
     .bind(identity.sub)
     .first<{ id: string; member_id: string | null }>()
-  const allowed = adminEmails(c.env).includes(identity.email) || Boolean(existing?.member_id)
-  if (!allowed) return failed(c, 'not_invited', flow.return_origin)
 
-  let userId = existing?.id
-  if (userId) {
-    await c.env.DB.prepare(
-      'UPDATE users SET email = ?, display_name = ?, updated_at = ? WHERE id = ?',
-    )
-      .bind(identity.email, identity.name, now, userId)
-      .run()
+  let userId: string
+  if (existing?.member_id || adminEmails(c.env).includes(identity.email)) {
+    if (existing) {
+      userId = existing.id
+      await c.env.DB.prepare(
+        'UPDATE users SET email = ?, display_name = ?, updated_at = ? WHERE id = ?',
+      )
+        .bind(identity.email, identity.name, now, userId)
+        .run()
+    } else {
+      userId = crypto.randomUUID()
+      await c.env.DB.prepare(
+        'INSERT INTO users (id, google_sub, email, display_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+      )
+        .bind(userId, identity.sub, identity.email, identity.name, now, now)
+        .run()
+    }
+  } else if (flow.invite_hash) {
+    const r = await acceptInvitation(c.env.DB, {
+      inviteHash: flow.invite_hash,
+      identity,
+      existingUserId: existing?.id ?? null,
+      now,
+    })
+    if (r.kind !== 'ok') return failed(c, r.kind, flow.return_origin)
+    userId = r.userId
   } else {
-    userId = crypto.randomUUID()
-    await c.env.DB.prepare(
-      'INSERT INTO users (id, google_sub, email, display_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-    )
-      .bind(userId, identity.sub, identity.email, identity.name, now, now)
-      .run()
+    return failed(c, 'not_invited', flow.return_origin)
   }
 
   if (flow.return_origin === appOrigin) {
