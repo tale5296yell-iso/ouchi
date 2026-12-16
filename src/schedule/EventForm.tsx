@@ -5,6 +5,7 @@ import {
   DAY,
   dateInput,
   fromInputs,
+  hhmm,
   parseDate,
   startOfDay,
   timeInput,
@@ -12,7 +13,13 @@ import {
   type Ymd,
   ymdOf,
 } from './date'
-import { type DetailedEvent, type Member, VISIBILITY_LABELS, type Visibility } from './types'
+import {
+  type CarView,
+  type DetailedEvent,
+  type Member,
+  VISIBILITY_LABELS,
+  type Visibility,
+} from './types'
 
 /*
  * 予定の追加・編集のフォーム（PR 2-3）。
@@ -43,7 +50,14 @@ type Draft = {
   memo: string
   visibility: Visibility
   memberIds: string[]
+  /** 車を使うか。車の時間は「予定の始まりの何秒前から、終わりの何秒後まで」で持つ */
+  carOn: boolean
+  carBefore: number
+  carAfter: number
 }
+
+/** 車の前後の既定（前後30分。requirements.md の 7章 1） */
+const CAR_MARGIN = 30 * 60
 
 function draftOf(e: DetailedEvent | undefined, day: Ymd): Draft {
   if (!e) {
@@ -59,6 +73,9 @@ function draftOf(e: DetailedEvent | undefined, day: Ymd): Draft {
       memo: '',
       visibility: 'full',
       memberIds: [],
+      carOn: false,
+      carBefore: CAR_MARGIN,
+      carAfter: CAR_MARGIN,
     }
   }
   // 終日の終わりは「翌日の0時」で持つので、入力欄には前日（最後の日）を出す
@@ -74,12 +91,14 @@ function draftOf(e: DetailedEvent | undefined, day: Ymd): Draft {
     memo: e.memo ?? '',
     visibility: e.visibility,
     memberIds: [...e.memberIds],
+    carOn: Boolean(e.car),
+    carBefore: e.car ? e.startAt - e.car.startAt : CAR_MARGIN,
+    carAfter: e.car ? e.car.endAt - e.endAt : CAR_MARGIN,
   }
 }
 
-/** 入力から送る中身を作る。だめなら理由の文 */
-function toBody(d: Draft): Record<string, unknown> | string {
-  if (!d.title.trim()) return '件名を入れてください'
+/** 入力の予定の時間。だめなら理由の文 */
+function rangeOf(d: Draft): { startAt: number; endAt: number } | string {
   let startAt: number | null
   let endAt: number | null
   if (d.allDay) {
@@ -93,6 +112,24 @@ function toBody(d: Draft): Record<string, unknown> | string {
   }
   if (startAt === null || endAt === null) return '日時を確かめてください'
   if (startAt >= endAt) return '終わりは始まりより後にしてください'
+  return { startAt, endAt }
+}
+
+/** 車を使う時間（車を使わない・終日・時間が読めないときは null） */
+function carOf(d: Draft): { startAt: number; endAt: number } | null {
+  const r = rangeOf(d)
+  if (!d.carOn || d.allDay || typeof r === 'string') return null
+  return { startAt: r.startAt - d.carBefore, endAt: r.endAt + d.carAfter }
+}
+
+/** 入力から送る中身を作る。だめなら理由の文 */
+function toBody(d: Draft): Record<string, unknown> | string {
+  if (!d.title.trim()) return '件名を入れてください'
+  const r = rangeOf(d)
+  if (typeof r === 'string') return r
+  const { startAt, endAt } = r
+  const car = carOf(d)
+  if (car && car.startAt >= car.endAt) return '車の返却は出発より後にしてください'
   return {
     title: d.title.trim(),
     allDay: d.allDay,
@@ -102,6 +139,8 @@ function toBody(d: Draft): Record<string, unknown> | string {
     memo: d.memo.trim() || null,
     visibility: d.visibility,
     memberIds: d.memberIds,
+    // 車を使わないときは null（付いていた車は外す。無ければ何も変わらない）
+    car,
   }
 }
 
@@ -110,6 +149,7 @@ type Status =
   | { kind: 'saving' }
   | { kind: 'error'; message: string }
   | { kind: 'conflict'; latest: DetailedEvent | null }
+  | { kind: 'car'; conflicts: CarView[] }
 
 const field = 'min-h-11 w-full rounded-xl border border-ink/20 bg-white px-3'
 
@@ -123,7 +163,9 @@ export function EventForm({ event, day, members, onSaved, onDeleted, onCancel }:
 
   /** 失敗を、入力を残したまま知らせる */
   const fail = (e: unknown) => {
-    if (e instanceof ApiError && e.status === 409) {
+    if (e instanceof ApiError && e.status === 409 && Array.isArray(e.data.conflicts)) {
+      setStatus({ kind: 'car', conflicts: e.data.conflicts as CarView[] })
+    } else if (e instanceof ApiError && e.status === 409) {
       setStatus({ kind: 'conflict', latest: (e.data.event as DetailedEvent | undefined) ?? null })
     } else if (e instanceof ApiError && e.status === 0) {
       setStatus({
@@ -141,8 +183,8 @@ export function EventForm({ event, day, members, onSaved, onDeleted, onCancel }:
     }
   }
 
-  const save = async () => {
-    const body = toBody(draft)
+  const save = async (d: Draft = draft) => {
+    const body = toBody(d)
     if (typeof body === 'string') {
       setStatus({ kind: 'error', message: body })
       return
@@ -335,6 +377,8 @@ export function EventForm({ event, day, members, onSaved, onDeleted, onCancel }:
         ))}
       </fieldset>
 
+      <CarSection draft={draft} setDraft={setDraft} />
+
       {status.kind === 'error' && (
         <p role="alert" className="rounded-xl bg-todo/10 p-3">
           {status.message}
@@ -363,6 +407,46 @@ export function EventForm({ event, day, members, onSaved, onDeleted, onCancel }:
               </button>
             </>
           )}
+        </div>
+      )}
+
+      {status.kind === 'car' && (
+        <div role="alert" className="flex flex-col gap-2 rounded-xl bg-kondate/10 p-3">
+          <p className="font-bold">車の予約が重なっています</p>
+          <ul className="text-sm">
+            {status.conflicts.map((r) => (
+              <li key={r.id}>
+                {timeLabel({ ...r, allDay: false }, ymdOf(r.startAt))}{' '}
+                {(r.reservedBy && members.find((m) => m.id === r.reservedBy)?.displayName) ?? ''}
+              </li>
+            ))}
+          </ul>
+          <p className="text-sm">
+            車を使う時間だけ変えるか、車を予約せずに予定だけ保存できます（入力はそのままです）。
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="min-h-11 rounded-xl border border-ink/20 bg-white px-4 font-bold"
+              onClick={() => {
+                setStatus({ kind: 'idle' })
+                document.getElementById('car-start')?.focus()
+              }}
+            >
+              車の時間を変える
+            </button>
+            <button
+              type="button"
+              className="min-h-11 rounded-xl border border-ink/20 bg-white px-4 font-bold"
+              onClick={() => {
+                const d = { ...draft, carOn: false }
+                setDraft(d)
+                void save(d)
+              }}
+            >
+              車を予約せず予定だけ保存
+            </button>
+          </div>
         </div>
       )}
 
@@ -413,5 +497,77 @@ export function EventForm({ event, day, members, onSaved, onDeleted, onCancel }:
           </button>
         ))}
     </form>
+  )
+}
+
+/** 「車を使う」の欄。時間は予定の前後の差で持ち、予定を動かすと同じだけ動く */
+function CarSection({
+  draft,
+  setDraft,
+}: {
+  draft: Draft
+  setDraft: (f: (d: Draft) => Draft) => void
+}) {
+  const range = rangeOf(draft)
+  const car = carOf(draft)
+  if (draft.allDay) {
+    return draft.carOn ? (
+      <p className="text-ink/70 text-sm">
+        終日の予定には車を付けられません。時間を入れてください。
+      </p>
+    ) : null
+  }
+  return (
+    <fieldset className="flex flex-col gap-2">
+      <legend className="sr-only">車</legend>
+      <label className="flex min-h-11 items-center gap-2">
+        <input
+          type="checkbox"
+          className="size-5"
+          checked={draft.carOn}
+          onChange={(e) => setDraft((d) => ({ ...d, carOn: e.target.checked }))}
+        />
+        <span className="font-bold">車を使う</span>
+      </label>
+      {draft.carOn && typeof range !== 'string' && car && (
+        <>
+          <div className="grid grid-cols-2 gap-2 rounded-xl bg-schedule/10 p-3">
+            <label className="flex flex-col gap-1">
+              <span className="text-sm">出発</span>
+              <input
+                id="car-start"
+                type="time"
+                className={field}
+                value={timeInput(car.startAt)}
+                onChange={(e) => {
+                  const t = fromInputs(dateInput(car.startAt), e.target.value)
+                  if (t !== null) setDraft((d) => ({ ...d, carBefore: range.startAt - t }))
+                }}
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-sm">返却</span>
+              <input
+                type="time"
+                className={field}
+                value={timeInput(car.endAt)}
+                onChange={(e) => {
+                  const t = fromInputs(dateInput(car.endAt), e.target.value)
+                  if (t !== null) setDraft((d) => ({ ...d, carAfter: t - range.endAt }))
+                }}
+              />
+            </label>
+          </div>
+          <p className="text-ink/70 text-sm">
+            はじめは前後30分を含めています。時間は変えられます。
+          </p>
+          {draft.visibility !== 'full' && (
+            <p role="note" className="rounded-xl bg-kondate/10 p-3 text-sm">
+              車の予約（{hhmm(car.startAt)}〜{hhmm(car.endAt)}）と、あなたの名前は家族に見えます。
+            </p>
+          )}
+        </>
+      )}
+    </fieldset>
   )
 }

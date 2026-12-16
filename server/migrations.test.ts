@@ -28,6 +28,7 @@ describe('移行', () => {
       .all()
       .map((r) => r.name)
     expect(names).toEqual([
+      'car_reservations',
       'devices',
       'event_members',
       'events',

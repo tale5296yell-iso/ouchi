@@ -5,7 +5,7 @@
 ## 1. いまの段階
 
 - 段階は**実装（M0）**。設計は承認済み（2026-12-16、[plans/](plans/)）。[ロードマップ](plans/roadmap.md) の順に進める。
-- 済み：0-1a 骨組みと仮公開（PR #6）、0-2 PWA の枠（PR #7）、0-1b D1 と移行（PR #8）、0-3 ログイン（PR #9。後で ID とパスワードに変えた）、0-4 家族の作成と招待（PR #10）。M0 の実装はここまで。段階1（実機の試し）は、通知（PR #14・#17）とバーコード（PR #15）を作り、Android で確かめて一旦終えた（下の「段階1の試しの結果」）。段階2（予定と車）を進めている：2-1 予定の表と API（PR #21）、2-2 月間の表示（PR #22）、2-3 追加・編集のフォーム（下の「予定（2-1）」）。
+- 済み：0-1a 骨組みと仮公開（PR #6）、0-2 PWA の枠（PR #7）、0-1b D1 と移行（PR #8）、0-3 ログイン（PR #9。後で ID とパスワードに変えた）、0-4 家族の作成と招待（PR #10）。M0 の実装はここまで。段階1（実機の試し）は、通知（PR #14・#17）とバーコード（PR #15）を作り、Android で確かめて一旦終えた（下の「段階1の試しの結果」）。段階2（予定と車）を進めている：2-1 予定の表と API（PR #21）、2-2 月間の表示（PR #22）、2-3 追加・編集のフォーム（PR #23）、2-4 車の予約（下の「予定（2-1）」「車の予約（2-4）」）。
 - 以下は設計の段階の記録。
 - 企画・機能要件・デザインは、いそ が Codex と検討済み。資料は [design/](design/) にある（ZIP「Ouchi-v3.1」の中身をそのまま入れた）。
   - まず [design/README.md](design/README.md)（Claude Code への申し送り）と [design/Ouchi-Brief-v8.md](design/Ouchi-Brief-v8.md)（企画書）を読む
@@ -96,6 +96,18 @@
 - 画面（2-2）：予定のタブの月間の表示と選んだ日の一覧（`src/schedule/`）。日付は日本時間で計算（`date.ts`）。時間帯のみの予定は灰色の「予定あり」だけ。カテゴリの絵は、カテゴリの一覧を決めてから（未定）。
 - フォーム（2-3）：`EventForm.tsx`（追加・編集・削除）、`EventDetail.tsx`（家族の予定は読むだけ）。通信が無いと保存せず入力を残す。409 は上書きせず最新を見せる。
 - 端末の控え（2-3）：`cache.ts`。localStorage に月ごとに丸ごと置き換え。**ほかの家族の予定は時間だけ**で残す（決定 7-A）ので、決定 11 の取り消しの知らせ（`sync_grants`）は作っていない。ログアウト・401 で全部消す。
+
+## 車の予約（2-4、2026-12-16）
+
+- 表は `car_reservations`（`migrations/0007_car.sql`）。`car_rules`・`car_exceptions` は 2-5c で足す。
+- **D1 の保証の確認（公式。2026-12-16 に読んだ）**
+  - `batch()`："D1 runs the statements in order in one SQLite transaction and commits them together." / "If a statement fails or D1 cannot commit the transaction, none of the changes in the batch take effect."（https://developers.cloudflare.com/d1/worker-api/d1-database/ ）。ただし **0行の UPDATE は失敗ではない**ので、batch は戻らない。
+  - 順番："Each individual D1 database is inherently single-threaded, and processes queries one at a time."（https://developers.cloudflare.com/d1/platform/limits/ ）
+  - 外部キー：D1 は `PRAGMA defer_foreign_keys` だけを説明している（`DEFERRABLE INITIALLY DEFERRED` の記述は無い）。使っていない。
+- **実環境の並行の試験（2026-12-16）**：使い捨ての D1 を作り、`scripts/d1-race-test.mjs` で、重なる予約を20件ずつ同時に10回（200件）送った → 各回1件だけ通り、重なりは0組。予約2件を同じ空き枠へ同時に動かす試験も、10回とも1件だけ通った。試験の D1 は消した。
+- 方式：予定と予約は**1つの batch**で書き、各文に「車が空いている」「予定の版が同じ」「車の書き込みが通った」の条件を付ける。片方が通らなければ全部が0行になるので、仮の予定の行や「戻す」処理は作っていない（architecture.md の 3.4 の 3）。
+- API：予定に紐づかない予約は `server/car/routes.ts`（`/api/car`）。予定に付ける車は `POST/PATCH /api/events` の `car`（時刻の組・`null` で外す）。家族には時間・「車の予約あり」・予約者だけ（`server/car/share.ts`、一覧と 409 で同じ形）。予定を消すと予約も取り消す。
+- 画面：フォームの「車を使う」（前後30分の提案。予定を動かすと同じだけ動く）、重複の知らせと「車を予約せず予定だけ保存」、非公開・時間帯のみの予定に車を付けるときの注意。予定のタブに選んだ日の車の予約。**予定に紐づかない車だけの予約の画面は無い**（API だけ）。
 
 ## 6. 守ること
 

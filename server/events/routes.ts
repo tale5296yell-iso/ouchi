@@ -1,8 +1,10 @@
 import { type Context, Hono } from 'hono'
 
 import { requireMember, requireUser } from '../auth/require'
+import { carConflict, carTimes, NO_OVERLAP } from '../car/sql'
 import type { AppEnv } from '../env'
 import { nowSec } from '../lib/crypto'
+import { isJstMidnight, MAX_LENGTH, MAX_RANGE, minuteAt } from '../lib/time'
 import { text } from '../lib/validate'
 import { type EventRecord, projectEventFor, type Visibility } from './share'
 
@@ -24,29 +26,9 @@ type C = Context<AppEnv>
 const bad = (c: C, message: string) => c.json({ error: { code: 'bad_request', message } }, 400)
 const notFound = (c: C) => c.json({ error: { code: 'not_found', message: '見つかりません' } }, 404)
 
-const DAY = 24 * 60 * 60
-const JST = 9 * 60 * 60
-/** 2000-01-01〜2100-01-01 の外の時刻は断る */
-const MIN_AT = 946_684_800
-const MAX_AT = 4_102_444_800
-/** 1つの予定の長さと、一覧で読む期間の上限 */
-const MAX_LENGTH = 366 * DAY
-const MAX_RANGE = 100 * DAY
 const MAX_MEMBERS = 10
 
 const VISIBILITIES: readonly Visibility[] = ['private', 'busy', 'full']
-
-/** 分の単位にそろった時刻（秒は0）。それ以外は null */
-export function minuteAt(v: unknown): number | null {
-  return typeof v === 'number' && Number.isInteger(v) && v % 60 === 0 && v >= MIN_AT && v <= MAX_AT
-    ? v
-    : null
-}
-
-/** 日本時間の0時か */
-export function isJstMidnight(t: number): boolean {
-  return (t + JST) % DAY === 0
-}
 
 const SELECT = `
   SELECT e.id, e.owner_user_id AS ownerUserId, om.id AS ownerMemberId, e.visibility,
@@ -54,25 +36,49 @@ const SELECT = `
          e.start_at AS startAt, e.end_at AS endAt, e.version,
          (SELECT group_concat(em.member_id) FROM event_members em
             JOIN members m ON m.id = em.member_id AND m.deleted_at IS NULL
-           WHERE em.event_id = e.id) AS memberIds
+           WHERE em.event_id = e.id) AS memberIds,
+         cr.id AS carId, cr.start_at AS carStartAt, cr.end_at AS carEndAt, cr.version AS carVersion
     FROM events e
+    LEFT JOIN car_reservations cr ON cr.event_id = e.id AND cr.occurrence_key = 0
+                                 AND cr.status = 'active'
     LEFT JOIN members om ON om.user_id = e.owner_user_id AND om.family_id = e.family_id
                         AND om.deleted_at IS NULL
    WHERE e.family_id = ? AND e.deleted_at IS NULL
      AND NOT (e.visibility = 'private' AND e.owner_user_id != ?)`
 
-type Row = Omit<EventRecord, 'allDay' | 'memberIds'> & {
+type Row = Omit<EventRecord, 'allDay' | 'memberIds' | 'car'> & {
   allDay: number
   memberIds: string | null
+  carId: string | null
+  carStartAt: number | null
+  carEndAt: number | null
+  carVersion: number | null
 }
 
-function toRecord(r: Row): EventRecord {
+function toRecord({ carId, carStartAt, carEndAt, carVersion, ...r }: Row): EventRecord {
   return {
     ...r,
     allDay: Boolean(r.allDay),
     memberIds: r.memberIds ? r.memberIds.split(',').sort() : [],
+    car:
+      carId && carStartAt !== null && carEndAt !== null && carVersion !== null
+        ? { id: carId, startAt: carStartAt, endAt: carEndAt, version: carVersion }
+        : null,
   }
 }
+
+/**
+ * 入力の car：無い（undefined）なら車は変えない、null なら車を外す、時刻の組なら車を付ける・動かす。
+ * 読めなければ false
+ */
+function readCar(body: Record<string, unknown>) {
+  if (!('car' in body) || body.car === undefined) return undefined
+  if (body.car === null) return null
+  return carTimes(body.car) ?? false
+}
+
+const forbiddenChild = (c: C) =>
+  c.json({ error: { code: 'forbidden', message: '車の予約は大人だけができます' } }, 403)
 
 async function findVisible(c: C, id: string): Promise<EventRecord | null> {
   const me = c.get('me')
@@ -185,18 +191,28 @@ async function readFields(
   return { title, location, memo, category, allDay, startAt, endAt, visibility, memberIds }
 }
 
-function memberStatements(c: C, eventId: string, memberIds: string[], version: number) {
+type Cond = { sql: string; args: unknown[] }
+const ALWAYS: Cond = { sql: '1', args: [] }
+
+function memberStatements(
+  c: C,
+  eventId: string,
+  memberIds: string[],
+  version: number,
+  extra: Cond = ALWAYS,
+) {
   const db = c.env.DB
-  // 予定の版がまだ version のとき（同じ一括の中で、予定の書き換えより前）だけ、対象の家族を入れ替える
-  const guard = 'EXISTS (SELECT 1 FROM events WHERE id = ? AND version = ?)'
+  // 予定の版がまだ version のとき（同じ一括の中で、予定の書き換えより前）で、
+  // 車の書き込みも通ったときだけ、対象の家族を入れ替える
+  const guard = `EXISTS (SELECT 1 FROM events WHERE id = ? AND version = ?) AND ${extra.sql}`
   return [
     db
       .prepare(`DELETE FROM event_members WHERE event_id = ? AND ${guard}`)
-      .bind(eventId, eventId, version),
+      .bind(eventId, eventId, version, ...extra.args),
     ...memberIds.map((m) =>
       db
         .prepare(`INSERT INTO event_members (event_id, member_id) SELECT ?, ? WHERE ${guard}`)
-        .bind(eventId, m, eventId, version),
+        .bind(eventId, m, eventId, version, ...extra.args),
     ),
   ]
 }
@@ -206,31 +222,66 @@ events.post('/', async (c) => {
   if (!body || typeof body !== 'object') return bad(c, '入力を確かめてください')
   const f = await readFields(c, body)
   if (typeof f === 'string') return bad(c, f)
+  const carReq = readCar(body)
+  if (carReq === false) return bad(c, '車を使う時間を確かめてください')
   const me = c.get('me')
+  if (carReq && me.role === 'child') return forbiddenChild(c)
   const id = crypto.randomUUID()
   const now = nowSec()
-  await c.env.DB.batch([
-    c.env.DB.prepare(
-      `INSERT INTO events (id, family_id, owner_user_id, visibility, title, location, memo, category,
+  const db = c.env.DB
+  // 車を付けるときは、予定の行の作成にも「車が空いている」を条件に入れる。
+  // batch は1つの取引なので、予定と予約は両方できるか、両方できないか（予定だけが残らない）
+  const free: Cond = carReq
+    ? { sql: NO_OVERLAP, args: [me.familyId, '', carReq.endAt, carReq.startAt] }
+    : ALWAYS
+  const carStmts = carReq
+    ? [
+        db
+          .prepare(
+            `INSERT INTO car_reservations (id, family_id, user_id, event_id, occurrence_key,
+                                           start_at, end_at, status, created_at, updated_at)
+             SELECT ?, ?, ?, ?, 0, ?, ?, 'active', ?, ? WHERE EXISTS (SELECT 1 FROM events WHERE id = ?)`,
+          )
+          .bind(
+            crypto.randomUUID(),
+            me.familyId,
+            c.get('user').id,
+            id,
+            carReq.startAt,
+            carReq.endAt,
+            now,
+            now,
+            id,
+          ),
+      ]
+    : []
+  const [made] = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO events (id, family_id, owner_user_id, visibility, title, location, memo, category,
                            all_day, start_at, end_at, version, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-    ).bind(
-      id,
-      me.familyId,
-      c.get('user').id,
-      f.visibility,
-      f.title,
-      f.location,
-      f.memo,
-      f.category,
-      f.allDay ? 1 : 0,
-      f.startAt,
-      f.endAt,
-      now,
-      now,
-    ),
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ? WHERE ${free.sql}`,
+      )
+      .bind(
+        id,
+        me.familyId,
+        c.get('user').id,
+        f.visibility,
+        f.title,
+        f.location,
+        f.memo,
+        f.category,
+        f.allDay ? 1 : 0,
+        f.startAt,
+        f.endAt,
+        now,
+        now,
+        ...free.args,
+      ),
+    ...carStmts,
     ...memberStatements(c, id, f.memberIds, 1),
   ])
+  if (carReq && !made?.meta.changes) return carConflict(c, carReq.startAt, carReq.endAt)
   const rec = await findVisible(c, id)
   return c.json({ event: rec && projectEventFor(c.get('user').id, rec) }, 201)
 })
@@ -271,13 +322,102 @@ events.patch('/:id', async (c) => {
   const rec = own.rec
   const f = await readFields(c, body, rec)
   if (typeof f === 'string') return bad(c, f)
+  const carReq = readCar(body)
+  if (carReq === false) return bad(c, '車を使う時間を確かめてください')
+  if (carReq && c.get('me').role === 'child') return forbiddenChild(c)
   const next = rec.version + 1
+  const db = c.env.DB
+  const now = nowSec()
+  // 予定の版が読んだときのままか（同じ batch の中で、予定を書き換える前に見る）
+  const evGuard =
+    'EXISTS (SELECT 1 FROM events WHERE id = ? AND version = ? AND deleted_at IS NULL)'
+  const evArgs = [id, rec.version]
+  // 車の書き込み（あれば）と、それが通ったかの印。予定の書き換えと対象の家族の入れ替えは、印が立ったときだけ通る
+  let carStmts: D1PreparedStatement[] = []
+  let done: Cond = ALWAYS
+  let carRowId = ''
+  if (carReq !== undefined) {
+    // 取り消した行も残っている（同じ回に行は1つだけ）ので、あればその行を使い直す
+    const row = await db
+      .prepare(
+        'SELECT id, status, version FROM car_reservations WHERE event_id = ? AND occurrence_key = 0',
+      )
+      .bind(id)
+      .first<{ id: string; status: string; version: number }>()
+    carRowId = row?.id ?? ''
+    if (carReq && row) {
+      carStmts = [
+        db
+          .prepare(
+            `UPDATE car_reservations SET start_at = ?, end_at = ?, status = 'active',
+                    version = version + 1, updated_at = ?
+              WHERE id = ? AND version = ? AND ${evGuard} AND ${NO_OVERLAP}`,
+          )
+          .bind(
+            carReq.startAt,
+            carReq.endAt,
+            now,
+            row.id,
+            row.version,
+            ...evArgs,
+            c.get('me').familyId,
+            row.id,
+            carReq.endAt,
+            carReq.startAt,
+          ),
+      ]
+      done = {
+        sql: `EXISTS (SELECT 1 FROM car_reservations WHERE id = ? AND version = ? AND status = 'active'
+                        AND start_at = ? AND end_at = ?)`,
+        args: [row.id, row.version + 1, carReq.startAt, carReq.endAt],
+      }
+    } else if (carReq) {
+      const carId = crypto.randomUUID()
+      carStmts = [
+        db
+          .prepare(
+            `INSERT INTO car_reservations (id, family_id, user_id, event_id, occurrence_key,
+                                           start_at, end_at, status, created_at, updated_at)
+             SELECT ?, ?, ?, ?, 0, ?, ?, 'active', ?, ? WHERE ${evGuard} AND ${NO_OVERLAP}`,
+          )
+          .bind(
+            carId,
+            c.get('me').familyId,
+            c.get('user').id,
+            id,
+            carReq.startAt,
+            carReq.endAt,
+            now,
+            now,
+            ...evArgs,
+            c.get('me').familyId,
+            '',
+            carReq.endAt,
+            carReq.startAt,
+          ),
+      ]
+      done = { sql: 'EXISTS (SELECT 1 FROM car_reservations WHERE id = ?)', args: [carId] }
+    } else if (row?.status === 'active') {
+      carStmts = [
+        db
+          .prepare(
+            `UPDATE car_reservations SET status = 'cancelled', version = version + 1, updated_at = ?
+              WHERE id = ? AND version = ? AND ${evGuard}`,
+          )
+          .bind(now, row.id, row.version, ...evArgs),
+      ]
+      done = {
+        sql: `EXISTS (SELECT 1 FROM car_reservations WHERE id = ? AND version = ? AND status = 'cancelled')`,
+        args: [row.id, row.version + 1],
+      }
+    }
+  }
   // 対象の家族の入れ替え（読んだ版の条件つき）と予定の書き換えを、1回の一括（同じトランザクション）で行う。
   // 入れ替えを先に置くので、負けた側（版が進んでいる）は何も書き換えず、勝った側だけが両方とも通る。
   const update = c.env.DB.prepare(
     `UPDATE events SET visibility = ?, title = ?, location = ?, memo = ?, category = ?, all_day = ?,
             start_at = ?, end_at = ?, version = ?, updated_at = ?
-      WHERE id = ? AND owner_user_id = ? AND version = ? AND deleted_at IS NULL`,
+      WHERE id = ? AND owner_user_id = ? AND version = ? AND deleted_at IS NULL AND ${done.sql}`,
   ).bind(
     f.visibility,
     f.title,
@@ -288,19 +428,30 @@ events.patch('/:id', async (c) => {
     f.startAt,
     f.endAt,
     next,
-    nowSec(),
+    now,
     id,
     c.get('user').id,
     rec.version,
+    ...done.args,
   )
-  const results = await c.env.DB.batch([
-    ...memberStatements(c, id, f.memberIds, rec.version),
-    update,
-  ])
-  if (!results[results.length - 1].meta.changes) {
-    // 読んだ後に、ほかの端末が先に書き換えた・消した
-    const now = await findVisible(c, id)
-    return now ? conflict(c, now) : notFound(c)
+  let changed = 0
+  try {
+    const results = await db.batch([
+      ...carStmts,
+      ...memberStatements(c, id, f.memberIds, rec.version, done),
+      update,
+    ])
+    changed = results[results.length - 1]?.meta.changes ?? 0
+  } catch {
+    // 同じ回の予約が同時に作られた（一意の制約）など。batch は丸ごと戻っている
+    changed = 0
+  }
+  if (!changed) {
+    const cur = await findVisible(c, id)
+    if (!cur) return notFound(c)
+    // 予定の版が進んでいれば同時の更新。そうでなければ車が重なった
+    if (cur.version !== rec.version || !carReq) return conflict(c, cur)
+    return carConflict(c, carReq.startAt, carReq.endAt, carRowId)
   }
   const after = await findVisible(c, id)
   return c.json({ event: after && projectEventFor(c.get('user').id, after) })
@@ -311,13 +462,24 @@ events.delete('/:id', async (c) => {
   const own = await ownEvent(c, id, Number(c.req.query('version')))
   if (own.res) return own.res
   const now = nowSec()
-  const r = await c.env.DB.prepare(
-    `UPDATE events SET deleted_at = ?, updated_at = ?, version = version + 1
-      WHERE id = ? AND owner_user_id = ? AND version = ? AND deleted_at IS NULL`,
-  )
-    .bind(now, now, id, c.get('user').id, own.rec.version)
-    .run()
-  if (!r.meta.changes) {
+  const db = c.env.DB
+  // 予定を消したら、紐づく車の予約も取り消す（同じ batch。予定の版が合うときだけ）
+  const [, r] = await db.batch([
+    db
+      .prepare(
+        `UPDATE car_reservations SET status = 'cancelled', version = version + 1, updated_at = ?
+          WHERE event_id = ? AND status = 'active'
+            AND EXISTS (SELECT 1 FROM events WHERE id = ? AND version = ? AND deleted_at IS NULL)`,
+      )
+      .bind(now, id, id, own.rec.version),
+    db
+      .prepare(
+        `UPDATE events SET deleted_at = ?, updated_at = ?, version = version + 1
+          WHERE id = ? AND owner_user_id = ? AND version = ? AND deleted_at IS NULL`,
+      )
+      .bind(now, now, id, c.get('user').id, own.rec.version),
+  ])
+  if (!r?.meta.changes) {
     const cur = await findVisible(c, id)
     return cur ? conflict(c, cur) : notFound(c)
   }

@@ -3,6 +3,7 @@ import { csrf } from 'hono/csrf'
 import { HTTPException } from 'hono/http-exception'
 
 import { auth } from './auth/routes'
+import { car } from './car/routes'
 import type { AppEnv } from './env'
 import { events } from './events/routes'
 import { family } from './family/routes'
@@ -23,6 +24,7 @@ app.route('/auth', auth)
 app.route('/me', me)
 app.route('/family', family)
 app.route('/events', events)
+app.route('/car', car)
 app.route('/push', push)
 
 app.notFound((c) => c.json({ error: { code: 'not_found', message: '見つかりません' } }, 404))

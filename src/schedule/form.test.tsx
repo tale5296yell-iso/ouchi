@@ -42,6 +42,7 @@ function serve(
   return route({
     'GET /api/events': () => Response.json({ events }),
     'GET /api/family': () => Response.json({ members: MEMBERS }),
+    'GET /api/car': () => Response.json({ reservations: [] }),
     ...extra,
   })
 }
@@ -78,6 +79,7 @@ describe('予定の追加', () => {
       memo: null,
       visibility: 'busy',
       memberIds: ['m3'],
+      car: null,
     })
   })
 
@@ -264,5 +266,118 @@ describe('端末の控え', () => {
     expect(loadMonth('u2', GRID.from)).toBeNull()
     clearEventCache()
     expect(loadMonth('u1', GRID.from)).toBeNull()
+  })
+})
+
+describe('車を使う', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  })
+
+  async function openNew(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole('button', { name: '予定を追加' }))
+    await user.type(screen.getByLabelText('件名'), 'スイミング')
+    await user.clear(screen.getByLabelText('始まりの時刻'))
+    await user.type(screen.getByLabelText('始まりの時刻'), '14:00')
+    await user.clear(screen.getByLabelText('終わりの時刻'))
+    await user.type(screen.getByLabelText('終わりの時刻'), '15:00')
+    await user.click(screen.getByLabelText('車を使う'))
+  }
+
+  it('前後30分を提案し、予定を動かすと車も同じだけ動く', async () => {
+    const user = userEvent.setup()
+    const calls = serve({
+      'POST /api/events': () => Response.json({ event: mine() }, { status: 201 }),
+    })
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await openNew(user)
+    expect(screen.getByLabelText('出発')).toHaveValue('13:30')
+    expect(screen.getByLabelText('返却')).toHaveValue('15:30')
+    await user.clear(screen.getByLabelText('始まりの時刻'))
+    await user.type(screen.getByLabelText('始まりの時刻'), '13:00')
+    expect(screen.getByLabelText('出発')).toHaveValue('12:30')
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    await screen.findByRole('heading', { name: '2026年12月' })
+    expect(calls.find((c) => c.key === 'POST /api/events')?.body).toMatchObject({
+      car: { startAt: S + 12.5 * 3600, endAt: S + 15.5 * 3600 },
+    })
+  })
+
+  it('重なれば入力を保ち、「車を予約せず予定だけ保存」で車なしで送り直す', async () => {
+    const user = userEvent.setup()
+    let n = 0
+    const calls = serve({
+      'POST /api/events': () =>
+        ++n === 1
+          ? Response.json(
+              {
+                error: { code: 'car_conflict', message: '車の予約が重なっています' },
+                conflicts: [
+                  {
+                    id: 'c1',
+                    mine: false,
+                    label: '車の予約あり',
+                    reservedBy: 'm2',
+                    startAt: S + 14.5 * 3600,
+                    endAt: S + 16.5 * 3600,
+                  },
+                ],
+              },
+              { status: 409 },
+            )
+          : Response.json({ event: mine() }, { status: 201 }),
+    })
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await openNew(user)
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('車の予約が重なっています')
+    expect(alert).toHaveTextContent('14:30 – 16:30 はな')
+    expect(screen.getByLabelText('件名')).toHaveValue('スイミング')
+    await user.click(screen.getByRole('button', { name: '車を予約せず予定だけ保存' }))
+    await screen.findByRole('heading', { name: '2026年12月' })
+    const posts = calls.filter((c) => c.key === 'POST /api/events')
+    expect(posts[1]?.body).toMatchObject({ title: 'スイミング', car: null })
+  })
+
+  it('家族に内容を見せない予定に車を付けると、時間と名前が見えると知らせる', async () => {
+    const user = userEvent.setup()
+    serve()
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await openNew(user)
+    expect(screen.queryByRole('note')).not.toBeInTheDocument()
+    await user.click(screen.getByLabelText(/完全非公開/))
+    expect(screen.getByRole('note')).toHaveTextContent(
+      '車の予約（13:30〜15:30）と、あなたの名前は家族に見えます',
+    )
+  })
+
+  it('選んだ日の車の予約を、時間と予約者で出す。無ければその旨', async () => {
+    const user = userEvent.setup()
+    route({
+      'GET /api/events': () => Response.json({ events: [] }),
+      'GET /api/family': () => Response.json({ members: MEMBERS }),
+      'GET /api/car': () =>
+        Response.json({
+          reservations: [
+            {
+              id: 'c1',
+              mine: false,
+              label: '車の予約あり',
+              reservedBy: 'm2',
+              startAt: S + 13.5 * 3600,
+              endAt: S + 15.5 * 3600,
+            },
+          ],
+        }),
+    })
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    const car = await screen.findByRole('heading', { name: '車の予約' })
+    const section = car.closest('section') as HTMLElement
+    expect(section).toHaveTextContent('13:30 – 15:30')
+    expect(section).toHaveTextContent('はな')
+    await user.click(screen.getByRole('button', { name: '12月20日（日）' }))
+    expect(screen.getByText('この日は車の予約はありません。')).toBeInTheDocument()
   })
 })
