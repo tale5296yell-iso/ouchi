@@ -2,14 +2,71 @@ import path from 'node:path'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
+import { VitePWA } from 'vite-plugin-pwa'
 
 /*
  * 画面のビルド。入力は src/ と public/ だけ（docs/ は読まない）。
  * 家と車の絵などの素材は、ログインの後に API から配る（静的なファイルに入れない）。
  * ビルドの後に scripts/check-assets.mjs が、dist/ に docs/design/ のファイルが混ざっていないかを確かめる。
  */
-export default defineConfig({
-  plugins: [react(), tailwindcss()],
+export default defineConfig(({ mode }) => ({
+  plugins: [
+    react(),
+    tailwindcss(),
+    VitePWA({
+      // 新しい版は「更新する」を押したときに切り替える（src/pwa/UpdateBanner.tsx）
+      registerType: 'prompt',
+      injectRegister: false,
+      disable: mode === 'test',
+      devOptions: { enabled: false },
+      includeAssets: ['favicon.svg', 'apple-touch-icon-180x180.png'],
+      // manifest は CSS 変数を使えないので、色を HEX で書く（src/index.css と同じ値）
+      manifest: {
+        id: '/',
+        name: 'おうち',
+        short_name: 'おうち',
+        description: '家族の予定・車・Todo をまとめて扱う',
+        lang: 'ja',
+        start_url: '/',
+        scope: '/',
+        display: 'standalone',
+        theme_color: '#fcfaf5',
+        background_color: '#fcfaf5',
+        icons: [
+          { src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+          { src: 'pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+          {
+            src: 'maskable-icon-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
+          },
+        ],
+      },
+      workbox: {
+        /*
+         * 端末に保存するのはアプリの枠（HTML・JS・CSS・アイコン）だけ。
+         * /api の答え（家族の予定・Todo・家と車の絵など）は保存しない（decisions.md の 7-A）。
+         */
+        clientsClaim: true,
+        globPatterns: ['**/*.{js,css,html,svg,png}'],
+        navigateFallback: '/index.html',
+        navigateFallbackDenylist: [/^\/api\//],
+        runtimeCaching: [
+          {
+            // 見出しの書体は先に保存せず、使ったときに保存する（文字の範囲ごとにファイルが多い）
+            urlPattern: ({ request }) => request.destination === 'font',
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'ouchi-fonts',
+              expiration: { maxEntries: 200, maxAgeSeconds: 60 * 60 * 24 * 365 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+        ],
+      },
+    }),
+  ],
   publicDir: 'public',
   resolve: {
     alias: {
@@ -18,4 +75,4 @@ export default defineConfig({
   },
   // pnpm dev のとき、/api を wrangler dev（pnpm dev:api）へ中継する
   server: { proxy: { '/api': 'http://127.0.0.1:8787' } },
-})
+}))

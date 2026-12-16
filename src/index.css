@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "@fontsource/zen-maru-gothic/700.css";
 
 /* 配色は docs/design/README.md の「配色の決定事項｜Ver.3.1」 */
 @theme {
@@ -6,10 +7,67 @@
   --color-ink: #1d3932;
   --color-home: #216b54;
   --color-home-strong: #1b624f;
+  --color-schedule: #527ba3;
+  --color-schedule-strong: #355f88;
+  --color-todo: #b86d50;
+  --color-todo-strong: #99482f;
+  --color-kondate: #c58b38;
+  --color-kondate-strong: #885510;
+  --color-life: #8675a3;
+  --color-life-strong: #674e89;
+  --font-heading: "Zen Maru Gothic", ui-sans-serif, system-ui, sans-serif;
 }
 
+/*
+ * 本文の大きさ。見本は 16px、企画は 17px。実機で比べるため、暮らしのタブで切り替えられる。
+ * Tailwind の大きさは rem なので、ここを変えると全体が同じ割合で変わる。端末の文字の設定にも従う。
+ */
 html {
+  font-size: 100%;
   background: var(--color-paper);
   color: var(--color-ink);
   line-height: 1.6;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+html[data-text-size="17"] {
+  font-size: 106.25%;
+}
+
+body {
+  font-family: ui-sans-serif, system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  overflow-wrap: anywhere;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-heading);
+  font-weight: 700;
+}
+
+/* タブごとの色。ヘッダーは基本色19%と白を混ぜた色から生成りへ、選択中のタブの背景は基本色11%と白 */
+[data-tab] {
+  --tab-header: color-mix(in srgb, var(--tab-base) 19%, white);
+  --tab-selected: color-mix(in srgb, var(--tab-base) 11%, white);
+}
+[data-tab="home"] {
+  --tab-base: var(--color-home);
+  --tab-strong: var(--color-home-strong);
+}
+[data-tab="schedule"] {
+  --tab-base: var(--color-schedule);
+  --tab-strong: var(--color-schedule-strong);
+}
+[data-tab="todo"] {
+  --tab-base: var(--color-todo);
+  --tab-strong: var(--color-todo-strong);
+}
+[data-tab="kondate"] {
+  --tab-base: var(--color-kondate);
+  --tab-strong: var(--color-kondate-strong);
+}
+[data-tab="life"] {
+  --tab-base: var(--color-life);
+  --tab-strong: var(--color-life-strong);
 }

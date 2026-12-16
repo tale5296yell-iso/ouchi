@@ -1,26 +1,23 @@
-import { useEffect, useState } from 'react'
+import { Layout } from './app/Layout'
+import { tabFromPath } from './app/tabs'
+import { usePath } from './app/usePath'
+import { HomePage, LifePage, PlaceholderPage } from './pages/Pages'
+import { UpdateBanner } from './pwa/UpdateBanner'
 
-type Health = 'loading' | 'ok' | 'error'
-
-/** M0 の骨組み。API（/api/health）につながるかだけを出す。画面は PR 0-2 から作る */
 export function App() {
-  const [health, setHealth] = useState<Health>('loading')
-
-  useEffect(() => {
-    fetch('/api/health')
-      .then((res) => setHealth(res.ok ? 'ok' : 'error'))
-      .catch(() => setHealth('error'))
-  }, [])
+  const [path, navigate] = usePath()
+  const tab = tabFromPath(path)
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col gap-4 p-6">
-      <h1 className="text-2xl font-bold text-home-strong">おうち</h1>
-      <p>家族の生活管理アプリ（準備中）</p>
-      <p role="status">
-        {health === 'loading' && 'サーバーを確かめています…'}
-        {health === 'ok' && 'サーバーにつながりました'}
-        {health === 'error' && 'サーバーにつながりませんでした'}
-      </p>
-    </main>
+    <>
+      <Layout tab={tab} onNavigate={navigate}>
+        {tab.id === 'home' && <HomePage />}
+        {tab.id === 'schedule' && <PlaceholderPage what="予定と車の予約" />}
+        {tab.id === 'todo' && <PlaceholderPage what="Todo" />}
+        {tab.id === 'kondate' && <PlaceholderPage what="こんだてへの入口" />}
+        {tab.id === 'life' && <LifePage />}
+      </Layout>
+      <UpdateBanner />
+    </>
   )
 }
