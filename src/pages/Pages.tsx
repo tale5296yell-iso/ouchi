@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { logout, type Me } from '@/auth/useMe'
 import { FamilySection } from '@/family/FamilySection'
 import { InstallHintCard, InstallSection } from '@/pwa/InstallSection'
+import { CarConflictNotice } from '@/schedule/CarConflicts'
 import { TextSizeSetting } from '@/settings/TextSizeSetting'
 import { TrialSection } from '@/trial/TrialSection'
 
@@ -14,7 +15,7 @@ function Card({ children }: { children: React.ReactNode }) {
   )
 }
 
-export function HomePage({ me }: { me: Me }) {
+export function HomePage({ me, onNavigate }: { me: Me; onNavigate?: (path: string) => void }) {
   if (!me.member) {
     return (
       <Card>
@@ -28,6 +29,7 @@ export function HomePage({ me }: { me: Me }) {
         <h2 className="text-lg">{me.member.displayName}さん、おかえりなさい</h2>
         <p>{me.member.family.name}</p>
       </Card>
+      {onNavigate && <CarConflictNotice onOpen={() => onNavigate('/schedule')} />}
       <InstallHintCard />
     </>
   )

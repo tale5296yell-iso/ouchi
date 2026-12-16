@@ -20,7 +20,8 @@
   "preview_urls": true,
   "observability": { "enabled": true },
   // 送る時刻を過ぎた通知を送る（server/push/routes.ts の dispatchDue）。毎分。アカウントの Cron の枠は5つ
-  "triggers": { "crons": ["* * * * *"] },
+  // 毎分：通知の送信箱。毎日 3:17（日本時間）：繰り返しの車の先の回を足す（server/car/cron.ts）
+  "triggers": { "crons": ["* * * * *", "17 18 * * *"] },
   // 家族のデータ。仮公開も同じ DB を使う。表の形は migrations/ の SQL で変える（家族のデータが入った後は足すだけ）
   "d1_databases": [
     {

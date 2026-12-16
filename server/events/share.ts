@@ -31,6 +31,10 @@ export type EventRecord = {
   rrule: string | null
   /** 繰り返しの回の識別子（元の回の始まりの時刻）。本人の応答にだけ出す（動かした回の元の時刻を漏らさない） */
   occurrenceKey: number | null
+  /** 繰り返しの車の前後（分）。本人の応答にだけ出す */
+  carRule: { beforeMin: number; afterMin: number } | null
+  /** この回だけ車なし。本人の応答にだけ出す */
+  carOff: boolean
 }
 
 export type EventCar = { id: string; startAt: number; endAt: number; version: number }
@@ -53,6 +57,8 @@ export type OwnEventView = {
   car: EventCar | null
   rrule: string | null
   occurrenceKey: number | null
+  carRule: { beforeMin: number; afterMin: number } | null
+  carOff: boolean
 }
 
 /**
@@ -61,7 +67,7 @@ export type OwnEventView = {
  */
 export type SharedEventView = Omit<
   OwnEventView,
-  'mine' | 'version' | 'visibility' | 'car' | 'rrule' | 'occurrenceKey'
+  'mine' | 'version' | 'visibility' | 'car' | 'rrule' | 'occurrenceKey' | 'carRule' | 'carOff'
 > & {
   mine: false
   visibility: 'full'
@@ -101,6 +107,8 @@ export function projectEventFor(viewerUserId: string, e: EventRecord): EventView
       car: e.car ? { ...e.car } : null,
       rrule: e.rrule,
       occurrenceKey: e.occurrenceKey,
+      carRule: e.carRule ? { ...e.carRule } : null,
+      carOff: e.carOff,
     }
   }
   switch (e.visibility) {

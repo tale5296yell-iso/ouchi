@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, Lock, Plus, Repeat } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { ApiError, api } from '@/lib/api'
+import { CarConflicts } from './CarConflicts'
 import { loadMonth, saveMonth } from './cache'
 import {
   addMonths,
@@ -235,6 +236,9 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
           {String(new Date(data.savedAt).getMinutes()).padStart(2, '0')}
           分の時点の内容です（家族の予定は時間だけ）。
         </p>
+      )}
+      {data.status === 'ok' && data.savedAt === undefined && (
+        <CarConflicts key={reload} onChanged={() => setReload((n) => n + 1)} />
       )}
       <div className="flex items-center justify-between gap-2">
         <button

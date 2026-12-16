@@ -393,7 +393,7 @@ describe('繰り返し', () => {
   const series = (over: Partial<DetailedEvent> = {}) =>
     mine({ rrule: 'FREQ=MONTHLY;BYDAY=3SA', occurrenceKey: S + 14 * 3600, ...over })
 
-  it('始まりの日に合わせた選択肢から選び、終わりの日を付けて送る。車の欄は隠す', async () => {
+  it('始まりの日に合わせた選択肢から選び、終わりの日を付けて送る。毎回の車も付けられる', async () => {
     const user = userEvent.setup()
     const calls = serve({
       'POST /api/events': () => Response.json({ event: mine() }, { status: 201 }),
@@ -402,14 +402,14 @@ describe('繰り返し', () => {
     await user.click(await screen.findByRole('button', { name: '予定を追加' }))
     await user.type(screen.getByLabelText('件名'), 'スイミング')
     await user.selectOptions(screen.getByLabelText('繰り返し'), '毎月（第3土曜日）')
-    expect(screen.queryByLabelText('車を使う')).not.toBeInTheDocument()
-    expect(screen.getByText('繰り返しの予定には、まだ車を付けられません。')).toBeInTheDocument()
+    await user.click(screen.getByLabelText('車を使う'))
+    expect(screen.getByText(/毎回、車を予約します/)).toBeInTheDocument()
     await user.type(screen.getByLabelText(/終わりの日（空なら/), '2027-03-31')
     await user.click(screen.getByRole('button', { name: '保存する' }))
     await screen.findByRole('heading', { name: '2026年12月' })
     expect(calls.find((c) => c.key === 'POST /api/events')?.body).toMatchObject({
       rrule: 'FREQ=MONTHLY;BYDAY=3SA;UNTIL=20270331',
-      car: null,
+      car: { startAt: S + 9.5 * 3600, endAt: S + 11.5 * 3600 },
     })
   })
 
@@ -564,5 +564,96 @@ describe('この回以降', () => {
     await user.click(await screen.findByRole('button', { name: /スイミング/ }))
     await user.click(screen.getByRole('button', { name: 'この回以降' }))
     expect(await screen.findByRole('heading', { name: '予定を変える' })).toBeInTheDocument()
+  })
+})
+
+describe('繰り返しの車', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  })
+
+  it('この回だけの形に「この回は車を使う」を出し、外すと car: false で送る', async () => {
+    const user = userEvent.setup()
+    const occ = mine({
+      rrule: 'FREQ=WEEKLY',
+      occurrenceKey: S + 14 * 3600,
+      carRule: { beforeMin: 30, afterMin: 30 },
+      carOff: false,
+    })
+    const calls = serve(
+      {
+        [`PUT /api/events/e1/occurrences/${S + 14 * 3600}`]: () =>
+          Response.json({ ok: true, version: 2 }),
+      },
+      [occ],
+    )
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(await screen.findByRole('button', { name: /スイミング/ }))
+    await user.click(screen.getByRole('button', { name: /この回だけ/ }))
+    expect(screen.getByLabelText('この回は車を使う')).toBeChecked()
+    await user.click(screen.getByLabelText('この回は車を使う'))
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    await screen.findByRole('heading', { name: '2026年12月' })
+    expect(calls.find((c) => c.key.startsWith('PUT'))?.body).toMatchObject({ car: false })
+  })
+
+  it('すべての回の形では、今の前後の分で車の欄を出す', async () => {
+    const user = userEvent.setup()
+    const base = mine({
+      rrule: 'FREQ=WEEKLY',
+      occurrenceKey: null,
+      carRule: { beforeMin: 15, afterMin: 45 },
+    })
+    serve({ 'GET /api/events/e1': () => Response.json({ event: base }) }, [
+      { ...base, occurrenceKey: S + 14 * 3600 },
+    ])
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(await screen.findByRole('button', { name: /スイミング/ }))
+    await user.click(screen.getByRole('button', { name: 'すべての回' }))
+    expect(await screen.findByLabelText('車を使う')).toBeChecked()
+    expect(screen.getByLabelText('出発')).toHaveValue('13:45')
+    expect(screen.getByLabelText('返却')).toHaveValue('15:45')
+  })
+
+  it('重なった回を知らせ、「この回は車なし」「時間を変える」で解消を送る', async () => {
+    const user = userEvent.setup()
+    let conflicts = [
+      {
+        id: 'r1',
+        startAt: S + 13.5 * 3600,
+        endAt: S + 15.5 * 3600,
+        version: 1,
+        eventId: 'e1',
+        occurrenceKey: S + 14 * 3600,
+        title: 'スイミング',
+      },
+    ]
+    const calls = serve({
+      'GET /api/car/conflicts': () => Response.json({ conflicts }),
+      'POST /api/car/r1/resolve': () => {
+        conflicts = []
+        return Response.json({ ok: true })
+      },
+    })
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    const box = await screen.findByRole('region', { name: '車の予約が重なっている回があります' })
+    expect(box).toHaveTextContent('12月19日（土） 車 13:30 – 15:30')
+    await user.click(screen.getByRole('button', { name: '時間を変える' }))
+    await user.clear(screen.getByLabelText('出発'))
+    await user.type(screen.getByLabelText('出発'), '15:30')
+    await user.clear(screen.getByLabelText('返却'))
+    await user.type(screen.getByLabelText('返却'), '17:00')
+    await user.click(screen.getByRole('button', { name: 'この時間で予約する' }))
+    await vi.waitFor(() =>
+      expect(
+        screen.queryByRole('region', { name: '車の予約が重なっている回があります' }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(calls.find((c) => c.key === 'POST /api/car/r1/resolve')?.body).toEqual({
+      version: 1,
+      startAt: S + 15.5 * 3600,
+      endAt: S + 17 * 3600,
+    })
   })
 })
