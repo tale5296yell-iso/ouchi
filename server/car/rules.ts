@@ -72,7 +72,6 @@ export function insertBookings(
               CASE WHEN EXISTS (
                 SELECT 1 FROM car_reservations o
                  WHERE o.family_id = ? AND o.status = 'active'
-                   AND (o.event_id IS NULL OR o.event_id != ?)
                    AND o.start_at < ${v('e')} AND ${v('s')} < o.end_at)
                 THEN 'conflict' ELSE 'active' END,
               ?, ?
@@ -90,7 +89,6 @@ export function insertBookings(
       a.userId,
       a.eventId,
       a.familyId,
-      a.eventId,
       a.now,
       a.now,
       json,

@@ -757,7 +757,14 @@ events.patch('/:id', async (c) => {
     let ruleStmts: D1PreparedStatement[] = []
     const keepMargins = rule && ruleReq === undefined && seriesChanged ? rule : null
     const useMargins = margins ?? keepMargins
-    if (f.rrule && useMargins) {
+    // 前後も繰り返しの時刻・規則も変わらない保存では、作り直さない（解消済みの予約時刻を保つ）
+    const unchanged =
+      !seriesChanged &&
+      !!rule &&
+      !!margins &&
+      margins.beforeMin === rule.beforeMin &&
+      margins.afterMin === rule.afterMin
+    if (f.rrule && useMargins && !unchanged) {
       const xs = remap
         ? remap.mapped.flatMap((m) =>
             m.to === null ? [] : [{ ...m.x, eventId: id, occurrenceKey: m.to }],
@@ -972,7 +979,7 @@ events.put('/:id/occurrences/:key', async (c) => {
                       status = CASE WHEN EXISTS (
                         SELECT 1 FROM car_reservations o
                          WHERE o.family_id = car_reservations.family_id AND o.status = 'active'
-                           AND (o.event_id IS NULL OR o.event_id != car_reservations.event_id)
+                           AND o.id != car_reservations.id
                            AND o.start_at < ? AND ? < o.end_at)
                         THEN 'conflict' ELSE 'active' END
                 WHERE event_id = ? AND occurrence_key = ? AND (status != 'cancelled' OR ?)
