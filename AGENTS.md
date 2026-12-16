@@ -6,22 +6,33 @@
 
 ## このプロジェクト
 
-家族の生活管理アプリ「おうち」。夫婦で1台の車を共有しながら、予定・送迎・Todo・ゴミ出し・日用品・学校プリント・こんだてをまとめて扱う。夫婦が Android と iPhone で使う PWA（将来は子どもも）。いまは**設計の段階**で、本実装は いそ の承認の後。経緯と次の手順は [docs/HANDOFF.md](docs/HANDOFF.md)、企画とデザインの資料は [docs/design/](docs/design/)。
+家族の生活管理アプリ「おうち」。夫婦で1台の車を共有しながら、予定・送迎・Todo・ゴミ出し・日用品・学校プリント・こんだてをまとめて扱う。夫婦が Android と iPhone で使う PWA（将来は子どもも）。設計は承認済み（2026-12-16、[docs/plans/](docs/plans/)）で、M0 から実装している。**外部に売らない個人開発なので、速さを優先する。**経緯と次の手順は [docs/HANDOFF.md](docs/HANDOFF.md)、企画とデザインの資料は [docs/design/](docs/design/)。
 
 ## コマンド
 
-まだコードが無い。最初の実装の PR で決めて、ここに書く（あわせて `.github/workflows/check.yml`・`preview.yml`・`deploy.yml` を dev-kit のひな形から入れる）。
+pnpm（版は `package.json` の `packageManager`）。Node 22。構成はこんだて（kondate-ui）に合わせる：React＋Vite＋Tailwind（`src/`）、Hono の API を Cloudflare Workers で（`server/`）、Biome、Vitest。
+
+| コマンド | 中身 |
+|---|---|
+| `pnpm install` | 依存パッケージを入れる（クラウドでは `.claude/hooks/cloud-setup.sh` が入れる） |
+| `pnpm dev` / `pnpm dev:api` | 画面の開発サーバー／API（`wrangler dev`、`/api` は画面から中継） |
+| `pnpm check` | 全部の確認：型（`pnpm typecheck`）・lint（`pnpm lint`）・単体テスト（`pnpm test`）・ビルド（`pnpm build`） |
+| `pnpm build` | 画面のビルドと**素材の検査**（`scripts/check-assets.mjs`。`dist/` に `docs/design/` の素材が混ざっていたら止まる） |
+| `pnpm format` | 整形 |
+
+- Actions：`check.yml`（`pnpm check`）、`preview.yml`（仮公開。本番と同じ D1・R2 を使う）、`deploy.yml`（本番の公開。いそが動かす）。
 
 ## Code Review Rules
 
 - 指摘には、壊れる具体的な場面（どんな入力や操作で、何がまずくなるか）を添える。書き方の好みは指摘しない。
 - 保存データ・公開の設定・秘密の値・お金に触る変更は、必ず確かめ、問題があれば P1 以上にする。
 - 整形と lint は CI に任せ、指摘しない。
+- 個人開発で速さを優先する（いそ、2026-12-16）。本番の家族のデータ・個人情報や自宅の絵の漏れ・お金に関わる物を除き、起こりそうにない場面への過剰な守りや、好みの書き方は指摘しない。
 
 ### おうちの観点
 
 - **共有範囲が漏れないか**：「完全非公開」「時間帯のみ共有」の予定・個人用の Todo・写真・プリントの原本の中身が、ほかの家族の画面・通知・家族向けの API・キャッシュに出ないか。車の予約の枠だけは家族に見える、など企画書の決まりどおりか。
-- **自宅の画像と家族の個人情報が外に出ないか**：家と車の画像（`docs/design/assets/home.png`・`away.png` とその後継）を、ログインなしで開ける所（静的なファイル、仮公開の URL、公開のリポジトリ）に置いていないか。外部の API（AI・Google）に送る中身が、必要な範囲に絞られているか。
+- **自宅の画像と家族の個人情報が外に出ないか**：家と車の画像（`docs/design/assets/home.png`・`away.png` とその後継）を、ログインなしで開ける所（静的なファイル、公開のリポジトリ）に置いていないか。仮公開は本番と同じ素材・D1・R2 を使ってよい（いそ、2026-12-16）が、仮公開でもログインの後だけ見せること。外部の API（AI・Google）に送る中身が、必要な範囲に絞られているか。
 - **既存のこんだてアプリに影響を与えないか**：kondate の本番の Worker・D1・家族のデータを変えたり、読み書きの負担を増やしたりしていないか。
 
 ### 設計文書のレビューの観点（重点レビュー＝レベル3のとき）

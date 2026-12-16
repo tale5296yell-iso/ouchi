@@ -1,0 +1,129 @@
+# 仮公開（dev-kit のひな形）
+#
+# PR が「レビュー待ち」になったとき（とその後のプッシュ）に、ビルドして Cloudflare に確認用の版を上げ、
+# URL を PR に書く。本番は変えない（`wrangler versions upload --preview-alias pr-<番号>`）。
+# 下書き（draft）の PR では回さない（Actions の無料枠を守るため）。文書だけの変更でも回さない。
+#
+# 要る物：
+#   シークレット CLOUDFLARE_API_TOKEN（Cloudflare の「Edit Cloudflare Workers」のテンプレートで作ったトークン）
+#   シークレット CLOUDFLARE_ACCOUNT_ID
+#   wrangler.jsonc に "preview_urls": true
+#   wrangler 4.21 以上（package.json の devDependencies に入れておくと、その版を使う）
+# シークレットが無いときは、何もせずに終わる（落ちない）。
+#
+# 注意：確認用の版は、本番と同じバインディング（D1 など）を使う（Cloudflare の仕様）。
+#       本番のデータを持つ Worker は、env.staging に別の Worker と DB を書き、下の WRANGLER_ENV を staging にする。
+# URL は、知っていれば誰でも開ける。版は30日ほどで消える（直近100版は残る）。
+#
+# ▼ プロジェクトに合わせて変える所は「プロジェクトに合わせる」の印の行だけ。
+
+name: 仮公開
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  BUILD_COMMAND: pnpm build # プロジェクトに合わせる（例：pnpm build）
+  WRANGLER_ENV: "" # プロジェクトに合わせる（おうちは仮公開も本番と同じリソースを使う。いそ、2026-12-16）
+  PRE_UPLOAD_COMMAND: "" # プロジェクトに合わせる（例：D1 のマイグレーション `d1 migrations apply <DB名> --remote --env staging`。wrangler の引数だけを書く）
+
+jobs:
+  preview:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: シークレットがあるか
+        id: secrets
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$TOKEN" ] && [ -n "$ACCOUNT" ]; then echo "ok=true" >>"$GITHUB_OUTPUT"
+          else echo "ok=false" >>"$GITHUB_OUTPUT"; echo "::notice::CLOUDFLARE_API_TOKEN か CLOUDFLARE_ACCOUNT_ID が無いので、仮公開を飛ばします"; fi
+
+      - if: steps.secrets.outputs.ok == 'true'
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+      - if: steps.secrets.outputs.ok == 'true'
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: 依存パッケージを入れる
+        if: steps.secrets.outputs.ok == 'true'
+        run: |
+          set -euo pipefail
+          if [ -f pnpm-lock.yaml ]; then corepack enable; pnpm install --frozen-lockfile
+          elif [ -f package-lock.json ]; then npm ci
+          else echo "::error::ロックファイルがありません"; exit 1; fi
+      - name: ビルド
+        if: steps.secrets.outputs.ok == 'true'
+        run: ${{ env.BUILD_COMMAND }}
+
+      - name: 公開の前の準備（D1 のマイグレーションなど）
+        if: steps.secrets.outputs.ok == 'true' && env.PRE_UPLOAD_COMMAND != ''
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: ${{ env.PRE_UPLOAD_COMMAND }}
+
+      - name: 確認用の版を上げる
+        if: steps.secrets.outputs.ok == 'true'
+        id: upload
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # command は空白で区切られ、引用符は効かない。値に空白を入れない
+          command: versions upload --preview-alias pr-${{ github.event.pull_request.number }} --message pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }} ${{ env.WRANGLER_ENV != '' && format('--env {0}', env.WRANGLER_ENV) || '' }}
+
+      - name: URL を PR に書く
+        if: steps.secrets.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          OUT: ${{ steps.upload.outputs.command-output }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cf() { curl -fsS --max-time 20 -H "Authorization: Bearer $CF_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/$1"; }
+          # URL は「pr-<番号>-<Worker 名>.<サブドメイン>.workers.dev」。wrangler は URL が無効だと出さないので、組み立てる
+          worker=$(grep -oE 'Uploaded [a-z0-9-]+ \(' <<<"$OUT" | head -n1 | awk '{print $2}' || true)
+          sub=$(cf workers/subdomain | jq -r '.result.subdomain // empty' || true)
+          note=""
+          if [ -z "$worker" ] || [ -z "$sub" ]; then
+            url="（組み立てられなかった。Actions のログを見る）"
+            printf '%s\n' "$OUT"
+          else
+            url="https://pr-${PR}-${worker}.${sub}.workers.dev"
+            # 仮公開の URL が Worker で有効か（wrangler.jsonc の preview_urls は、本番の公開をするまで効かない）
+            enabled=$(cf "workers/scripts/$worker/subdomain" | jq -r '.result.previews_enabled // empty' || true)
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$url" || true)
+            if [ "$enabled" = "false" ] || [ "$code" != "200" ]; then
+              note=$'\n\n⚠ まだ開けない（HTTP '"$code"'、仮公開の URL の有効：'"${enabled:-不明}"'）。Cloudflare のダッシュボードで Worker「'"$worker"'」の「Domains」タブ →「Preview」をオンにするか、本番の公開を1回すると開ける'
+              echo "::warning::仮公開の URL が開けない（HTTP $code、previews_enabled=${enabled:-不明}）"
+            fi
+          fi
+          marker='<!-- dev-kit:preview -->'
+          body=$(printf '%s\n**仮公開**：%s%s\n\n版：`%s`（%s に更新）。本番は変わっていない。スマホでも開ける。' "$marker" "$url" "$note" "${SHA:0:7}" "$(TZ=Asia/Tokyo date '+%m/%d %H:%M')")
+          # 前に書いたコメントがあれば書き換える（REST だけを使う）
+          id=$(gh api "repos/$REPO/issues/$PR/comments?per_page=100" --jq "[.[] | select(.body | startswith(\"$marker\"))][0].id // empty")
+          if [ -n "$id" ]; then gh api -X PATCH "repos/$REPO/issues/comments/$id" -f body="$body" >/dev/null
+          else gh api "repos/$REPO/issues/$PR/comments" -f body="$body" >/dev/null; fi
+          echo "仮公開：$url" >>"$GITHUB_STEP_SUMMARY"

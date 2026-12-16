@@ -1,0 +1,15 @@
+@import "tailwindcss";
+
+/* 配色は docs/design/README.md の「配色の決定事項｜Ver.3.1」 */
+@theme {
+  --color-paper: #fcfaf5;
+  --color-ink: #1d3932;
+  --color-home: #216b54;
+  --color-home-strong: #1b624f;
+}
+
+html {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  line-height: 1.6;
+}

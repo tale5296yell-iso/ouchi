@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // 画面（dist/ の静的ファイル）と API（/api/*）を1つの Worker で配る
+  "name": "ouchi",
+  "main": "server/index.ts",
+  "compatibility_date": "2026-11-20",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    // どのパスを直接開いても index.html を返す
+    "not_found_handling": "single-page-application",
+    // /api だけ Worker を通す（静的なファイルは Worker を通らず、無料・回数にも数えない）
+    "run_worker_first": ["/api/*"]
+  },
+  // 公開先は https://ouchi.<サブドメイン>.workers.dev
+  "workers_dev": true,
+  // 仮公開（PR ごとの https://pr-<番号>-ouchi.<サブドメイン>.workers.dev）も本番と同じ D1・R2 を使う
+  // （いそ、2026-12-16。docs/plans/decisions.md の「後から決めたこと」）。素材はログインの後だけ API から配る
+  "preview_urls": true,
+  "observability": { "enabled": true }
+}

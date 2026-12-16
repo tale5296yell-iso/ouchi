@@ -1,0 +1,52 @@
+# 軽い確認（dev-kit のひな形）：型チェック・lint・単体テスト・ビルドなど
+#
+# 回すのは「下書きでない PR」と、既定のブランチへのプッシュだけ。
+# 下書きの間は回さない（Actions の無料枠を守るため。クラウドのセッションの中で確認を回す）。
+# 文書（docs/ と *.md）だけの変更でも回さない。e2e のような重い物は別のワークフローに分け、手動で回す。
+#
+# ▼ プロジェクトに合わせて変える所は「プロジェクトに合わせる」の印の行だけ。
+
+name: check
+
+on:
+  push:
+    branches: [main] # プロジェクトに合わせる（既定のブランチが master なら master）
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  workflow_dispatch:
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CHECK_COMMAND: pnpm check # プロジェクトに合わせる（例：pnpm check）
+
+jobs:
+  check:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: 依存パッケージを入れる
+        run: |
+          set -euo pipefail
+          if [ -f pnpm-lock.yaml ]; then corepack enable; pnpm install --frozen-lockfile
+          elif [ -f package-lock.json ]; then npm ci
+          else echo "::error::ロックファイルがありません"; exit 1; fi
+      - name: 確認
+        run: ${{ env.CHECK_COMMAND }}
