@@ -6,6 +6,7 @@ import type { AppEnv } from '../env'
 import { nowSec } from '../lib/crypto'
 import { isJstMidnight, MAX_LENGTH, MAX_RANGE, minuteAt } from '../lib/time'
 import { text } from '../lib/validate'
+import { expand, isOccurrence, lastEnd, parseRule } from './rrule'
 import { type EventRecord, projectEventFor, type Visibility } from './share'
 
 /*
@@ -33,7 +34,7 @@ const VISIBILITIES: readonly Visibility[] = ['private', 'busy', 'full']
 const SELECT = `
   SELECT e.id, e.owner_user_id AS ownerUserId, om.id AS ownerMemberId, e.visibility,
          e.title, e.location, e.memo, e.category, e.all_day AS allDay,
-         e.start_at AS startAt, e.end_at AS endAt, e.version,
+         e.start_at AS startAt, e.end_at AS endAt, e.version, e.rrule,
          (SELECT group_concat(em.member_id) FROM event_members em
             JOIN members m ON m.id = em.member_id AND m.deleted_at IS NULL
            WHERE em.event_id = e.id) AS memberIds,
@@ -46,7 +47,7 @@ const SELECT = `
    WHERE e.family_id = ? AND e.deleted_at IS NULL
      AND NOT (e.visibility = 'private' AND e.owner_user_id != ?)`
 
-type Row = Omit<EventRecord, 'allDay' | 'memberIds' | 'car'> & {
+type Row = Omit<EventRecord, 'allDay' | 'memberIds' | 'car' | 'occurrenceKey'> & {
   allDay: number
   memberIds: string | null
   carId: string | null
@@ -64,6 +65,7 @@ function toRecord({ carId, carStartAt, carEndAt, carVersion, ...r }: Row): Event
       carId && carStartAt !== null && carEndAt !== null && carVersion !== null
         ? { id: carId, startAt: carStartAt, endAt: carEndAt, version: carVersion }
         : null,
+    occurrenceKey: null,
   }
 }
 
@@ -97,15 +99,101 @@ events.get('/', async (c) => {
   }
   const me = c.get('me')
   const viewer = c.get('user').id
-  const rows = await c.env.DB.prepare(
-    `${SELECT} AND e.start_at < ? AND e.end_at > ? AND e.start_at > ?
-     ORDER BY e.start_at, e.end_at, e.id`,
-  )
-    .bind(me.familyId, viewer, to, from, from - MAX_LENGTH)
-    .all<Row>()
-  const list = rows.results.map((r) => projectEventFor(viewer, toRecord(r))).filter((v) => v)
+  const db = c.env.DB
+  const [once, series] = await Promise.all([
+    db
+      .prepare(
+        `${SELECT} AND e.rrule IS NULL AND e.start_at < ? AND e.end_at > ? AND e.start_at > ?`,
+      )
+      .bind(me.familyId, viewer, to, from, from - MAX_LENGTH)
+      .all<Row>(),
+    // 繰り返し：期間より前に始まり、まだ終わっていない物と、期間の中へ動かした回を持つ物
+    db
+      .prepare(
+        `${SELECT} AND e.rrule IS NOT NULL
+           AND ((e.start_at < ? AND (e.rrule_until IS NULL OR e.rrule_until > ?))
+             OR EXISTS (SELECT 1 FROM event_exceptions x WHERE x.event_id = e.id
+                          AND x.start_at < ? AND x.end_at > ?))`,
+      )
+      .bind(me.familyId, viewer, to, from, to, from)
+      .all<Row>(),
+  ])
+  const records = once.results.map(toRecord)
+  if (series.results.length > 0) {
+    const ids = series.results.map((r) => r.id)
+    const xs = await db
+      .prepare(
+        `SELECT event_id AS eventId, occurrence_key AS occurrenceKey, kind, start_at AS startAt,
+                end_at AS endAt, title, location, memo
+           FROM event_exceptions WHERE event_id IN (${ids.map(() => '?').join(',')})
+            AND ((occurrence_key < ? AND occurrence_key > ?) OR (start_at < ? AND end_at > ?))`,
+      )
+      .bind(...ids, to, from - MAX_LENGTH, to, from)
+      .all<Exception>()
+    for (const r of series.results) {
+      records.push(
+        ...occurrences(
+          toRecord(r),
+          xs.results.filter((x) => x.eventId === r.id),
+          from,
+          to,
+        ),
+      )
+    }
+  }
+  records.sort((a, b) => a.startAt - b.startAt || a.endAt - b.endAt || a.id.localeCompare(b.id))
+  const list = records.map((r) => projectEventFor(viewer, r)).filter((v) => v)
   return c.json({ events: list })
 })
+
+type Exception = {
+  eventId: string
+  occurrenceKey: number
+  kind: 'cancelled' | 'modified'
+  startAt: number | null
+  endAt: number | null
+  title: string | null
+  location: string | null
+  memo: string | null
+}
+
+/**
+ * 繰り返しの予定を、期間 [from, to) の回に展開する（日本時間。server/events/rrule.ts）。
+ * 取り消した回は出さず、変えた回は上書きする。期間の外から期間の中へ動かした回も拾う。
+ */
+function occurrences(rec: EventRecord, xs: Exception[], from: number, to: number): EventRecord[] {
+  const rule = parseRule(rec.rrule)
+  if (!rule) return []
+  const duration = rec.endAt - rec.startAt
+  const byKey = new Map(xs.map((x) => [x.occurrenceKey, x]))
+  // 期間の外の元の回でも、動かした先が期間にかかれば出す（元の回が本当にあるかは確かめる）
+  const moved = xs
+    .filter((x) => x.kind === 'modified' && x.startAt !== null && x.endAt !== null)
+    .filter((x) => (x.startAt as number) < to && (x.endAt as number) > from)
+    .map((x) => x.occurrenceKey)
+  const keys = new Set(expand(rule, rec.startAt, duration, from, to))
+  for (const k of moved) {
+    if (!keys.has(k) && isOccurrence(rule, rec.startAt, k)) keys.add(k)
+  }
+  const out: EventRecord[] = []
+  for (const key of keys) {
+    const x = byKey.get(key)
+    if (x?.kind === 'cancelled') continue
+    const startAt = x?.startAt ?? key
+    const endAt = x?.endAt ?? key + duration
+    if (!(startAt < to && endAt > from)) continue
+    out.push({
+      ...rec,
+      startAt,
+      endAt,
+      title: x?.title ?? rec.title,
+      location: x?.location ?? rec.location,
+      memo: x?.memo ?? rec.memo,
+      occurrenceKey: key,
+    })
+  }
+  return out
+}
 
 events.get('/:id', async (c) => {
   const rec = await findVisible(c, c.req.param('id'))
@@ -123,6 +211,8 @@ type Fields = {
   endAt: number
   visibility: Visibility
   memberIds: string[]
+  /** 繰り返しの規則（server/events/rrule.ts の形）。無ければ1回だけ */
+  rrule: string | null
 }
 
 /** 空の文字列と null は「無し」。それ以外は 1〜max 文字 */
@@ -188,8 +278,31 @@ async function readFields(
       if (found?.n !== memberIds.length) return '家族の選び方を確かめてください'
     }
   }
-  return { title, location, memo, category, allDay, startAt, endAt, visibility, memberIds }
+  let rrule = base?.rrule ?? null
+  if (has('rrule')) {
+    if (body.rrule === null || body.rrule === undefined || body.rrule === '') rrule = null
+    else if (!parseRule(body.rrule)) return '繰り返しの決まりを確かめてください'
+    else rrule = body.rrule as string
+  }
+  return { title, location, memo, category, allDay, startAt, endAt, visibility, memberIds, rrule }
 }
+
+/** 範囲を絞るための写し（最後の回の終わり。終わりが無ければ null） */
+function rruleUntil(f: Fields): number | null {
+  const rule = f.rrule ? parseRule(f.rrule) : null
+  return rule ? lastEnd(rule, f.startAt, f.endAt - f.startAt) : null
+}
+
+const noCarForRecurring = (c: C) =>
+  c.json(
+    {
+      error: {
+        code: 'bad_request',
+        message: '繰り返しの予定には、まだ車を付けられません（車を外してください）',
+      },
+    },
+    400,
+  )
 
 type Cond = { sql: string; args: unknown[] }
 const ALWAYS: Cond = { sql: '1', args: [] }
@@ -226,6 +339,7 @@ events.post('/', async (c) => {
   if (carReq === false) return bad(c, '車を使う時間を確かめてください')
   const me = c.get('me')
   if (carReq && me.role === 'child') return forbiddenChild(c)
+  if (carReq && f.rrule) return noCarForRecurring(c)
   const id = crypto.randomUUID()
   const now = nowSec()
   const db = c.env.DB
@@ -259,8 +373,8 @@ events.post('/', async (c) => {
     db
       .prepare(
         `INSERT INTO events (id, family_id, owner_user_id, visibility, title, location, memo, category,
-                           all_day, start_at, end_at, version, created_at, updated_at)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ? WHERE ${free.sql}`,
+                           all_day, start_at, end_at, rrule, rrule_until, version, created_at, updated_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ? WHERE ${free.sql}`,
       )
       .bind(
         id,
@@ -274,6 +388,8 @@ events.post('/', async (c) => {
         f.allDay ? 1 : 0,
         f.startAt,
         f.endAt,
+        f.rrule,
+        rruleUntil(f),
         now,
         now,
         ...free.args,
@@ -325,6 +441,8 @@ events.patch('/:id', async (c) => {
   const carReq = readCar(body)
   if (carReq === false) return bad(c, '車を使う時間を確かめてください')
   if (carReq && c.get('me').role === 'child') return forbiddenChild(c)
+  // 繰り返しの予定に車を付けるのは 2-5c から。付いている車は、同じ保存で外せば繰り返しにできる
+  if (f.rrule && (carReq || (carReq === undefined && rec.car))) return noCarForRecurring(c)
   const next = rec.version + 1
   const db = c.env.DB
   const now = nowSec()
@@ -416,7 +534,7 @@ events.patch('/:id', async (c) => {
   // 入れ替えを先に置くので、負けた側（版が進んでいる）は何も書き換えず、勝った側だけが両方とも通る。
   const update = c.env.DB.prepare(
     `UPDATE events SET visibility = ?, title = ?, location = ?, memo = ?, category = ?, all_day = ?,
-            start_at = ?, end_at = ?, version = ?, updated_at = ?
+            start_at = ?, end_at = ?, rrule = ?, rrule_until = ?, version = ?, updated_at = ?
       WHERE id = ? AND owner_user_id = ? AND version = ? AND deleted_at IS NULL AND ${done.sql}`,
   ).bind(
     f.visibility,
@@ -427,6 +545,8 @@ events.patch('/:id', async (c) => {
     f.allDay ? 1 : 0,
     f.startAt,
     f.endAt,
+    f.rrule,
+    rruleUntil(f),
     next,
     now,
     id,
@@ -484,4 +604,102 @@ events.delete('/:id', async (c) => {
     return cur ? conflict(c, cur) : notFound(c)
   }
   return c.json({ ok: true })
+})
+
+/**
+ * 繰り返しの「この回だけ」の変更・取消（architecture.md の 3.3）。
+ * 本文：{ version, cancelled: true } で取消。{ version, title?, location?, memo?, startAt?, endAt? } で変更。
+ * 時刻は片方だけ来ても、元の回の長さで両方を決めて保存し、始まり < 終わりでなければ 400。
+ * 予定の版を1つ進める（同時の更新は 409）。
+ */
+events.put('/:id/occurrences/:key', async (c) => {
+  const id = c.req.param('id')
+  const key = Number(c.req.param('key'))
+  const body = await c.req.json().catch(() => null)
+  if (!body || typeof body !== 'object') return bad(c, '入力を確かめてください')
+  const own = await ownEvent(c, id, body.version)
+  if (own.res) return own.res
+  const rec = own.rec
+  const rule = parseRule(rec.rrule)
+  if (!rule || !Number.isInteger(key) || !isOccurrence(rule, rec.startAt, key)) return notFound(c)
+  const db = c.env.DB
+  const prev = await db
+    .prepare(
+      `SELECT start_at AS startAt, end_at AS endAt, title, location, memo
+         FROM event_exceptions WHERE event_id = ? AND occurrence_key = ? AND kind = 'modified'`,
+    )
+    .bind(id, key)
+    .first<{
+      startAt: number | null
+      endAt: number | null
+      title: string | null
+      location: string | null
+      memo: string | null
+    }>()
+  const duration = rec.endAt - rec.startAt
+
+  let row: (string | number | null)[]
+  if (body.cancelled === true) {
+    row = ['cancelled', null, null, null, null, null]
+  } else {
+    // 来なかった項目は、前の変更か元の予定の値のまま
+    const curStart = prev?.startAt ?? key
+    const curEnd = prev?.endAt ?? key + duration
+    let startAt = curStart
+    let endAt = curEnd
+    if ('startAt' in body || 'endAt' in body) {
+      const s = 'startAt' in body ? minuteAt(body.startAt) : curStart
+      const e = 'endAt' in body ? minuteAt(body.endAt) : null
+      if (s === null || ('endAt' in body && e === null)) return bad(c, '日時を確かめてください')
+      startAt = s
+      // 終わりが来なければ、元の回の長さを保つ
+      endAt = e ?? s + (curEnd - curStart)
+      if (startAt >= endAt) return bad(c, '終わりは始まりより後にしてください')
+      if (endAt - startAt > MAX_LENGTH) return bad(c, '予定の長さは1年までです')
+      if (rec.allDay && !(isJstMidnight(startAt) && isJstMidnight(endAt))) {
+        return bad(c, '終日の予定は日付で入れてください')
+      }
+    }
+    const title = 'title' in body ? text(body.title, 100) : (prev?.title ?? rec.title)
+    if (!title) return bad(c, '件名を1〜100文字で入れてください')
+    const location =
+      'location' in body ? optionalText(body.location, 100) : (prev?.location ?? rec.location)
+    if (location === undefined) return bad(c, '場所は100文字までです')
+    const memo = 'memo' in body ? optionalText(body.memo, 1000) : (prev?.memo ?? rec.memo)
+    if (memo === undefined) return bad(c, 'メモは1000文字までです')
+    const moved = startAt !== key || endAt !== key + duration
+    row = [
+      'modified',
+      moved ? startAt : null,
+      moved ? endAt : null,
+      title === rec.title ? null : title,
+      location === rec.location ? null : location,
+      memo === rec.memo ? null : memo,
+    ]
+  }
+  const now = nowSec()
+  const guard = 'EXISTS (SELECT 1 FROM events WHERE id = ? AND version = ? AND deleted_at IS NULL)'
+  const [, upd] = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO event_exceptions (event_id, occurrence_key, kind, start_at, end_at, title,
+                                       location, memo, created_at, updated_at)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${guard}
+         ON CONFLICT (event_id, occurrence_key) DO UPDATE SET kind = excluded.kind,
+           start_at = excluded.start_at, end_at = excluded.end_at, title = excluded.title,
+           location = excluded.location, memo = excluded.memo, updated_at = excluded.updated_at`,
+      )
+      .bind(id, key, ...row, now, now, id, rec.version),
+    db
+      .prepare(
+        `UPDATE events SET version = version + 1, updated_at = ?
+          WHERE id = ? AND owner_user_id = ? AND version = ? AND deleted_at IS NULL`,
+      )
+      .bind(now, id, c.get('user').id, rec.version),
+  ])
+  if (!upd?.meta.changes) {
+    const cur = await findVisible(c, id)
+    return cur ? conflict(c, cur) : notFound(c)
+  }
+  return c.json({ ok: true, version: rec.version + 1 })
 })

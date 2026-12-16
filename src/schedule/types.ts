@@ -20,6 +20,9 @@ export type DetailedEvent = {
   version?: number
   /** 本人の予定だけ：紐づく確定の車の予約 */
   car?: { id: string; startAt: number; endAt: number; version: number } | null
+  /** 本人の予定だけ：繰り返しの規則と、この回の識別子（元の回の始まりの時刻） */
+  rrule?: string | null
+  occurrenceKey?: number | null
 }
 
 /** 車の予約（家族には時間・定型文・予約者だけ。server/car/share.ts） */

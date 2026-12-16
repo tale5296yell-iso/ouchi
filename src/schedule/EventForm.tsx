@@ -13,6 +13,7 @@ import {
   type Ymd,
   ymdOf,
 } from './date'
+import { buildRule, type RepeatKind, readRule, repeatOptions } from './repeat'
 import {
   type CarView,
   type DetailedEvent,
@@ -34,7 +35,12 @@ type Props = {
   /** 追加のときの日 */
   day: Ymd
   members: Member[]
-  onSaved: (e: DetailedEvent) => void
+  /**
+   * occurrence：繰り返しの「この回だけ」を変える（event はその回。件名・場所・メモ・時刻だけ）。
+   * 共有範囲・だれの予定か・繰り返し・車は、予定の全体で1つなので出さない
+   */
+  mode?: 'event' | 'occurrence'
+  onSaved: (e: { startAt: number }) => void
   onDeleted: () => void
   onCancel: () => void
 }
@@ -54,6 +60,11 @@ type Draft = {
   carOn: boolean
   carBefore: number
   carAfter: number
+  repeat: RepeatKind
+  /** 繰り返しの終わりの日（YYYY-MM-DD。空なら終わり無し） */
+  repeatUntil: string
+  /** 画面で作れない形の規則（そのまま保つ） */
+  customRule: string
 }
 
 /** 車の前後の既定（前後30分。requirements.md の 7章 1） */
@@ -76,8 +87,12 @@ function draftOf(e: DetailedEvent | undefined, day: Ymd): Draft {
       carOn: false,
       carBefore: CAR_MARGIN,
       carAfter: CAR_MARGIN,
+      repeat: 'none',
+      repeatUntil: '',
+      customRule: '',
     }
   }
+  const rr = readRule(e.rrule)
   // 終日の終わりは「翌日の0時」で持つので、入力欄には前日（最後の日）を出す
   const lastDay = e.allDay ? e.endAt - DAY : e.endAt
   return {
@@ -94,6 +109,9 @@ function draftOf(e: DetailedEvent | undefined, day: Ymd): Draft {
     carOn: Boolean(e.car),
     carBefore: e.car ? e.startAt - e.car.startAt : CAR_MARGIN,
     carAfter: e.car ? e.car.endAt - e.endAt : CAR_MARGIN,
+    repeat: rr.kind,
+    repeatUntil: rr.until,
+    customRule: rr.kind === 'custom' ? (e.rrule ?? '') : '',
   }
 }
 
@@ -118,7 +136,7 @@ function rangeOf(d: Draft): { startAt: number; endAt: number } | string {
 /** 車を使う時間（車を使わない・終日・時間が読めないときは null） */
 function carOf(d: Draft): { startAt: number; endAt: number } | null {
   const r = rangeOf(d)
-  if (!d.carOn || d.allDay || typeof r === 'string') return null
+  if (!d.carOn || d.allDay || d.repeat !== 'none' || typeof r === 'string') return null
   return { startAt: r.startAt - d.carBefore, endAt: r.endAt + d.carAfter }
 }
 
@@ -130,6 +148,18 @@ function toBody(d: Draft): Record<string, unknown> | string {
   const { startAt, endAt } = r
   const car = carOf(d)
   if (car && car.startAt >= car.endAt) return '車の返却は出発より後にしてください'
+  const startDay = parseDate(d.startDate)
+  if (
+    startDay &&
+    d.repeat !== 'none' &&
+    d.repeat !== 'custom' &&
+    !repeatOptions(startDay).some((o) => o.kind === d.repeat)
+  ) {
+    return '始まりの日を変えたので、繰り返しを選び直してください'
+  }
+  if (d.repeatUntil && d.repeatUntil < d.startDate) {
+    return '繰り返しの終わりは、始まりの日より後にしてください'
+  }
   return {
     title: d.title.trim(),
     allDay: d.allDay,
@@ -141,6 +171,7 @@ function toBody(d: Draft): Record<string, unknown> | string {
     memberIds: d.memberIds,
     // 車を使わないときは null（付いていた車は外す。無ければ何も変わらない）
     car,
+    rrule: startDay ? buildRule(d.repeat, startDay, d.repeatUntil, d.customRule) : null,
   }
 }
 
@@ -153,7 +184,16 @@ type Status =
 
 const field = 'min-h-11 w-full rounded-xl border border-ink/20 bg-white px-3'
 
-export function EventForm({ event, day, members, onSaved, onDeleted, onCancel }: Props) {
+export function EventForm({
+  event,
+  day,
+  members,
+  mode = 'event',
+  onSaved,
+  onDeleted,
+  onCancel,
+}: Props) {
+  const once = mode === 'occurrence'
   const [draft, setDraft] = useState(() => draftOf(event, day))
   const [version, setVersion] = useState(event?.version)
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
@@ -195,6 +235,21 @@ export function EventForm({ event, day, members, onSaved, onDeleted, onCancel }:
     }
     setStatus({ kind: 'saving' })
     try {
+      if (once && event) {
+        await api(`/events/${event.id}/occurrences/${event.occurrenceKey}`, {
+          method: 'PUT',
+          body: {
+            version,
+            title: body.title,
+            location: body.location,
+            memo: body.memo,
+            startAt: body.startAt,
+            endAt: body.endAt,
+          },
+        })
+        onSaved({ startAt: body.startAt as number })
+        return
+      }
       const r = event
         ? await api<{ event: DetailedEvent }>(`/events/${event.id}`, {
             method: 'PATCH',
@@ -215,7 +270,14 @@ export function EventForm({ event, day, members, onSaved, onDeleted, onCancel }:
     }
     setStatus({ kind: 'saving' })
     try {
-      await api(`/events/${event.id}?version=${version}`, { method: 'DELETE' })
+      if (once) {
+        await api(`/events/${event.id}/occurrences/${event.occurrenceKey}`, {
+          method: 'PUT',
+          body: { version, cancelled: true },
+        })
+      } else {
+        await api(`/events/${event.id}?version=${version}`, { method: 'DELETE' })
+      }
       onDeleted()
     } catch (e) {
       fail(e)
@@ -230,7 +292,9 @@ export function EventForm({ event, day, members, onSaved, onDeleted, onCancel }:
         void save()
       }}
     >
-      <h2 className="text-xl text-schedule-strong">{event ? '予定を変える' : '予定を追加'}</h2>
+      <h2 className="text-xl text-schedule-strong">
+        {once ? 'この回を変える' : event ? '予定を変える' : '予定を追加'}
+      </h2>
 
       <label className="flex flex-col gap-1">
         <span className="font-bold">件名</span>
@@ -242,15 +306,17 @@ export function EventForm({ event, day, members, onSaved, onDeleted, onCancel }:
         />
       </label>
 
-      <label className="flex min-h-11 items-center gap-2">
-        <input
-          type="checkbox"
-          className="size-5"
-          checked={draft.allDay}
-          onChange={(e) => set('allDay', e.target.checked)}
-        />
-        <span>終日</span>
-      </label>
+      {!once && (
+        <label className="flex min-h-11 items-center gap-2">
+          <input
+            type="checkbox"
+            className="size-5"
+            checked={draft.allDay}
+            onChange={(e) => set('allDay', e.target.checked)}
+          />
+          <span>終日</span>
+        </label>
+      )}
 
       <fieldset className="grid grid-cols-2 gap-2">
         <legend className="mb-1 font-bold">始まり</legend>
@@ -303,6 +369,8 @@ export function EventForm({ event, day, members, onSaved, onDeleted, onCancel }:
         )}
       </fieldset>
 
+      {!once && <RepeatSection draft={draft} setDraft={setDraft} />}
+
       <label className="flex flex-col gap-1">
         <span className="font-bold">場所</span>
         <input
@@ -323,7 +391,7 @@ export function EventForm({ event, day, members, onSaved, onDeleted, onCancel }:
         />
       </label>
 
-      {members.length > 0 && (
+      {!once && members.length > 0 && (
         <fieldset className="flex flex-col gap-1">
           <legend className="mb-1 font-bold">だれの予定か</legend>
           <div className="flex flex-wrap gap-2">
@@ -358,26 +426,28 @@ export function EventForm({ event, day, members, onSaved, onDeleted, onCancel }:
         </fieldset>
       )}
 
-      <fieldset className="flex flex-col gap-1">
-        <legend className="mb-1 font-bold">共有の範囲</legend>
-        {(['full', 'busy', 'private'] as const).map((v) => (
-          <label key={v} className="flex min-h-11 items-start gap-2 py-1">
-            <input
-              type="radio"
-              name={`${id}-visibility`}
-              className="mt-1 size-5"
-              checked={draft.visibility === v}
-              onChange={() => set('visibility', v)}
-            />
-            <span>
-              <span className="font-bold">{VISIBILITY_LABELS[v].label}</span>
-              <span className="block text-ink/70 text-sm">{VISIBILITY_LABELS[v].note}</span>
-            </span>
-          </label>
-        ))}
-      </fieldset>
+      {!once && (
+        <fieldset className="flex flex-col gap-1">
+          <legend className="mb-1 font-bold">共有の範囲</legend>
+          {(['full', 'busy', 'private'] as const).map((v) => (
+            <label key={v} className="flex min-h-11 items-start gap-2 py-1">
+              <input
+                type="radio"
+                name={`${id}-visibility`}
+                className="mt-1 size-5"
+                checked={draft.visibility === v}
+                onChange={() => set('visibility', v)}
+              />
+              <span>
+                <span className="font-bold">{VISIBILITY_LABELS[v].label}</span>
+                <span className="block text-ink/70 text-sm">{VISIBILITY_LABELS[v].note}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
 
-      <CarSection draft={draft} setDraft={setDraft} />
+      {!once && <CarSection draft={draft} setDraft={setDraft} />}
 
       {status.kind === 'error' && (
         <p role="alert" className="rounded-xl bg-todo/10 p-3">
@@ -468,7 +538,13 @@ export function EventForm({ event, day, members, onSaved, onDeleted, onCancel }:
       {event &&
         (confirmDelete ? (
           <div className="flex flex-col gap-2 rounded-xl border border-todo/40 p-3">
-            <p>この予定を消しますか？</p>
+            <p>
+              {once
+                ? 'この回だけを取り消しますか？（ほかの回は残ります）'
+                : draft.repeat !== 'none'
+                  ? 'すべての回を消しますか？'
+                  : 'この予定を消しますか？'}
+            </p>
             <div className="flex gap-2">
               <button
                 type="button"
@@ -493,7 +569,11 @@ export function EventForm({ event, day, members, onSaved, onDeleted, onCancel }:
             onClick={() => setConfirmDelete(true)}
             className="min-h-11 self-start px-1 text-todo-strong underline"
           >
-            この予定を消す
+            {once
+              ? 'この回を取り消す'
+              : draft.repeat !== 'none'
+                ? 'すべての回を消す'
+                : 'この予定を消す'}
           </button>
         ))}
     </form>
@@ -510,6 +590,9 @@ function CarSection({
 }) {
   const range = rangeOf(draft)
   const car = carOf(draft)
+  if (draft.repeat !== 'none') {
+    return <p className="text-ink/70 text-sm">繰り返しの予定には、まだ車を付けられません。</p>
+  }
   if (draft.allDay) {
     return draft.carOn ? (
       <p className="text-ink/70 text-sm">
@@ -569,5 +652,50 @@ function CarSection({
         </>
       )}
     </fieldset>
+  )
+}
+
+/** 「繰り返し」の欄。選択肢は始まりの日（曜日・第何週）に合わせる */
+function RepeatSection({
+  draft,
+  setDraft,
+}: {
+  draft: Draft
+  setDraft: (f: (d: Draft) => Draft) => void
+}) {
+  const startDay = parseDate(draft.startDate)
+  if (!startDay) return null
+  const opts = repeatOptions(startDay)
+  // 始まりの日を動かして、選んでいた形（第n曜日など）が無くなったら「なし」に見せない
+  const known = opts.some((o) => o.kind === draft.repeat)
+  return (
+    <div className="flex flex-col gap-2">
+      <label className="flex flex-col gap-1">
+        <span className="font-bold">繰り返し</span>
+        <select
+          className={field}
+          value={known ? draft.repeat : draft.repeat === 'custom' ? 'custom' : 'none'}
+          onChange={(e) => setDraft((d) => ({ ...d, repeat: e.target.value as RepeatKind }))}
+        >
+          {opts.map((o) => (
+            <option key={o.kind} value={o.kind}>
+              {o.label}
+            </option>
+          ))}
+          {draft.repeat === 'custom' && <option value="custom">今の決まりのまま</option>}
+        </select>
+      </label>
+      {draft.repeat !== 'none' && draft.repeat !== 'custom' && (
+        <label className="flex flex-col gap-1">
+          <span className="text-sm">終わりの日（空なら、ずっと）</span>
+          <input
+            type="date"
+            className={field}
+            value={draft.repeatUntil}
+            onChange={(e) => setDraft((d) => ({ ...d, repeatUntil: e.target.value }))}
+          />
+        </label>
+      )}
+    </div>
   )
 }

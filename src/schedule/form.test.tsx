@@ -80,6 +80,7 @@ describe('予定の追加', () => {
       visibility: 'busy',
       memberIds: ['m3'],
       car: null,
+      rrule: null,
     })
   })
 
@@ -379,5 +380,102 @@ describe('車を使う', () => {
     expect(section).toHaveTextContent('はな')
     await user.click(screen.getByRole('button', { name: '12月20日（日）' }))
     expect(screen.getByText('この日は車の予約はありません。')).toBeInTheDocument()
+  })
+})
+
+describe('繰り返し', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  })
+
+  // 12/19 は第3土曜
+  const series = (over: Partial<DetailedEvent> = {}) =>
+    mine({ rrule: 'FREQ=MONTHLY;BYDAY=3SA', occurrenceKey: S + 14 * 3600, ...over })
+
+  it('始まりの日に合わせた選択肢から選び、終わりの日を付けて送る。車の欄は隠す', async () => {
+    const user = userEvent.setup()
+    const calls = serve({
+      'POST /api/events': () => Response.json({ event: mine() }, { status: 201 }),
+    })
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(await screen.findByRole('button', { name: '予定を追加' }))
+    await user.type(screen.getByLabelText('件名'), 'スイミング')
+    await user.selectOptions(screen.getByLabelText('繰り返し'), '毎月（第3土曜日）')
+    expect(screen.queryByLabelText('車を使う')).not.toBeInTheDocument()
+    expect(screen.getByText('繰り返しの予定には、まだ車を付けられません。')).toBeInTheDocument()
+    await user.type(screen.getByLabelText(/終わりの日（空なら/), '2027-03-31')
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    await screen.findByRole('heading', { name: '2026年12月' })
+    expect(calls.find((c) => c.key === 'POST /api/events')?.body).toMatchObject({
+      rrule: 'FREQ=MONTHLY;BYDAY=3SA;UNTIL=20270331',
+      car: null,
+    })
+  })
+
+  it('繰り返しの回を押すと選べ、「この回だけ」は回の API に送る', async () => {
+    const user = userEvent.setup()
+    const calls = serve(
+      {
+        [`PUT /api/events/e1/occurrences/${S + 14 * 3600}`]: () =>
+          Response.json({ ok: true, version: 2 }),
+      },
+      [series()],
+    )
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(await screen.findByRole('button', { name: /スイミング/ }))
+    await user.click(screen.getByRole('button', { name: /この回だけ/ }))
+    expect(screen.getByRole('heading', { name: 'この回を変える' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('繰り返し')).not.toBeInTheDocument()
+    expect(screen.queryByText('共有の範囲')).not.toBeInTheDocument()
+    await user.clear(screen.getByLabelText('件名'))
+    await user.type(screen.getByLabelText('件名'), '発表会')
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    await screen.findByRole('heading', { name: '2026年12月' })
+    expect(calls.find((c) => c.key.startsWith('PUT'))?.body).toMatchObject({
+      version: 1,
+      title: '発表会',
+      startAt: S + 14 * 3600,
+      endAt: S + 15 * 3600,
+    })
+  })
+
+  it('「この回を取り消す」は取消を送る', async () => {
+    const user = userEvent.setup()
+    const calls = serve(
+      {
+        [`PUT /api/events/e1/occurrences/${S + 14 * 3600}`]: () =>
+          Response.json({ ok: true, version: 2 }),
+      },
+      [series()],
+    )
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(await screen.findByRole('button', { name: /スイミング/ }))
+    await user.click(screen.getByRole('button', { name: /この回だけ/ }))
+    await user.click(screen.getByRole('button', { name: 'この回を取り消す' }))
+    await user.click(screen.getByRole('button', { name: '消す' }))
+    await screen.findByRole('heading', { name: '2026年12月' })
+    expect(calls.find((c) => c.key.startsWith('PUT'))?.body).toEqual({
+      version: 1,
+      cancelled: true,
+    })
+  })
+
+  it('「すべての回」は繰り返しの元を読み直して開き、今の繰り返しを選んだ形で出す', async () => {
+    const user = userEvent.setup()
+    // 元は 11/21（第3土曜）から
+    const base = series({
+      startAt: S - 28 * 86400 + 14 * 3600,
+      endAt: S - 28 * 86400 + 15 * 3600,
+      occurrenceKey: null,
+    })
+    serve({ 'GET /api/events/e1': () => Response.json({ event: base }) }, [series()])
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(await screen.findByRole('button', { name: /スイミング/ }))
+    await user.click(screen.getByRole('button', { name: 'すべての回' }))
+    expect(await screen.findByRole('heading', { name: '予定を変える' })).toBeInTheDocument()
+    expect(screen.getByLabelText('始まりの日')).toHaveValue('2026-11-21')
+    expect(screen.getByLabelText('繰り返し')).toHaveDisplayValue('毎月（第3土曜日）')
+    expect(screen.getByRole('button', { name: 'すべての回を消す' })).toBeInTheDocument()
   })
 })

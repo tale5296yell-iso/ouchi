@@ -30,6 +30,7 @@ describe('移行', () => {
     expect(names).toEqual([
       'car_reservations',
       'devices',
+      'event_exceptions',
       'event_members',
       'events',
       'families',
