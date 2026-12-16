@@ -75,6 +75,12 @@
 - 秘密の値は `SESSION_PEPPER` だけ（Claude が API で入れた）。`ADMIN_EMAILS` は使わなくなった。
 - 同じ ID で 15 分に 10 回失敗すると、しばらくログインできない。パスワードを忘れたときの戻し方は、まだ無い。
 
+## 通知の試し（1-1、2026-12-16）
+
+- Web Push は外部のライブラリを使わず Web Crypto で送る（`server/push/webpush.ts`。RFC 8291 の暗号化と RFC 8292 の VAPID）。送り手の鍵は秘密の値 `VAPID_KEY`（Claude が API で入れた）。
+- 送信箱 `notification_jobs` を Cron（毎分、`wrangler.jsonc` の `triggers`）が送る。先に `pending → sent` に変えた1件だけを送るので、重ねて送らない。Cron は本番の公開の後に動く（仮公開の版では動かない）。
+- 試しの画面は暮らしのタブの「試す」→「通知を試す」。通知の文は決まった文だけ。
+
 ## 6. 守ること
 
 - 自宅や車の画像は外部に公開しない。資料一式を公開のリポジトリに入れない。

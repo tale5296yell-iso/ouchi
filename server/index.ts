@@ -5,7 +5,9 @@ import { HTTPException } from 'hono/http-exception'
 import { auth } from './auth/routes'
 import type { AppEnv } from './env'
 import { family } from './family/routes'
+import { nowSec } from './lib/crypto'
 import { me } from './me'
+import { dispatchDue, push } from './push/routes'
 
 /*
  * おうちの API（/api/*）。画面のファイルは wrangler.jsonc の assets が Worker を通さずに配る。
@@ -19,6 +21,7 @@ app.get('/health', (c) => c.json({ ok: true }))
 app.route('/auth', auth)
 app.route('/me', me)
 app.route('/family', family)
+app.route('/push', push)
 
 app.notFound((c) => c.json({ error: { code: 'not_found', message: '見つかりません' } }, 404))
 app.onError((err, c) => {
@@ -33,4 +36,10 @@ app.onError((err, c) => {
   return c.json({ error: { code: 'server_error', message: 'サーバーでエラーが起きました' } }, 500)
 })
 
-export default app
+export default {
+  fetch: app.fetch,
+  /** Cron（wrangler.jsonc の triggers）：送る時刻を過ぎた通知を送る */
+  async scheduled(_event: ScheduledController, env: AppEnv['Bindings'], ctx: ExecutionContext) {
+    ctx.waitUntil(dispatchDue(env, nowSec()))
+  },
+} satisfies ExportedHandler<AppEnv['Bindings']>

@@ -4,6 +4,7 @@ import { logout, type Me } from '@/auth/useMe'
 import { FamilySection } from '@/family/FamilySection'
 import { InstallHintCard, InstallSection } from '@/pwa/InstallSection'
 import { TextSizeSetting } from '@/settings/TextSizeSetting'
+import { TrialSection } from '@/trial/TrialSection'
 
 /* 各タブの中身。M0 は枠だけで、機能は M2 から入れる（roadmap.md） */
 
@@ -87,6 +88,11 @@ export function LifePage({
       <Card>
         <InstallSection />
       </Card>
+      {me.member && (
+        <Card>
+          <TrialSection />
+        </Card>
+      )}
       <Card>
         <AccountSection me={me} onSignedOut={onSignedOut} />
       </Card>

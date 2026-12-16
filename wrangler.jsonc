@@ -19,6 +19,8 @@
   // （いそ、2026-12-16。docs/plans/decisions.md の「後から決めたこと」）。素材はログインの後だけ API から配る
   "preview_urls": true,
   "observability": { "enabled": true },
+  // 送る時刻を過ぎた通知を送る（server/push/routes.ts の dispatchDue）。毎分。アカウントの Cron の枠は5つ
+  "triggers": { "crons": ["* * * * *"] },
   // 家族のデータ。仮公開も同じ DB を使う。表の形は migrations/ の SQL で変える（家族のデータが入った後は足すだけ）
   "d1_databases": [
     {

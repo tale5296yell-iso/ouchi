@@ -49,6 +49,8 @@ export default defineConfig(({ mode }) => ({
          * /api の答え（家族の予定・Todo・家と車の絵など）は保存しない（decisions.md の 7-A）。
          */
         clientsClaim: true,
+        // 通知の受け取りと、通知を押したときの動き（public/push-handler.js）
+        importScripts: ['push-handler.js'],
         globPatterns: ['**/*.{js,css,html,svg,png}'],
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//],
