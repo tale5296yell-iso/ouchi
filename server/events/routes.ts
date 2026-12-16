@@ -187,8 +187,9 @@ function occurrences(rec: EventRecord, xs: Exception[], from: number, to: number
       startAt,
       endAt,
       title: x?.title ?? rec.title,
-      location: x?.location ?? rec.location,
-      memo: x?.memo ?? rec.memo,
+      // 回の値：NULL＝親のまま、''＝この回だけ空にした
+      location: x?.location === '' ? null : (x?.location ?? rec.location),
+      memo: x?.memo === '' ? null : (x?.memo ?? rec.memo),
       occurrenceKey: key,
     })
   }
@@ -663,9 +664,18 @@ events.put('/:id/occurrences/:key', async (c) => {
     const title = 'title' in body ? text(body.title, 100) : (prev?.title ?? rec.title)
     if (!title) return bad(c, '件名を1〜100文字で入れてください')
     const location =
-      'location' in body ? optionalText(body.location, 100) : (prev?.location ?? rec.location)
+      'location' in body
+        ? optionalText(body.location, 100)
+        : prev?.location === ''
+          ? null
+          : (prev?.location ?? rec.location)
     if (location === undefined) return bad(c, '場所は100文字までです')
-    const memo = 'memo' in body ? optionalText(body.memo, 1000) : (prev?.memo ?? rec.memo)
+    const memo =
+      'memo' in body
+        ? optionalText(body.memo, 1000)
+        : prev?.memo === ''
+          ? null
+          : (prev?.memo ?? rec.memo)
     if (memo === undefined) return bad(c, 'メモは1000文字までです')
     const moved = startAt !== key || endAt !== key + duration
     row = [
@@ -673,8 +683,9 @@ events.put('/:id/occurrences/:key', async (c) => {
       moved ? startAt : null,
       moved ? endAt : null,
       title === rec.title ? null : title,
-      location === rec.location ? null : location,
-      memo === rec.memo ? null : memo,
+      // 親と同じなら NULL、空にしたなら ''
+      location === rec.location ? null : (location ?? ''),
+      memo === rec.memo ? null : (memo ?? ''),
     ]
   }
   const now = nowSec()
