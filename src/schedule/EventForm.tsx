@@ -540,7 +540,7 @@ function CarSection({
                 className={field}
                 value={timeInput(car.startAt)}
                 onChange={(e) => {
-                  const t = fromInputs(dateInput(range.startAt), e.target.value)
+                  const t = fromInputs(dateInput(car.startAt), e.target.value)
                   if (t !== null) setDraft((d) => ({ ...d, carBefore: range.startAt - t }))
                 }}
               />
@@ -552,7 +552,7 @@ function CarSection({
                 className={field}
                 value={timeInput(car.endAt)}
                 onChange={(e) => {
-                  const t = fromInputs(dateInput(range.endAt), e.target.value)
+                  const t = fromInputs(dateInput(car.endAt), e.target.value)
                   if (t !== null) setDraft((d) => ({ ...d, carAfter: t - range.endAt }))
                 }}
               />
