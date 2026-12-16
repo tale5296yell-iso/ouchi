@@ -20,7 +20,7 @@ pnpm（版は `package.json` の `packageManager`）。Node 22。構成はこん
 | `pnpm build` | 画面のビルドと**素材の検査**（`scripts/check-assets.mjs`。`dist/` に `docs/design/` の素材が混ざっていたら止まる） |
 | `pnpm format` | 整形 |
 
-- Actions：`check.yml`（`pnpm check`）、`preview.yml`（仮公開。本番と同じ D1・R2 を使う）、`deploy.yml`（本番の公開。いそが動かす）。
+- Actions：`check.yml`（`pnpm check`）、`preview.yml`（仮公開。本番と同じ D1・R2 を使う）、`deploy.yml`（本番の公開。マージの後に Claude が動かす。既存のデータに影響する変更のときだけ先にいそに確認）。
 
 ## Code Review Rules
 
