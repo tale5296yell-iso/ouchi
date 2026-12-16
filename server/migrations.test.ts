@@ -1,6 +1,7 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync } from 'node:fs'
 import path from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+
+import { migratedSqlite } from './test/d1'
 
 /*
  * migrations/ の SQL を順に SQLite（D1 と同じ方言）に当て、表の決まりが効くかを確かめる。
@@ -8,16 +9,7 @@ import { DatabaseSync } from 'node:sqlite'
  */
 const dir = path.resolve(import.meta.dirname, '../migrations')
 
-function migrated(): DatabaseSync {
-  const db = new DatabaseSync(':memory:')
-  db.exec('PRAGMA foreign_keys = ON')
-  for (const f of readdirSync(dir)
-    .filter((f) => f.endsWith('.sql'))
-    .sort()) {
-    db.exec(readFileSync(path.join(dir, f), 'utf8'))
-  }
-  return db
-}
+const migrated = migratedSqlite
 
 const now = 1_800_000_000
 
@@ -35,7 +27,15 @@ describe('移行', () => {
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
       .all()
       .map((r) => r.name)
-    expect(names).toEqual(['families', 'invitations', 'members', 'sessions', 'users'])
+    expect(names).toEqual([
+      'families',
+      'invitations',
+      'login_handoffs',
+      'members',
+      'oauth_states',
+      'sessions',
+      'users',
+    ])
   })
 
   it('家族と大人と子どもを入れられ、1つのアカウントは1人のプロフィールにだけ結び付く', () => {

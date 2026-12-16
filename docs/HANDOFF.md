@@ -5,7 +5,7 @@
 ## 1. いまの段階
 
 - 段階は**実装（M0）**。設計は承認済み（2026-12-16、[plans/](plans/)）。[ロードマップ](plans/roadmap.md) の順に進める。
-- 済み：0-1a 骨組みと仮公開（PR #6）、0-2 PWA の枠（PR #7）、0-1b D1 と移行（この版）。次は 0-3 Google でログイン、0-4 家族の作成と招待。
+- 済み：0-1a 骨組みと仮公開（PR #6）、0-2 PWA の枠（PR #7）、0-1b D1 と移行（PR #8）、0-3 Google でログイン（PR #9）。次は 0-4 家族の作成と招待。
 - 以下は設計の段階の記録。
 - 企画・機能要件・デザインは、いそ が Codex と検討済み。資料は [design/](design/) にある（ZIP「Ouchi-v3.1」の中身をそのまま入れた）。
   - まず [design/README.md](design/README.md)（Claude Code への申し送り）と [design/Ouchi-Brief-v8.md](design/Ouchi-Brief-v8.md)（企画書）を読む
@@ -66,6 +66,17 @@
 - 移行を当てる所：仮公開（`preview.yml` の `PRE_UPLOAD_COMMAND`）と本番の公開（`deploy.yml` の `PRE_DEPLOY_COMMAND`）。どちらも `d1 migrations apply ouchi --remote`。**PR の移行は、仮公開の時点で本番の DB に当たる**ので、家族のデータが入った後は足すだけの変更にする（消す・作り直すときは、いそに知らせる）。
 - 本番の公開の手順（いそ）：PR をマージ → GitHub の Actions →「本番の公開」→「Run workflow」→ 入力に `公開` → 実行。移行 → 確認 → 公開の順に回る。
 - Actions の秘密 `CLOUDFLARE_API_TOKEN` にも、Workers の編集と D1 の編集の権限が要る。
+
+## Google でログイン（0-3、2026-12-16）
+
+- 求めるのは `openid`・`email`・`profile` だけ。OAuth のアプリは「テスト中」のままでよい（テストの利用者の登録も確認の手続きも要らない。security-privacy-cost.md の0章で確かめた）。
+- Google に登録する戻り先は `https://ouchi.kondate-home.workers.dev/api/auth/callback` だけ。仮公開の URL のログインは本番の URL を経由し、1回だけの合言葉で仮公開の URL にセッションを渡す（`server/auth/routes.ts` の先頭の説明）。**本番に 0-3 が公開されるまで、仮公開の URL ではログインできない。**
+- 入れるのは `ADMIN_EMAILS` のメールと、家族のプロフィールに結び付いたアカウントだけ（招待は 0-4）。
+- いその作業（1回だけ）：
+  1. Google Cloud のコンソールで新しいプロジェクト → 「Google Auth Platform」→ 対象は「外部」、状態は「テスト中」のまま
+  2. 「クライアント」→「クライアントを作成」→ 種類は「ウェブ アプリケーション」、承認済みのリダイレクト URI に上の URL を1つ
+  3. Cloudflare のダッシュボード → Workers → `ouchi` → 設定 →「変数とシークレット」に、種類「シークレット」で4つ：`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`SESSION_PEPPER`（長いでたらめな文字列）、`ADMIN_EMAILS`（いそのメール。カンマ区切りで複数可）
+  - 秘密が入っていない間は、ログインのボタンを押すと「ログインの準備ができていません」になる。
 
 ## 6. 守ること
 
