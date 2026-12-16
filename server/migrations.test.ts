@@ -28,11 +28,13 @@ describe('移行', () => {
       .all()
       .map((r) => r.name)
     expect(names).toEqual([
+      'devices',
       'families',
       'invitations',
       'login_failures',
       'login_handoffs',
       'members',
+      'notification_jobs',
       'oauth_states',
       'sessions',
       'users',
