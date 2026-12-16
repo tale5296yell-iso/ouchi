@@ -37,7 +37,7 @@ export async function startSession(c: C, userId: string): Promise<void> {
   writeCookie(c, token, SESSION_TTL)
 }
 
-export type SessionUser = { id: string; email: string; displayName: string }
+export type SessionUser = { id: string; loginId: string; displayName: string }
 
 /** Cookie からログインした人を読む。無い・切れた・取り消した ときは null */
 export async function readSession(c: C): Promise<SessionUser | null> {
@@ -46,12 +46,12 @@ export async function readSession(c: C): Promise<SessionUser | null> {
   const idHash = await hashToken(c.env.SESSION_PEPPER, token)
   const now = nowSec()
   const row = await c.env.DB.prepare(
-    `SELECT s.expires_at, u.id, u.email, u.display_name
+    `SELECT s.expires_at, u.id, u.login_id, u.display_name
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.id_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?`,
   )
     .bind(idHash, now)
-    .first<{ expires_at: number; id: string; email: string; display_name: string }>()
+    .first<{ expires_at: number; id: string; login_id: string; display_name: string }>()
   if (!row) return null
 
   // 使うたびに延ばす（前に延ばしてから1日たっていたら）
@@ -61,7 +61,7 @@ export async function readSession(c: C): Promise<SessionUser | null> {
       .run()
     writeCookie(c, token, SESSION_TTL)
   }
-  return { id: row.id, email: row.email, displayName: row.display_name }
+  return { id: row.id, loginId: row.login_id, displayName: row.display_name }
 }
 
 export async function endSession(c: C): Promise<void> {

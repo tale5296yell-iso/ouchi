@@ -22,7 +22,6 @@ flowchart LR
     KW["Worker：kondate"]
     KD1[("D1：kondate")]
   end
-  Google["Google<br/>ログイン（OIDC）だけ"]
   Claude["Claude API<br/>学校プリントの読み取り"]
   Push["ブラウザーの通知の配信<br/>（Google・Apple のサーバー）"]
   Weather["天気の提供元（未定）"]
@@ -32,7 +31,6 @@ flowchart LR
   W <--> D1
   W <--> R2
   Cron --> W
-  W <--> Google
   W --> Claude
   W --> Push
   W --> Weather
@@ -52,11 +50,12 @@ flowchart LR
 | 物 | 表 | 説明 | 例 |
 |---|---|---|---|
 | 家族 | `families` | データの境。すべての表に `family_id` を持たせる | いその家 |
-| アカウント | `users` | Google でログインする人。Google の `sub` で見分ける | いそ、配偶者 |
+| アカウント | `users` | ログインする人。ログイン ID（`login_id`）で見分ける（2026-12-16 いその変更：Google のログインをやめ、ID とパスワードにした）。`google_sub`・`email` は使わない | いそ、配偶者 |
 | プロフィール | `members` | 家族の中の人。アカウントが無くてもよい（子ども） | いそ、配偶者、長男、長女 |
 | 通知先の端末 | `devices` | Web Push の宛先。1つのアカウントに複数 | いその Android、配偶者の iPhone |
 
-- **招待の受け方**（「決めてほしいこと」8）：招待リンクを開いた人が Google でログインしたら、
+- **招待の受け方**（2026-12-16 いその変更：Google のログインをやめ、ID とパスワードにした）：招待リンクを持っている人を本人とみなし、自分の ID とパスワードを決めて家族に入る（メールの照合は無い）。以下の案 A・B は Google のログインのときの記録。
+- **（記録）招待の受け方**（「決めてほしいこと」8）：招待リンクを開いた人が Google でログインしたら、
   - 案 A：Google が確かめ済みのメール（`email_verified`）が `invited_email` と一致したときだけ家族に入れ、その `sub` を結び付ける。
   - 案 B：一致を求めず `pending_approval` にし、管理者が名前とメールを見て承認したときに家族に入れる。
   - どちらでも、承認されるまでは家族の情報（家と車の画像を含む）を1つも見せない。

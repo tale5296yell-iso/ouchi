@@ -3,9 +3,8 @@ import { createMiddleware } from 'hono/factory'
 
 import { requireUser } from '../auth/require'
 import type { AppEnv, MemberRef } from '../env'
-import { adminEmails } from '../lib/admin'
 import { hashToken, nowSec, randomToken } from '../lib/crypto'
-import { email, memberColor, oneChar, text } from '../lib/validate'
+import { memberColor, oneChar, text } from '../lib/validate'
 
 /*
  * 家族・プロフィール・招待（PR 0-4）。
@@ -42,35 +41,6 @@ const requireMember = createMiddleware<AppEnv>(async (c, next) => {
 })
 
 family.use('*', requireUser)
-
-/** 家族を作る：ADMIN_EMAILS の人で、まだ家族に入っていない人だけ */
-family.post('/', async (c) => {
-  const user = c.get('user')
-  if (!adminEmails(c.env).includes(user.email)) return forbidden(c)
-  if (await myMember(c)) {
-    return c.json({ error: { code: 'conflict', message: 'すでに家族に入っています' } }, 409)
-  }
-  const body = await c.req.json().catch(() => ({}))
-  const name = text(body.name, 30)
-  const displayName = text(body.displayName, 20)
-  const color = memberColor(body.color)
-  const shortLabel = oneChar(body.shortLabel)
-  if (!name || !displayName || !color || !shortLabel) return bad(c, '入力を確かめてください')
-
-  const now = nowSec()
-  const familyId = crypto.randomUUID()
-  await c.env.DB.batch([
-    c.env.DB.prepare(
-      'INSERT INTO families (id, name, timezone, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
-    ).bind(familyId, name, 'Asia/Tokyo', now, now),
-    c.env.DB.prepare(
-      `INSERT INTO members (id, family_id, user_id, role, display_name, color, short_label, created_at, updated_at)
-       VALUES (?, ?, ?, 'admin', ?, ?, ?, ?, ?)`,
-    ).bind(crypto.randomUUID(), familyId, user.id, displayName, color, shortLabel, now, now),
-  ])
-  return c.json({ id: familyId }, 201)
-})
-
 family.use('/*', requireMember)
 
 /** 家族とプロフィールの一覧 */
@@ -143,7 +113,7 @@ family.get('/invitations', async (c) => {
   const me = c.get('me')
   if (me.role !== 'admin') return forbidden(c)
   const rows = await c.env.DB.prepare(
-    `SELECT id, invited_email AS email, role, member_id AS memberId, expires_at AS expiresAt
+    `SELECT id, role, member_id AS memberId, expires_at AS expiresAt
        FROM invitations WHERE family_id = ? AND status = 'open' AND expires_at > ? ORDER BY created_at`,
   )
     .bind(me.familyId, nowSec())
@@ -152,16 +122,14 @@ family.get('/invitations', async (c) => {
 })
 
 /**
- * 招待を作る：管理者だけ。宛先のメール・7日の期限・1回だけ。
- * 招待のリンクは作ったときに1回だけ返す（DB にはハッシュだけ）。リンクを開くと、そのまま Google でログインに進む。
+ * 招待を作る：管理者だけ。7日の期限・1回だけ。
+ * 招待のリンクは作ったときに1回だけ返す（DB にはハッシュだけ）。リンクを開くと、ID とパスワードを決めて家族に入る画面になる。
  */
 family.post('/invitations', async (c) => {
   const me = c.get('me')
   if (me.role !== 'admin') return forbidden(c)
   const body = await c.req.json().catch(() => ({}))
-  const invitedEmail = email(body.email)
-  const role = body.role === 'admin' || body.role === 'adult' ? body.role : null
-  if (!invitedEmail || !role) return bad(c, 'メールアドレスを確かめてください')
+  const role = body.role === 'admin' || body.role === 'adult' ? body.role : 'adult'
 
   let memberId: string | null = null
   if (body.memberId != null) {
@@ -178,14 +146,13 @@ family.post('/invitations', async (c) => {
   const now = nowSec()
   const id = crypto.randomUUID()
   await c.env.DB.prepare(
-    `INSERT INTO invitations (id, family_id, token_hash, invited_email, member_id, role, status, expires_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
+    `INSERT INTO invitations (id, family_id, token_hash, member_id, role, status, expires_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
   )
     .bind(
       id,
       me.familyId,
       await hashToken(c.env.SESSION_PEPPER, token),
-      invitedEmail,
       memberId,
       role,
       now + INVITE_TTL,
@@ -197,7 +164,7 @@ family.post('/invitations', async (c) => {
   return c.json(
     {
       id,
-      url: `${origin}/api/auth/login?invite=${encodeURIComponent(token)}`,
+      url: `${origin}/join?invite=${encodeURIComponent(token)}`,
       expiresAt: now + INVITE_TTL,
     },
     201,

@@ -1,7 +1,6 @@
 import { useState } from 'react'
 
 import { logout, type Me } from '@/auth/useMe'
-import { CreateFamily } from '@/family/CreateFamily'
 import { FamilySection } from '@/family/FamilySection'
 import { InstallHintCard, InstallSection } from '@/pwa/InstallSection'
 import { TextSizeSetting } from '@/settings/TextSizeSetting'
@@ -14,15 +13,11 @@ function Card({ children }: { children: React.ReactNode }) {
   )
 }
 
-export function HomePage({ me, onChanged }: { me: Me; onChanged: () => void }) {
+export function HomePage({ me }: { me: Me }) {
   if (!me.member) {
     return (
       <Card>
-        {me.isAdmin ? (
-          <CreateFamily me={me} onDone={onChanged} />
-        ) : (
-          <p>まだ家族に入っていません。家族から届いた招待のリンクを開いてください。</p>
-        )}
+        <p>まだ家族に入っていません。家族から届いた招待のリンクを開いてください。</p>
       </Card>
     )
   }
@@ -50,7 +45,7 @@ function AccountSection({ me, onSignedOut }: { me: Me; onSignedOut: () => void }
   return (
     <section className="flex flex-col gap-3">
       <h2 className="text-lg">アカウント</h2>
-      <p className="break-all text-sm">{me.user.email}</p>
+      <p className="break-all text-sm">ログイン ID：{me.user.loginId}</p>
       <button
         type="button"
         disabled={busy}

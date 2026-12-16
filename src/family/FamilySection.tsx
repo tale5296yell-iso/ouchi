@@ -13,7 +13,7 @@ type Member = {
   shortLabel: string
   hasAccount: boolean
 }
-type Invitation = { id: string; email: string; role: string; expiresAt: number }
+type Invitation = { id: string; role: string; expiresAt: number }
 
 const ROLE: Record<Member['role'], string> = { admin: '管理者', adult: '大人', child: '子ども' }
 const button = 'min-h-11 rounded-xl border border-ink/20 px-4 font-bold'
@@ -165,7 +165,6 @@ function AddChild({ members, onAdded }: { members: Member[]; onAdded: () => Prom
 }
 
 function Invite({ invites, onChanged }: { invites: Invitation[]; onChanged: () => Promise<void> }) {
-  const [email, setEmail] = useState('')
   const [link, setLink] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
@@ -174,9 +173,9 @@ function Invite({ invites, onChanged }: { invites: Invitation[]; onChanged: () =
     <div className="flex flex-col gap-3 border-t border-ink/10 pt-4">
       <h3 className="font-bold">招待する</h3>
       <p className="text-sm text-ink/70">
-        相手の Google のメールアドレスを入れて、できたリンクを LINE
-        などで送ります。リンクは7日間、1回だけ使えます。そのメールの Google
-        アカウントでログインしたときだけ家族に入れます。
+        できたリンクを LINE
+        などで本人にだけ送ります。リンクは7日間、1回だけ使えます。開いた人が自分の ID
+        とパスワードを決めて、家族に入ります。
       </p>
       <form
         className="flex flex-col gap-2"
@@ -187,27 +186,15 @@ function Invite({ invites, onChanged }: { invites: Invitation[]; onChanged: () =
           try {
             const r = await api<{ url: string }>('/family/invitations', {
               method: 'POST',
-              body: { email, role: 'adult' },
+              body: { role: 'adult' },
             })
             setLink(r.url)
-            setEmail('')
             await onChanged()
           } catch (err) {
             setError((err as Error).message)
           }
         }}
       >
-        <label className="flex flex-col gap-1">
-          <span className="font-bold">相手のメールアドレス</span>
-          <input
-            type="email"
-            inputMode="email"
-            autoComplete="off"
-            className="min-h-11 rounded-xl border border-ink/20 bg-white px-3"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-        </label>
         <button type="submit" className={`${primary} self-start`}>
           招待のリンクを作る
         </button>
@@ -247,7 +234,8 @@ function Invite({ invites, onChanged }: { invites: Invitation[]; onChanged: () =
           {invites.map((i) => (
             <li key={i.id} className="flex items-center gap-2">
               <span className="min-w-0 flex-1 break-all text-sm">
-                {i.email}（{new Date(i.expiresAt * 1000).toLocaleDateString('ja-JP')} まで）
+                まだ使われていない招待（{new Date(i.expiresAt * 1000).toLocaleDateString('ja-JP')}{' '}
+                まで）
               </span>
               <button
                 type="button"

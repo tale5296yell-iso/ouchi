@@ -1,7 +1,7 @@
 import { Layout } from './app/Layout'
 import { tabFromPath } from './app/tabs'
 import { usePath } from './app/usePath'
-import { LoginScreen } from './auth/LoginScreen'
+import { SignedOutScreen } from './auth/LoginScreen'
 import { useMe } from './auth/useMe'
 import { HomePage, LifePage, PlaceholderPage } from './pages/Pages'
 import { UpdateBanner } from './pwa/UpdateBanner'
@@ -29,14 +29,14 @@ export function App() {
     )
   }
   if (meState.status === 'signed-out') {
-    return <LoginScreen error={new URLSearchParams(window.location.search).get('login_error')} />
+    return <SignedOutScreen onSignedIn={reloadMe} />
   }
 
   const { me } = meState
   return (
     <>
       <Layout tab={tab} onNavigate={navigate}>
-        {tab.id === 'home' && <HomePage me={me} onChanged={reloadMe} />}
+        {tab.id === 'home' && <HomePage me={me} />}
         {tab.id === 'schedule' && <PlaceholderPage what="予定と車の予約" />}
         {tab.id === 'todo' && <PlaceholderPage what="Todo" />}
         {tab.id === 'kondate' && <PlaceholderPage what="こんだてへの入口" />}

@@ -31,8 +31,14 @@ export function memberColor(v: unknown): string | null {
   return typeof v === 'string' && (MEMBER_COLORS as readonly string[]).includes(v) ? v : null
 }
 
-export function email(v: unknown): string | null {
+/** ログイン ID：英小文字・数字・「.」「_」「-」で 3〜32 文字（大文字は小文字にそろえる） */
+export function loginId(v: unknown): string | null {
   if (typeof v !== 'string') return null
   const s = v.trim().toLowerCase()
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) && s.length <= 254 ? s : null
+  return /^[a-z0-9._-]{3,32}$/.test(s) ? s : null
+}
+
+/** パスワード：8〜128 文字 */
+export function password(v: unknown): string | null {
+  return typeof v === 'string' && v.length >= 8 && v.length <= 128 ? v : null
 }

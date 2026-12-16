@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { csrf } from 'hono/csrf'
+import { HTTPException } from 'hono/http-exception'
 
 import { auth } from './auth/routes'
 import type { AppEnv } from './env'
@@ -21,6 +22,13 @@ app.route('/family', family)
 
 app.notFound((c) => c.json({ error: { code: 'not_found', message: '見つかりません' } }, 404))
 app.onError((err, c) => {
+  // csrf() などが投げる 403 は、そのまま返す（500 にしない）
+  if (err instanceof HTTPException) {
+    return c.json(
+      { error: { code: 'forbidden', message: err.message || '受け付けられません' } },
+      err.status,
+    )
+  }
   console.error(err)
   return c.json({ error: { code: 'server_error', message: 'サーバーでエラーが起きました' } }, 500)
 })

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 export type Me = {
-  user: { id: string; email: string; displayName: string }
+  user: { id: string; loginId: string; displayName: string }
   isAdmin: boolean
   member: {
     id: string
