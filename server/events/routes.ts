@@ -444,6 +444,13 @@ events.patch('/:id', async (c) => {
   if (carReq && c.get('me').role === 'child') return forbiddenChild(c)
   // 繰り返しの予定に車を付けるのは 2-5c から。付いている車は、同じ保存で外せば繰り返しにできる
   if (f.rrule && (carReq || (carReq === undefined && rec.car))) return noCarForRecurring(c)
+  // 「すべての回」の時刻・規則を変えたら、この回だけの変更・取消を時刻の差で新しい回へ移す。
+  // 当てはまらない回があれば、confirm: true が来るまで保存しない（この回以降の分割と同じ決まり）
+  const remap =
+    rec.rrule && (f.startAt !== rec.startAt || f.rrule !== rec.rrule)
+      ? await remapExceptions(c, id, 0, f.startAt, f.rrule, f.startAt - rec.startAt)
+      : null
+  if (remap && remap.lost.length > 0 && body.confirm !== true) return splitConfirm(c, remap.lost)
   const next = rec.version + 1
   const db = c.env.DB
   const now = nowSec()
@@ -557,8 +564,22 @@ events.patch('/:id', async (c) => {
   )
   let changed = 0
   try {
+    // 例外は消してから入れ直す（ずらした先が、別の回の元の識別子と重なることがあるため）
+    const xGuard: Cond = {
+      sql: `${evGuard} AND ${done.sql}`,
+      args: [...evArgs, ...done.args],
+    }
+    const xStmts = remap
+      ? [
+          db
+            .prepare(`DELETE FROM event_exceptions WHERE event_id = ? AND ${xGuard.sql}`)
+            .bind(id, ...xGuard.args),
+          ...insertExceptions(c, id, remap.mapped, xGuard, now),
+        ]
+      : []
     const results = await db.batch([
       ...carStmts,
+      ...xStmts,
       ...memberStatements(c, id, f.memberIds, rec.version, done),
       update,
     ])
@@ -715,6 +736,74 @@ events.put('/:id/occurrences/:key', async (c) => {
   return c.json({ ok: true, version: rec.version + 1 })
 })
 
+type Remap = { x: Omit<Exception, 'eventId'>; to: number | null }
+
+/**
+ * sinceKey 以降の「この回だけ」の変更・取消を、新しい繰り返し（newStart・newRrule）の回へ対応づける。
+ * 対応は「元の回の識別子 + delta」（開始を1時間遅らせたなら、各回の1時間後）。当てはまらない回は to が null
+ */
+async function remapExceptions(
+  c: C,
+  eventId: string,
+  sinceKey: number,
+  newStart: number,
+  newRrule: string | null,
+  delta: number,
+): Promise<{ mapped: Remap[]; lost: number[] }> {
+  const xs = (
+    await c.env.DB.prepare(
+      `SELECT occurrence_key AS occurrenceKey, kind, start_at AS startAt, end_at AS endAt,
+              title, location, memo
+         FROM event_exceptions WHERE event_id = ? AND occurrence_key >= ?`,
+    )
+      .bind(eventId, sinceKey)
+      .all<Omit<Exception, 'eventId'>>()
+  ).results
+  const rule = newRrule ? parseRule(newRrule) : null
+  const mapped = xs.map((x) => {
+    const to = x.occurrenceKey + delta
+    const ok = rule !== null && (to === newStart || isOccurrence(rule, newStart, to))
+    return { x, to: ok ? to : null }
+  })
+  return { mapped, lost: mapped.filter((m) => m.to === null).map((m) => m.x.occurrenceKey) }
+}
+
+function insertExceptions(c: C, eventId: string, mapped: Remap[], guard: Cond, now: number) {
+  return mapped
+    .filter((m) => m.to !== null)
+    .map((m) =>
+      c.env.DB.prepare(
+        `INSERT INTO event_exceptions (event_id, occurrence_key, kind, start_at, end_at, title,
+                                       location, memo, created_at, updated_at)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${guard.sql}`,
+      ).bind(
+        eventId,
+        m.to,
+        m.x.kind,
+        m.x.startAt,
+        m.x.endAt,
+        m.x.title,
+        m.x.location,
+        m.x.memo,
+        now,
+        now,
+        ...guard.args,
+      ),
+    )
+}
+
+const splitConfirm = (c: C, affected: number[]) =>
+  c.json(
+    {
+      error: {
+        code: 'split_confirm',
+        message: '新しい繰り返しに当てはまらない、1回だけの変更・取消があります',
+      },
+      affected,
+    },
+    409,
+  )
+
 /**
  * 繰り返しの「この回以降」を変える（分割。architecture.md の 3.3）。
  * 旧の繰り返しは分割点の前の日までにし、分割点から新しい繰り返しを作る（1つの batch）。
@@ -758,39 +847,11 @@ events.post('/:id/split', async (c) => {
     newRrule = withEnd(f.rrule, { count: Math.max(1, oldRule.count - before) })
   }
   const nf: Fields = { ...f, rrule: newRrule }
-  const nRule = newRrule ? parseRule(newRrule) : null
 
   // 分割点以降の例外を、新しい繰り返しの回へ対応づける
   const db = c.env.DB
-  const xs = (
-    await db
-      .prepare(
-        `SELECT occurrence_key AS occurrenceKey, kind, start_at AS startAt, end_at AS endAt,
-                title, location, memo
-           FROM event_exceptions WHERE event_id = ? AND occurrence_key >= ?`,
-      )
-      .bind(id, key)
-      .all<Omit<Exception, 'eventId'>>()
-  ).results
-  const delta = nf.startAt - key
-  const mapped = xs.map((x) => {
-    const to = x.occurrenceKey + delta
-    const ok = to === nf.startAt || (nRule !== null && isOccurrence(nRule, nf.startAt, to))
-    return { x, to: ok ? to : null }
-  })
-  const lost = mapped.filter((m) => m.to === null).map((m) => m.x.occurrenceKey)
-  if (lost.length > 0 && body.confirm !== true) {
-    return c.json(
-      {
-        error: {
-          code: 'split_confirm',
-          message: '新しい繰り返しに当てはまらない、1回だけの変更・取消があります',
-        },
-        affected: lost,
-      },
-      409,
-    )
-  }
+  const { mapped, lost } = await remapExceptions(c, id, key, nf.startAt, nf.rrule, nf.startAt - key)
+  if (lost.length > 0 && body.confirm !== true) return splitConfirm(c, lost)
 
   const me = c.get('me')
   const newId = crypto.randomUUID()
@@ -824,29 +885,13 @@ events.post('/:id/split', async (c) => {
       ),
     ...memberStatements(c, newId, nf.memberIds, 1),
     // 対応のついた例外を新しい繰り返しへ移す（時刻を動かした回は、その時刻のまま）
-    ...mapped
-      .filter((m) => m.to !== null)
-      .map((m) =>
-        db
-          .prepare(
-            `INSERT INTO event_exceptions (event_id, occurrence_key, kind, start_at, end_at, title,
-                                           location, memo, created_at, updated_at)
-             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM events WHERE id = ?)`,
-          )
-          .bind(
-            newId,
-            m.to,
-            m.x.kind,
-            m.x.startAt,
-            m.x.endAt,
-            m.x.title,
-            m.x.location,
-            m.x.memo,
-            now,
-            now,
-            newId,
-          ),
-      ),
+    ...insertExceptions(
+      c,
+      newId,
+      mapped,
+      { sql: 'EXISTS (SELECT 1 FROM events WHERE id = ?)', args: [newId] },
+      now,
+    ),
     // 旧の繰り返しに残った分割点以降の例外は消す
     db
       .prepare(

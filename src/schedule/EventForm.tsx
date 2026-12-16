@@ -267,7 +267,7 @@ export function EventForm({
       const r = event
         ? await api<{ event: DetailedEvent }>(`/events/${event.id}`, {
             method: 'PATCH',
-            body: { ...body, version },
+            body: { ...body, version, confirm },
           })
         : await api<{ event: DetailedEvent }>('/events', { method: 'POST', body })
       onSaved(r.event)

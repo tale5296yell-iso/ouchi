@@ -140,3 +140,84 @@ describe('この回以降', () => {
     expect((await split(env, spouse, ev.id, { version: 1, key: START + WEEK })).status).toBe(403)
   })
 })
+
+describe('すべての回の時刻・規則を変える', () => {
+  it('取り消した回は、開始を1時間遅らせても取り消されたまま。件名の変更もついてくる', async () => {
+    const { env, admin } = await family()
+    const ev = await pickup(env, admin)
+    const cancelled = START + 2 * WEEK
+    const renamed = START + 3 * WEEK
+    await api(env, admin, `/events/${ev.id}/occurrences/${cancelled}`, 'PUT', {
+      version: 1,
+      cancelled: true,
+    })
+    await api(env, admin, `/events/${ev.id}/occurrences/${renamed}`, 'PUT', {
+      version: 2,
+      title: '送迎（発表会）',
+    })
+    const res = await api(env, admin, `/events/${ev.id}`, 'PATCH', {
+      version: 3,
+      startAt: START + H,
+      endAt: START + 2 * H,
+    })
+    expect(res.status).toBe(200)
+    const list = await range(env, admin, START, START + 5 * WEEK)
+    expect(list.map((e) => [e.startAt - START, e.title])).toEqual([
+      [H, '送迎'],
+      [WEEK + H, '送迎'],
+      [3 * WEEK + H, '送迎（発表会）'],
+      [4 * WEEK + H, '送迎'],
+    ])
+  })
+
+  it('1週ずらしても、例外どうしがぶつからない', async () => {
+    const { env, admin } = await family()
+    const ev = await pickup(env, admin)
+    await api(env, admin, `/events/${ev.id}/occurrences/${START + WEEK}`, 'PUT', {
+      version: 1,
+      title: 'A',
+    })
+    await api(env, admin, `/events/${ev.id}/occurrences/${START + 2 * WEEK}`, 'PUT', {
+      version: 2,
+      title: 'B',
+    })
+    const res = await api(env, admin, `/events/${ev.id}`, 'PATCH', {
+      version: 3,
+      startAt: START + WEEK,
+      endAt: START + WEEK + H,
+    })
+    expect(res.status).toBe(200)
+    const list = await range(env, admin, START, START + 4 * WEEK)
+    expect(list.map((e) => e.title)).toEqual(['送迎', 'A', 'B'])
+  })
+
+  it('規則を変えて当てはまらない回があれば、確かめるまで保存しない', async () => {
+    const { env, admin, db } = await family()
+    const ev = await pickup(env, admin)
+    await api(env, admin, `/events/${ev.id}/occurrences/${START + WEEK}`, 'PUT', {
+      version: 1,
+      cancelled: true,
+    })
+    const body = { version: 2, rrule: 'FREQ=MONTHLY' }
+    const res = await api(env, admin, `/events/${ev.id}`, 'PATCH', body)
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ affected: [START + WEEK] })
+    expect(db.prepare('SELECT rrule FROM events').get()).toEqual({ rrule: 'FREQ=WEEKLY' })
+    const ok = await api(env, admin, `/events/${ev.id}`, 'PATCH', { ...body, confirm: true })
+    expect(ok.status).toBe(200)
+    expect(db.prepare('SELECT count(*) AS n FROM event_exceptions').get()).toEqual({ n: 0 })
+  })
+
+  it('件名だけの変更では、例外に触らない', async () => {
+    const { env, admin, db } = await family()
+    const ev = await pickup(env, admin)
+    await api(env, admin, `/events/${ev.id}/occurrences/${START + WEEK}`, 'PUT', {
+      version: 1,
+      cancelled: true,
+    })
+    await api(env, admin, `/events/${ev.id}`, 'PATCH', { version: 2, title: '送迎（新）' })
+    expect(db.prepare('SELECT occurrence_key AS k FROM event_exceptions').get()).toEqual({
+      k: START + WEEK,
+    })
+  })
+})
