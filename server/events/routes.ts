@@ -1,12 +1,14 @@
 import { type Context, Hono } from 'hono'
 
 import { requireMember, requireUser } from '../auth/require'
+import { blockedByRules, bookings, HORIZON, insertBookings, readExceptions } from '../car/rules'
 import { carConflict, carTimes, NO_OVERLAP } from '../car/sql'
 import type { AppEnv } from '../env'
 import { nowSec } from '../lib/crypto'
 import { isJstMidnight, MAX_LENGTH, MAX_RANGE, minuteAt } from '../lib/time'
 import { text } from '../lib/validate'
-import { countBefore, expand, isOccurrence, jstYmd, lastEnd, parseRule, withEnd } from './rrule'
+import { type Exception, occurrences } from './occurrences'
+import { countBefore, isOccurrence, jstYmd, lastEnd, parseRule, withEnd } from './rrule'
 import { type EventRecord, projectEventFor, type Visibility } from './share'
 
 /*
@@ -38,8 +40,10 @@ const SELECT = `
          (SELECT group_concat(em.member_id) FROM event_members em
             JOIN members m ON m.id = em.member_id AND m.deleted_at IS NULL
            WHERE em.event_id = e.id) AS memberIds,
-         cr.id AS carId, cr.start_at AS carStartAt, cr.end_at AS carEndAt, cr.version AS carVersion
+         cr.id AS carId, cr.start_at AS carStartAt, cr.end_at AS carEndAt, cr.version AS carVersion,
+         rl.before_min AS ruleBefore, rl.after_min AS ruleAfter
     FROM events e
+    LEFT JOIN car_rules rl ON rl.event_id = e.id
     LEFT JOIN car_reservations cr ON cr.event_id = e.id AND cr.occurrence_key = 0
                                  AND cr.status = 'active'
     LEFT JOIN members om ON om.user_id = e.owner_user_id AND om.family_id = e.family_id
@@ -47,7 +51,12 @@ const SELECT = `
    WHERE e.family_id = ? AND e.deleted_at IS NULL
      AND NOT (e.visibility = 'private' AND e.owner_user_id != ?)`
 
-type Row = Omit<EventRecord, 'allDay' | 'memberIds' | 'car' | 'occurrenceKey'> & {
+type Row = Omit<
+  EventRecord,
+  'allDay' | 'memberIds' | 'car' | 'occurrenceKey' | 'carRule' | 'carOff'
+> & {
+  ruleBefore: number | null
+  ruleAfter: number | null
   allDay: number
   memberIds: string | null
   carId: string | null
@@ -56,7 +65,15 @@ type Row = Omit<EventRecord, 'allDay' | 'memberIds' | 'car' | 'occurrenceKey'> &
   carVersion: number | null
 }
 
-function toRecord({ carId, carStartAt, carEndAt, carVersion, ...r }: Row): EventRecord {
+function toRecord({
+  carId,
+  carStartAt,
+  carEndAt,
+  carVersion,
+  ruleBefore,
+  ruleAfter,
+  ...r
+}: Row): EventRecord {
   return {
     ...r,
     allDay: Boolean(r.allDay),
@@ -66,6 +83,11 @@ function toRecord({ carId, carStartAt, carEndAt, carVersion, ...r }: Row): Event
         ? { id: carId, startAt: carStartAt, endAt: carEndAt, version: carVersion }
         : null,
     occurrenceKey: null,
+    carRule:
+      ruleBefore !== null && ruleAfter !== null
+        ? { beforeMin: ruleBefore, afterMin: ruleAfter }
+        : null,
+    carOff: false,
   }
 }
 
@@ -130,6 +152,19 @@ events.get('/', async (c) => {
       )
       .bind(...ids, to, from - MAX_LENGTH, to, from)
       .all<Exception>()
+    // 「この回だけ車なし」（本人の繰り返しの車だけ。家族の応答には出さない）
+    const withRule = series.results.filter((r) => r.ruleBefore !== null && r.ownerUserId === viewer)
+    const offs = new Set<string>()
+    if (withRule.length > 0) {
+      const rows = await db
+        .prepare(
+          `SELECT event_id AS e, occurrence_key AS k FROM car_exceptions
+            WHERE event_id IN (${withRule.map(() => '?').join(',')})`,
+        )
+        .bind(...withRule.map((r) => r.id))
+        .all<{ e: string; k: number }>()
+      for (const x of rows.results) offs.add(`${x.e}:${x.k}`)
+    }
     for (const r of series.results) {
       records.push(
         ...occurrences(
@@ -137,7 +172,7 @@ events.get('/', async (c) => {
           xs.results.filter((x) => x.eventId === r.id),
           from,
           to,
-        ),
+        ).map((o) => ({ ...o, carOff: offs.has(`${o.id}:${o.occurrenceKey}`) })),
       )
     }
   }
@@ -145,56 +180,6 @@ events.get('/', async (c) => {
   const list = records.map((r) => projectEventFor(viewer, r)).filter((v) => v)
   return c.json({ events: list })
 })
-
-type Exception = {
-  eventId: string
-  occurrenceKey: number
-  kind: 'cancelled' | 'modified'
-  startAt: number | null
-  endAt: number | null
-  title: string | null
-  location: string | null
-  memo: string | null
-}
-
-/**
- * 繰り返しの予定を、期間 [from, to) の回に展開する（日本時間。server/events/rrule.ts）。
- * 取り消した回は出さず、変えた回は上書きする。期間の外から期間の中へ動かした回も拾う。
- */
-function occurrences(rec: EventRecord, xs: Exception[], from: number, to: number): EventRecord[] {
-  const rule = parseRule(rec.rrule)
-  if (!rule) return []
-  const duration = rec.endAt - rec.startAt
-  const byKey = new Map(xs.map((x) => [x.occurrenceKey, x]))
-  // 期間の外の元の回でも、動かした先が期間にかかれば出す（元の回が本当にあるかは確かめる）
-  const moved = xs
-    .filter((x) => x.kind === 'modified' && x.startAt !== null && x.endAt !== null)
-    .filter((x) => (x.startAt as number) < to && (x.endAt as number) > from)
-    .map((x) => x.occurrenceKey)
-  const keys = new Set(expand(rule, rec.startAt, duration, from, to))
-  for (const k of moved) {
-    if (!keys.has(k) && isOccurrence(rule, rec.startAt, k)) keys.add(k)
-  }
-  const out: EventRecord[] = []
-  for (const key of keys) {
-    const x = byKey.get(key)
-    if (x?.kind === 'cancelled') continue
-    const startAt = x?.startAt ?? key
-    const endAt = x?.endAt ?? key + duration
-    if (!(startAt < to && endAt > from)) continue
-    out.push({
-      ...rec,
-      startAt,
-      endAt,
-      title: x?.title ?? rec.title,
-      // 回の値：NULL＝親のまま、''＝この回だけ空にした
-      location: x?.location === '' ? null : (x?.location ?? rec.location),
-      memo: x?.memo === '' ? null : (x?.memo ?? rec.memo),
-      occurrenceKey: key,
-    })
-  }
-  return out
-}
 
 events.get('/:id', async (c) => {
   const rec = await findVisible(c, c.req.param('id'))
@@ -294,17 +279,6 @@ function rruleUntil(f: Fields): number | null {
   return rule ? lastEnd(rule, f.startAt, f.endAt - f.startAt) : null
 }
 
-const noCarForRecurring = (c: C) =>
-  c.json(
-    {
-      error: {
-        code: 'bad_request',
-        message: '繰り返しの予定には、まだ車を付けられません（車を外してください）',
-      },
-    },
-    400,
-  )
-
 type Cond = { sql: string; args: unknown[] }
 const ALWAYS: Cond = { sql: '1', args: [] }
 
@@ -331,19 +305,174 @@ function memberStatements(
   ]
 }
 
+/** 繰り返しの車の前後（分）。車の時間と最初の回から決める。範囲の外は null */
+function marginsOf(f: Fields, car: { startAt: number; endAt: number }) {
+  const before = (f.startAt - car.startAt) / 60
+  const after = (car.endAt - f.endAt) / 60
+  const ok = (n: number) => Number.isInteger(n) && n >= -1440 && n <= 1440
+  return ok(before) && ok(after) && car.startAt < car.endAt
+    ? { beforeMin: before, afterMin: after }
+    : null
+}
+
+async function readCarRule(c: C, eventId: string) {
+  return c.env.DB.prepare(
+    `SELECT before_min AS beforeMin, after_min AS afterMin, rule_version AS ruleVersion
+       FROM car_rules WHERE event_id = ?`,
+  )
+    .bind(eventId)
+    .first<{ beforeMin: number; afterMin: number; ruleVersion: number }>()
+}
+
+/**
+ * 繰り返しの車の規則を付ける・付け直す文：規則の版を1つ進め、先の回の行を作り直す
+ * （過去の回の行は残す）。どの文も guard（予定の版など）が通るときだけ
+ */
+function setRuleStatements(
+  c: C,
+  a: {
+    eventId: string
+    series: EventRecord
+    xs: Exception[]
+    margins: { beforeMin: number; afterMin: number }
+    prevVersion: number
+    guard: Cond
+    now: number
+  },
+) {
+  const db = c.env.DB
+  const version = a.prevVersion + 1
+  const until = a.now + HORIZON
+  const items = bookings(a.series, a.xs, a.margins, a.now, until)
+  const ins = insertBookings(db, {
+    familyId: c.get('me').familyId,
+    userId: c.get('user').id,
+    eventId: a.eventId,
+    ruleVersion: version,
+    items,
+    now: a.now,
+    guard: a.guard,
+  })
+  return [
+    db
+      .prepare(
+        `INSERT INTO car_rules (event_id, before_min, after_min, rule_version, materialized_until,
+                                created_at, updated_at)
+         SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${a.guard.sql}
+         ON CONFLICT (event_id) DO UPDATE SET before_min = excluded.before_min,
+           after_min = excluded.after_min, rule_version = excluded.rule_version,
+           materialized_until = excluded.materialized_until, updated_at = excluded.updated_at`,
+      )
+      .bind(
+        a.eventId,
+        a.margins.beforeMin,
+        a.margins.afterMin,
+        version,
+        until,
+        a.now,
+        a.now,
+        ...a.guard.args,
+      ),
+    ...removeFutureRows(c, a.eventId, a.guard, a.now),
+    ...(ins ? [ins] : []),
+  ]
+}
+
+/** 繰り返しの車の先の回の行を消す（作り直す・やめるとき）。過去の回は残す */
+function removeFutureRows(c: C, eventId: string, guard: Cond, now: number) {
+  return [
+    c.env.DB.prepare(
+      `DELETE FROM car_reservations WHERE event_id = ? AND occurrence_key != 0 AND start_at >= ?
+          AND ${guard.sql}`,
+    ).bind(eventId, now, ...guard.args),
+  ]
+}
+
+/** 繰り返しの車をやめる文 */
+function removeRuleStatements(c: C, eventId: string, guard: Cond, now: number) {
+  return [
+    c.env.DB.prepare(`DELETE FROM car_rules WHERE event_id = ? AND ${guard.sql}`).bind(
+      eventId,
+      ...guard.args,
+    ),
+    ...removeFutureRows(c, eventId, guard, now),
+  ]
+}
+
+/** 「この回だけ車なし」を、新しい繰り返しの回へ時刻の差で対応づける */
+async function remapCarOffs(
+  c: C,
+  eventId: string,
+  sinceKey: number,
+  newStart: number,
+  newRrule: string | null,
+  delta: number,
+) {
+  const keys = (
+    await c.env.DB.prepare(
+      'SELECT occurrence_key AS k FROM car_exceptions WHERE event_id = ? AND occurrence_key >= ?',
+    )
+      .bind(eventId, sinceKey)
+      .all<{ k: number }>()
+  ).results.map((r) => r.k)
+  const rule = newRrule ? parseRule(newRrule) : null
+  const mapped = keys.map((k) => {
+    const to = k + delta
+    const ok = rule !== null && (to === newStart || isOccurrence(rule, newStart, to))
+    return { from: k, to: ok ? to : null }
+  })
+  return { mapped, lost: mapped.filter((m) => m.to === null).map((m) => m.from) }
+}
+
+function insertCarOffs(c: C, eventId: string, tos: number[], guard: Cond, now: number) {
+  return tos.map((k) =>
+    c.env.DB.prepare(
+      `INSERT INTO car_exceptions (event_id, occurrence_key, created_at) SELECT ?, ?, ?
+        WHERE ${guard.sql} ON CONFLICT DO NOTHING`,
+    ).bind(eventId, k, now, ...guard.args),
+  )
+}
+
+/** 単発の車が、まだ行の無い先の繰り返しの車と重なるとき（決定 9-A） */
+const ruleConflict = (c: C) =>
+  c.json(
+    {
+      error: { code: 'car_conflict', message: '繰り返しの車の予約と重なります' },
+      conflicts: [],
+    },
+    409,
+  )
+
 events.post('/', async (c) => {
   const body = await c.req.json().catch(() => null)
   if (!body || typeof body !== 'object') return bad(c, '入力を確かめてください')
   const f = await readFields(c, body)
   if (typeof f === 'string') return bad(c, f)
-  const carReq = readCar(body)
-  if (carReq === false) return bad(c, '車を使う時間を確かめてください')
+  const carIn = readCar(body)
+  if (carIn === false) return bad(c, '車を使う時間を確かめてください')
   const me = c.get('me')
-  if (carReq && me.role === 'child') return forbiddenChild(c)
-  if (carReq && f.rrule) return noCarForRecurring(c)
+  if (carIn && me.role === 'child') return forbiddenChild(c)
+  // 単発の予定の車（occurrence_key 0 の1行）と、繰り返しの予定の車（規則と回ごとの行）
+  const carReq = f.rrule ? undefined : carIn
+  const margins = f.rrule && carIn ? marginsOf(f, carIn) : null
+  if (f.rrule && carIn && !margins) return bad(c, '車を使う時間を確かめてください')
   const id = crypto.randomUUID()
   const now = nowSec()
   const db = c.env.DB
+  if (carReq && (await blockedByRules(db, me.familyId, carReq.startAt, carReq.endAt))) {
+    return ruleConflict(c)
+  }
+  const ruleStmts = margins
+    ? setRuleStatements(c, {
+        eventId: id,
+        series: { ...(f as unknown as EventRecord), id, occurrenceKey: null },
+        xs: [],
+        margins,
+        prevVersion: 0,
+        guard: { sql: 'EXISTS (SELECT 1 FROM events WHERE id = ?)', args: [id] },
+        now,
+      })
+    : []
   // 車を付けるときは、予定の行の作成にも「車が空いている」を条件に入れる。
   // batch は1つの取引なので、予定と予約は両方できるか、両方できないか（予定だけが残らない）
   const free: Cond = carReq
@@ -396,12 +525,29 @@ events.post('/', async (c) => {
         ...free.args,
       ),
     ...carStmts,
+    ...ruleStmts,
     ...memberStatements(c, id, f.memberIds, 1),
   ])
   if (carReq && !made?.meta.changes) return carConflict(c, carReq.startAt, carReq.endAt)
   const rec = await findVisible(c, id)
-  return c.json({ event: rec && projectEventFor(c.get('user').id, rec) }, 201)
+  return c.json(
+    {
+      event: rec && projectEventFor(c.get('user').id, rec),
+      carConflicts: margins ? await countConflicts(c, id) : 0,
+    },
+    201,
+  )
 })
+
+/** 繰り返しの車で、ほかの予約と重なって確定していない回の数 */
+async function countConflicts(c: C, eventId: string) {
+  const r = await c.env.DB.prepare(
+    "SELECT count(*) AS n FROM car_reservations WHERE event_id = ? AND status = 'conflict'",
+  )
+    .bind(eventId)
+    .first<{ n: number }>()
+  return r?.n ?? 0
+}
 
 /** 本人の予定を読み、版を確かめる。だめなら応答を返す */
 async function ownEvent(c: C, id: string, version: unknown) {
@@ -439,18 +585,34 @@ events.patch('/:id', async (c) => {
   const rec = own.rec
   const f = await readFields(c, body, rec)
   if (typeof f === 'string') return bad(c, f)
-  const carReq = readCar(body)
-  if (carReq === false) return bad(c, '車を使う時間を確かめてください')
-  if (carReq && c.get('me').role === 'child') return forbiddenChild(c)
-  // 繰り返しの予定に車を付けるのは 2-5c から。付いている車は、同じ保存で外せば繰り返しにできる
-  if (f.rrule && (carReq || (carReq === undefined && rec.car))) return noCarForRecurring(c)
+  const carIn = readCar(body)
+  if (carIn === false) return bad(c, '車を使う時間を確かめてください')
+  if (carIn && c.get('me').role === 'child') return forbiddenChild(c)
+  // 単発の車（occurrence_key 0 の行）：繰り返しにしたら外す
+  const carReq = f.rrule ? (rec.car ? null : undefined) : carIn
+  // 繰り返しの車（規則）
+  const rule = await readCarRule(c, id)
+  const ruleReq = f.rrule ? carIn : rule ? null : undefined
+  const margins = f.rrule && carIn ? marginsOf(f, carIn) : null
+  if (f.rrule && carIn && !margins) return bad(c, '車を使う時間を確かめてください')
+  const seriesChanged = f.startAt !== rec.startAt || f.endAt !== rec.endAt || f.rrule !== rec.rrule
+  if (
+    carReq &&
+    (await blockedByRules(c.env.DB, c.get('me').familyId, carReq.startAt, carReq.endAt, id))
+  ) {
+    return ruleConflict(c)
+  }
   // 「すべての回」の時刻・規則を変えたら、この回だけの変更・取消を時刻の差で新しい回へ移す。
   // 当てはまらない回があれば、confirm: true が来るまで保存しない（この回以降の分割と同じ決まり）
-  const remap =
-    rec.rrule && (f.startAt !== rec.startAt || f.rrule !== rec.rrule)
-      ? await remapExceptions(c, id, 0, f.startAt, f.rrule, f.startAt - rec.startAt)
-      : null
-  if (remap && remap.lost.length > 0 && body.confirm !== true) return splitConfirm(c, remap.lost)
+  const moving = rec.rrule && (f.startAt !== rec.startAt || f.rrule !== rec.rrule)
+  const remap = moving
+    ? await remapExceptions(c, id, 0, f.startAt, f.rrule, f.startAt - rec.startAt)
+    : null
+  const offRemap = moving
+    ? await remapCarOffs(c, id, 0, f.startAt, f.rrule, f.startAt - rec.startAt)
+    : null
+  const lost = [...(remap?.lost ?? []), ...(offRemap?.lost ?? [])]
+  if (lost.length > 0 && body.confirm !== true) return splitConfirm(c, [...new Set(lost)].sort())
   const next = rec.version + 1
   const db = c.env.DB
   const now = nowSec()
@@ -577,9 +739,54 @@ events.patch('/:id', async (c) => {
           ...insertExceptions(c, id, remap.mapped, xGuard, now),
         ]
       : []
+    const offStmts = offRemap
+      ? [
+          db
+            .prepare(`DELETE FROM car_exceptions WHERE event_id = ? AND ${xGuard.sql}`)
+            .bind(id, ...xGuard.args),
+          ...insertCarOffs(
+            c,
+            id,
+            offRemap.mapped.flatMap((m) => (m.to === null ? [] : [m.to])),
+            xGuard,
+            now,
+          ),
+        ]
+      : []
+    // 繰り返しの車：付ける・前後を変える・繰り返しの時刻や規則が変わった → 先の回を作り直す
+    let ruleStmts: D1PreparedStatement[] = []
+    const keepMargins = rule && ruleReq === undefined && seriesChanged ? rule : null
+    const useMargins = margins ?? keepMargins
+    // 前後も繰り返しの時刻・規則も変わらない保存では、作り直さない（解消済みの予約時刻を保つ）
+    const unchanged =
+      !seriesChanged &&
+      !!rule &&
+      !!margins &&
+      margins.beforeMin === rule.beforeMin &&
+      margins.afterMin === rule.afterMin
+    if (f.rrule && useMargins && !unchanged) {
+      const xs = remap
+        ? remap.mapped.flatMap((m) =>
+            m.to === null ? [] : [{ ...m.x, eventId: id, occurrenceKey: m.to }],
+          )
+        : await readExceptions(db, id)
+      ruleStmts = setRuleStatements(c, {
+        eventId: id,
+        series: { ...rec, ...f, id, occurrenceKey: null } as EventRecord,
+        xs,
+        margins: useMargins,
+        prevVersion: rule?.ruleVersion ?? 0,
+        guard: xGuard,
+        now,
+      })
+    } else if (rule && ruleReq === null) {
+      ruleStmts = removeRuleStatements(c, id, xGuard, now)
+    }
     const results = await db.batch([
       ...carStmts,
       ...xStmts,
+      ...offStmts,
+      ...ruleStmts,
       ...memberStatements(c, id, f.memberIds, rec.version, done),
       update,
     ])
@@ -596,7 +803,10 @@ events.patch('/:id', async (c) => {
     return carConflict(c, carReq.startAt, carReq.endAt, carRowId)
   }
   const after = await findVisible(c, id)
-  return c.json({ event: after && projectEventFor(c.get('user').id, after) })
+  return c.json({
+    event: after && projectEventFor(c.get('user').id, after),
+    carConflicts: f.rrule ? await countConflicts(c, id) : 0,
+  })
 })
 
 events.delete('/:id', async (c) => {
@@ -606,14 +816,21 @@ events.delete('/:id', async (c) => {
   const now = nowSec()
   const db = c.env.DB
   // 予定を消したら、紐づく車の予約も取り消す（同じ batch。予定の版が合うときだけ）
-  const [, r] = await db.batch([
+  const [, , r] = await db.batch([
     db
       .prepare(
         `UPDATE car_reservations SET status = 'cancelled', version = version + 1, updated_at = ?
-          WHERE event_id = ? AND status = 'active'
+          WHERE event_id = ? AND status IN ('active', 'conflict')
             AND EXISTS (SELECT 1 FROM events WHERE id = ? AND version = ? AND deleted_at IS NULL)`,
       )
       .bind(now, id, id, own.rec.version),
+    // 繰り返しの車の規則も消す（Cron が先の回を足さない）
+    db
+      .prepare(
+        `DELETE FROM car_rules WHERE event_id = ?
+            AND EXISTS (SELECT 1 FROM events WHERE id = ? AND version = ? AND deleted_at IS NULL)`,
+      )
+      .bind(id, id, own.rec.version),
     db
       .prepare(
         `UPDATE events SET deleted_at = ?, updated_at = ?, version = version + 1
@@ -711,7 +928,81 @@ events.put('/:id/occurrences/:key', async (c) => {
   }
   const now = nowSec()
   const guard = 'EXISTS (SELECT 1 FROM events WHERE id = ? AND version = ? AND deleted_at IS NULL)'
-  const [, upd] = await db.batch([
+  const g = [id, rec.version]
+  // 繰り返しの車：取消ならその回の行も取り消す。時刻を動かせば車も同じだけ動かす（重なれば conflict）。
+  // car: false で「この回だけ車なし」、car: true で戻す
+  const carStmts: D1PreparedStatement[] = []
+  const carRule = await readCarRule(c, id)
+  if (carRule) {
+    const cancelling = row[0] === 'cancelled'
+    if (cancelling || body.car === false) {
+      carStmts.push(
+        db
+          .prepare(
+            `UPDATE car_reservations SET status = 'cancelled', version = version + 1, updated_at = ?
+              WHERE event_id = ? AND occurrence_key = ? AND status != 'cancelled' AND ${guard}`,
+          )
+          .bind(now, id, key, ...g),
+      )
+    }
+    if (!cancelling && body.car === false) {
+      carStmts.push(
+        ...insertCarOffs(c, id, [key], { sql: guard, args: g }, now),
+        // 規則の版を進め、同時に動いた Cron の古い追加を通さない
+        db
+          .prepare(
+            `UPDATE car_rules SET rule_version = rule_version + 1, updated_at = ?
+              WHERE event_id = ? AND ${guard}`,
+          )
+          .bind(now, id, ...g),
+      )
+    }
+    if (!cancelling && body.car !== false) {
+      const s0 = (row[1] as number | null) ?? key
+      const e0 = (row[2] as number | null) ?? key + duration
+      const b = { key, startAt: s0 - carRule.beforeMin * 60, endAt: e0 + carRule.afterMin * 60 }
+      const on = body.car === true
+      if (on) {
+        carStmts.push(
+          db
+            .prepare(
+              `DELETE FROM car_exceptions WHERE event_id = ? AND occurrence_key = ? AND ${guard}`,
+            )
+            .bind(id, key, ...g),
+        )
+      }
+      if (b.startAt < b.endAt) {
+        carStmts.push(
+          db
+            .prepare(
+              `UPDATE car_reservations SET start_at = ?, end_at = ?, version = version + 1, updated_at = ?,
+                      status = CASE WHEN EXISTS (
+                        SELECT 1 FROM car_reservations o
+                         WHERE o.family_id = car_reservations.family_id AND o.status = 'active'
+                           AND o.id != car_reservations.id
+                           AND o.start_at < ? AND ? < o.end_at)
+                        THEN 'conflict' ELSE 'active' END
+                WHERE event_id = ? AND occurrence_key = ? AND (status != 'cancelled' OR ?)
+                  AND ${guard}`,
+            )
+            .bind(b.startAt, b.endAt, now, b.endAt, b.startAt, id, key, on ? 1 : 0, ...g),
+        )
+        const ins = on
+          ? insertBookings(db, {
+              familyId: c.get('me').familyId,
+              userId: c.get('user').id,
+              eventId: id,
+              ruleVersion: carRule.ruleVersion,
+              items: [b],
+              now,
+              guard: { sql: guard, args: g },
+            })
+          : null
+        if (ins) carStmts.push(ins)
+      }
+    }
+  }
+  const results = await db.batch([
     db
       .prepare(
         `INSERT INTO event_exceptions (event_id, occurrence_key, kind, start_at, end_at, title,
@@ -722,6 +1013,7 @@ events.put('/:id/occurrences/:key', async (c) => {
            location = excluded.location, memo = excluded.memo, updated_at = excluded.updated_at`,
       )
       .bind(id, key, ...row, now, now, id, rec.version),
+    ...carStmts,
     db
       .prepare(
         `UPDATE events SET version = version + 1, updated_at = ?
@@ -729,6 +1021,7 @@ events.put('/:id/occurrences/:key', async (c) => {
       )
       .bind(now, id, c.get('user').id, rec.version),
   ])
+  const upd = results[results.length - 1]
   if (!upd?.meta.changes) {
     const cur = await findVisible(c, id)
     return cur ? conflict(c, cur) : notFound(c)
@@ -830,7 +1123,8 @@ events.post('/:id/split', async (c) => {
     return notFound(c)
   }
   if (key <= rec.startAt) return bad(c, '最初の回からなら「すべての回」を変えてください')
-  if ('car' in body && body.car) return noCarForRecurring(c)
+  const carIn = readCar(body)
+  if (carIn === false) return bad(c, '車を使う時間を確かめてください')
   const f = await readFields(c, body, {
     ...rec,
     startAt: key,
@@ -851,7 +1145,20 @@ events.post('/:id/split', async (c) => {
   // 分割点以降の例外を、新しい繰り返しの回へ対応づける
   const db = c.env.DB
   const { mapped, lost } = await remapExceptions(c, id, key, nf.startAt, nf.rrule, nf.startAt - key)
-  if (lost.length > 0 && body.confirm !== true) return splitConfirm(c, lost)
+  const offs = await remapCarOffs(c, id, key, nf.startAt, nf.rrule, nf.startAt - key)
+  const allLost = [...new Set([...lost, ...offs.lost])].sort()
+  if (allLost.length > 0 && body.confirm !== true) return splitConfirm(c, allLost)
+  // 新しい繰り返しの車：来なければ旧の前後を引き継ぐ。null なら付けない
+  const oldCar = await readCarRule(c, id)
+  const newMargins =
+    nf.rrule === null
+      ? null
+      : carIn === undefined
+        ? oldCar
+        : carIn === null
+          ? null
+          : marginsOf(nf, carIn)
+  if (carIn && nf.rrule && !newMargins) return bad(c, '車を使う時間を確かめてください')
 
   const me = c.get('me')
   const newId = crypto.randomUUID()
@@ -884,6 +1191,22 @@ events.post('/:id/split', async (c) => {
         ...g,
       ),
     ...memberStatements(c, newId, nf.memberIds, 1),
+    // 旧の繰り返しの、分割点以降の車の行と「この回だけ車なし」は、新しい繰り返しへ移す
+    db
+      .prepare(
+        `DELETE FROM car_reservations WHERE event_id = ? AND occurrence_key >= ? AND ${guard}`,
+      )
+      .bind(id, key, ...g),
+    db
+      .prepare(`DELETE FROM car_exceptions WHERE event_id = ? AND occurrence_key >= ? AND ${guard}`)
+      .bind(id, key, ...g),
+    ...insertCarOffs(
+      c,
+      newId,
+      offs.mapped.flatMap((m) => (m.to === null ? [] : [m.to])),
+      { sql: 'EXISTS (SELECT 1 FROM events WHERE id = ?)', args: [newId] },
+      now,
+    ),
     // 対応のついた例外を新しい繰り返しへ移す（時刻を動かした回は、その時刻のまま）
     ...insertExceptions(
       c,
@@ -892,6 +1215,19 @@ events.post('/:id/split', async (c) => {
       { sql: 'EXISTS (SELECT 1 FROM events WHERE id = ?)', args: [newId] },
       now,
     ),
+    ...(newMargins
+      ? setRuleStatements(c, {
+          eventId: newId,
+          series: { ...rec, ...nf, id: newId, occurrenceKey: null } as EventRecord,
+          xs: mapped.flatMap((m) =>
+            m.to === null ? [] : [{ ...m.x, eventId: newId, occurrenceKey: m.to }],
+          ),
+          margins: newMargins,
+          prevVersion: 0,
+          guard: { sql: 'EXISTS (SELECT 1 FROM events WHERE id = ?)', args: [newId] },
+          now,
+        })
+      : []),
     // 旧の繰り返しに残った分割点以降の例外は消す
     db
       .prepare(

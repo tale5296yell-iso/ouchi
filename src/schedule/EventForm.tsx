@@ -61,6 +61,8 @@ type Draft = {
   carOn: boolean
   carBefore: number
   carAfter: number
+  /** この回だけの形で、この回に車を使うか（繰り返しの車があるときだけ） */
+  carThisTime: boolean
   repeat: RepeatKind
   /** 繰り返しの終わりの日（YYYY-MM-DD。空なら終わり無し） */
   repeatUntil: string
@@ -88,6 +90,7 @@ function draftOf(e: DetailedEvent | undefined, day: Ymd): Draft {
       carOn: false,
       carBefore: CAR_MARGIN,
       carAfter: CAR_MARGIN,
+      carThisTime: true,
       repeat: 'none',
       repeatUntil: '',
       customRule: '',
@@ -107,9 +110,14 @@ function draftOf(e: DetailedEvent | undefined, day: Ymd): Draft {
     memo: e.memo ?? '',
     visibility: e.visibility,
     memberIds: [...e.memberIds],
-    carOn: Boolean(e.car),
-    carBefore: e.car ? e.startAt - e.car.startAt : CAR_MARGIN,
-    carAfter: e.car ? e.car.endAt - e.endAt : CAR_MARGIN,
+    carOn: Boolean(e.car || e.carRule),
+    carBefore: e.car
+      ? e.startAt - e.car.startAt
+      : e.carRule
+        ? e.carRule.beforeMin * 60
+        : CAR_MARGIN,
+    carAfter: e.car ? e.car.endAt - e.endAt : e.carRule ? e.carRule.afterMin * 60 : CAR_MARGIN,
+    carThisTime: !e.carOff,
     repeat: rr.kind,
     repeatUntil: rr.until,
     customRule: rr.kind === 'custom' ? (e.rrule ?? '') : '',
@@ -137,7 +145,7 @@ function rangeOf(d: Draft): { startAt: number; endAt: number } | string {
 /** 車を使う時間（車を使わない・終日・時間が読めないときは null） */
 function carOf(d: Draft): { startAt: number; endAt: number } | null {
   const r = rangeOf(d)
-  if (!d.carOn || d.allDay || d.repeat !== 'none' || typeof r === 'string') return null
+  if (!d.carOn || d.allDay || typeof r === 'string') return null
   return { startAt: r.startAt - d.carBefore, endAt: r.endAt + d.carAfter }
 }
 
@@ -259,6 +267,8 @@ export function EventForm({
             memo: body.memo,
             startAt: body.startAt,
             endAt: body.endAt,
+            // 繰り返しの車があるときだけ：この回に車を使うか
+            ...(event.carRule ? { car: d.carThisTime } : {}),
           },
         })
         onSaved({ startAt: body.startAt as number })
@@ -467,7 +477,18 @@ export function EventForm({
         </fieldset>
       )}
 
-      {!once && !split && <CarSection draft={draft} setDraft={setDraft} />}
+      {!once && <CarSection draft={draft} setDraft={setDraft} />}
+      {once && event?.carRule && (
+        <label className="flex min-h-11 items-center gap-2">
+          <input
+            type="checkbox"
+            className="size-5"
+            checked={draft.carThisTime}
+            onChange={(e) => set('carThisTime', e.target.checked)}
+          />
+          <span className="font-bold">この回は車を使う</span>
+        </label>
+      )}
 
       {status.kind === 'error' && (
         <p role="alert" className="rounded-xl bg-todo/10 p-3">
@@ -638,9 +659,6 @@ function CarSection({
 }) {
   const range = rangeOf(draft)
   const car = carOf(draft)
-  if (draft.repeat !== 'none') {
-    return <p className="text-ink/70 text-sm">繰り返しの予定には、まだ車を付けられません。</p>
-  }
   if (draft.allDay) {
     return draft.carOn ? (
       <p className="text-ink/70 text-sm">
@@ -692,6 +710,11 @@ function CarSection({
           <p className="text-ink/70 text-sm">
             はじめは前後30分を含めています。時間は変えられます。
           </p>
+          {draft.repeat !== 'none' && (
+            <p className="text-ink/70 text-sm">
+              毎回、車を予約します（6か月先まで。先の回は毎日足します）。ほかの予約と重なった回は、予定のタブでお知らせします。
+            </p>
+          )}
           {draft.visibility !== 'full' && (
             <p role="note" className="rounded-xl bg-kondate/10 p-3 text-sm">
               車の予約（{hhmm(car.startAt)}〜{hhmm(car.endAt)}）と、あなたの名前は家族に見えます。

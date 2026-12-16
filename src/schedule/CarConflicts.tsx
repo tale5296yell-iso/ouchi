@@ -1,0 +1,174 @@
+import { useEffect, useState } from 'react'
+
+import { ApiError, api } from '@/lib/api'
+import { dateInput, dayLabel, fromInputs, timeInput, timeLabel, ymdOf } from './date'
+import type { CarConflict } from './types'
+
+/*
+ * 繰り返しの車で、ほかの予約と重なって確定していない回（本人の物だけ）。
+ * 予定のタブの上に出し、回ごとに「時間を変える」「この回は車なし」で解消する（PR 2-5c）。
+ * 家族の画面には出さない（確定していない枠は、家族の一覧・ホームの車の切り替えに使わない）。
+ */
+export function CarConflicts({ onChanged }: { onChanged?: () => void }) {
+  const [list, setList] = useState<CarConflict[]>([])
+  const [reload, setReload] = useState(0)
+
+  useEffect(() => {
+    void reload
+    let alive = true
+    api<{ conflicts: CarConflict[] }>('/car/conflicts')
+      .then((r) => alive && setList(r.conflicts))
+      .catch(() => alive && setList([]))
+    return () => {
+      alive = false
+    }
+  }, [reload])
+
+  if (list.length === 0) return null
+  const done = () => {
+    setReload((n) => n + 1)
+    onChanged?.()
+  }
+  return (
+    <section
+      aria-labelledby="car-conflicts-title"
+      className="flex flex-col gap-2 rounded-2xl bg-kondate/10 p-4"
+    >
+      <h2 id="car-conflicts-title" className="font-bold">
+        車の予約が重なっている回があります
+      </h2>
+      <p className="text-sm">家族には、まだ予約として見えていません。回ごとに決めてください。</p>
+      <ul className="flex flex-col gap-2">
+        {list.map((r) => (
+          <li key={r.id}>
+            <ConflictRow r={r} onDone={done} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function ConflictRow({ r, onDone }: { r: CarConflict; onDone: () => void }) {
+  const [editing, setEditing] = useState(false)
+  const [start, setStart] = useState(timeInput(r.startAt))
+  const [end, setEnd] = useState(timeInput(r.endAt))
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const send = async (body: Record<string, unknown>) => {
+    setBusy(true)
+    setError('')
+    try {
+      await api(`/car/${r.id}/resolve`, { method: 'POST', body: { version: r.version, ...body } })
+      onDone()
+    } catch (e) {
+      setError(
+        e instanceof ApiError && e.status === 409
+          ? 'その時間も、ほかの予約と重なっています。'
+          : e instanceof ApiError
+            ? e.message
+            : 'うまくいきませんでした',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-2 rounded-xl bg-white p-3">
+      <p className="break-words font-bold">{r.title}</p>
+      <p className="text-sm">
+        {dayLabel(ymdOf(r.startAt))} 車 {timeLabel({ ...r, allDay: false }, ymdOf(r.startAt))}
+      </p>
+      {editing && (
+        <div className="grid grid-cols-2 gap-2">
+          <label className="flex flex-col gap-1">
+            <span className="text-sm">出発</span>
+            <input
+              type="time"
+              className="min-h-11 rounded-xl border border-ink/20 px-3"
+              value={start}
+              onChange={(e) => setStart(e.target.value)}
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-sm">返却</span>
+            <input
+              type="time"
+              className="min-h-11 rounded-xl border border-ink/20 px-3"
+              value={end}
+              onChange={(e) => setEnd(e.target.value)}
+            />
+          </label>
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-todo-strong">
+          {error}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {editing ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              const s = fromInputs(dateInput(r.startAt), start)
+              const e = fromInputs(dateInput(r.endAt), end)
+              if (s === null || e === null || s >= e) {
+                setError('返却は出発より後にしてください')
+                return
+              }
+              void send({ startAt: s, endAt: e })
+            }}
+            className="min-h-11 rounded-xl bg-schedule-strong px-4 font-bold text-white"
+          >
+            この時間で予約する
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setEditing(true)}
+            className="min-h-11 rounded-xl border border-ink/20 px-4 font-bold"
+          >
+            時間を変える
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void send({ off: true })}
+          className="min-h-11 rounded-xl border border-ink/20 px-4 font-bold"
+        >
+          この回は車なし
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** ホームの短い知らせ（件数だけ。押すと予定のタブで解消する） */
+export function CarConflictNotice({ onOpen }: { onOpen: () => void }) {
+  const [n, setN] = useState(0)
+  useEffect(() => {
+    let alive = true
+    api<{ conflicts: CarConflict[] }>('/car/conflicts')
+      .then((r) => alive && setN(r.conflicts.length))
+      .catch(() => alive && setN(0))
+    return () => {
+      alive = false
+    }
+  }, [])
+  if (n === 0) return null
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex min-h-11 flex-col gap-1 rounded-2xl bg-kondate/10 p-4 text-left"
+    >
+      <span className="font-bold">車の予約が重なっています（{n}件）</span>
+      <span className="text-sm">予定のタブで、回ごとに決めてください。</span>
+    </button>
+  )
+}

@@ -3,6 +3,7 @@ import { csrf } from 'hono/csrf'
 import { HTTPException } from 'hono/http-exception'
 
 import { auth } from './auth/routes'
+import { extendCarRules } from './car/cron'
 import { car } from './car/routes'
 import type { AppEnv } from './env'
 import { events } from './events/routes'
@@ -15,6 +16,9 @@ import { dispatchDue, push } from './push/routes'
  * おうちの API（/api/*）。画面のファイルは wrangler.jsonc の assets が Worker を通さずに配る。
  * エラーはすべて { error: { code, message } } の形で返す。
  */
+/** 毎日1回の Cron（wrangler.jsonc の triggers と同じ文字列） */
+export const DAILY_CRON = '17 18 * * *'
+
 export const app = new Hono<AppEnv>().basePath('/api')
 
 app.use(csrf())
@@ -43,7 +47,8 @@ app.onError((err, c) => {
 export default {
   fetch: app.fetch,
   /** Cron（wrangler.jsonc の triggers）：送る時刻を過ぎた通知を送る */
-  async scheduled(_event: ScheduledController, env: AppEnv['Bindings'], ctx: ExecutionContext) {
-    ctx.waitUntil(dispatchDue(env, nowSec()))
+  async scheduled(event: ScheduledController, env: AppEnv['Bindings'], ctx: ExecutionContext) {
+    if (event.cron === DAILY_CRON) ctx.waitUntil(extendCarRules(env, nowSec()))
+    else ctx.waitUntil(dispatchDue(env, nowSec()))
   },
 } satisfies ExportedHandler<AppEnv['Bindings']>

@@ -23,6 +23,20 @@ export type DetailedEvent = {
   /** 本人の予定だけ：繰り返しの規則と、この回の識別子（元の回の始まりの時刻） */
   rrule?: string | null
   occurrenceKey?: number | null
+  /** 本人の予定だけ：繰り返しの車の前後（分）と、この回だけ車なしか */
+  carRule?: { beforeMin: number; afterMin: number } | null
+  carOff?: boolean
+}
+
+/** 本人の繰り返しの車で、ほかの予約と重なって確定していない回 */
+export type CarConflict = {
+  id: string
+  startAt: number
+  endAt: number
+  version: number
+  eventId: string
+  occurrenceKey: number
+  title: string
 }
 
 /** 車の予約（家族には時間・定型文・予約者だけ。server/car/share.ts） */

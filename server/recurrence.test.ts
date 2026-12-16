@@ -193,17 +193,8 @@ describe('共有範囲と車', () => {
     for (const m of [1, 2, 3]) expect(await month(env, spouse, 2027, m)).toEqual([])
   })
 
-  it('繰り返しの予定には車を付けられない。付いた車は同じ保存で外せば繰り返しにできる', async () => {
-    const { env, admin } = await family()
-    const res = await api(env, admin, '/events', 'POST', {
-      title: 'x',
-      startAt: jst(2027, 1, 9, 8),
-      endAt: jst(2027, 1, 9, 9),
-      visibility: 'full',
-      rrule: 'FREQ=WEEKLY',
-      car: { startAt: jst(2027, 1, 9, 7), endAt: jst(2027, 1, 9, 10) },
-    })
-    expect(res.status).toBe(400)
+  it('単発の車の付いた予定を繰り返しにすると、単発の車は外れる', async () => {
+    const { env, admin, db } = await family()
     const once = await api(env, admin, '/events', 'POST', {
       title: 'x',
       startAt: jst(2027, 1, 9, 8),
@@ -212,15 +203,18 @@ describe('共有範囲と車', () => {
       car: { startAt: jst(2027, 1, 9, 7), endAt: jst(2027, 1, 9, 10) },
     })
     const { event } = (await once.json()) as { event: View }
-    const p = `/events/${event.id}`
-    expect((await api(env, admin, p, 'PATCH', { version: 1, rrule: 'FREQ=WEEKLY' })).status).toBe(
-      400,
-    )
-    const ok = await api(env, admin, p, 'PATCH', { version: 1, rrule: 'FREQ=WEEKLY', car: null })
+    const ok = await api(env, admin, `/events/${event.id}`, 'PATCH', {
+      version: 1,
+      rrule: 'FREQ=WEEKLY',
+    })
     expect(ok.status).toBe(200)
     expect(((await ok.json()) as { event: View }).event).toMatchObject({
       rrule: 'FREQ=WEEKLY',
       car: null,
+      carRule: null,
+    })
+    expect(db.prepare('SELECT status FROM car_reservations').get()).toEqual({
+      status: 'cancelled',
     })
   })
 
