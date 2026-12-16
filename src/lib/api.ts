@@ -1,0 +1,28 @@
+/** API を呼ぶ。失敗したら、サーバーの決まった形のエラーの文を投げる */
+export class ApiError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+export async function api<T>(
+  path: string,
+  init: { method?: string; body?: unknown } = {},
+): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(`/api${path}`, {
+      method: init.method ?? 'GET',
+      credentials: 'same-origin',
+      headers: init.body === undefined ? undefined : { 'content-type': 'application/json' },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    })
+  } catch {
+    throw new ApiError(0, 'サーバーにつながりませんでした')
+  }
+  const data = (await res.json().catch(() => ({}))) as { error?: { message?: string } }
+  if (!res.ok) throw new ApiError(res.status, data.error?.message ?? 'うまくいきませんでした')
+  return data as T
+}

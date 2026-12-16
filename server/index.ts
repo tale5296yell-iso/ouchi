@@ -3,6 +3,7 @@ import { csrf } from 'hono/csrf'
 
 import { auth } from './auth/routes'
 import type { AppEnv } from './env'
+import { family } from './family/routes'
 import { me } from './me'
 
 /*
@@ -16,6 +17,7 @@ app.use(csrf())
 app.get('/health', (c) => c.json({ ok: true }))
 app.route('/auth', auth)
 app.route('/me', me)
+app.route('/family', family)
 
 app.notFound((c) => c.json({ error: { code: 'not_found', message: '見つかりません' } }, 404))
 app.onError((err, c) => {

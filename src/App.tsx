@@ -36,11 +36,11 @@ export function App() {
   return (
     <>
       <Layout tab={tab} onNavigate={navigate}>
-        {tab.id === 'home' && <HomePage me={me} />}
+        {tab.id === 'home' && <HomePage me={me} onChanged={reloadMe} />}
         {tab.id === 'schedule' && <PlaceholderPage what="予定と車の予約" />}
         {tab.id === 'todo' && <PlaceholderPage what="Todo" />}
         {tab.id === 'kondate' && <PlaceholderPage what="こんだてへの入口" />}
-        {tab.id === 'life' && <LifePage me={me} onSignedOut={reloadMe} />}
+        {tab.id === 'life' && <LifePage me={me} onSignedOut={reloadMe} onChanged={reloadMe} />}
       </Layout>
       <UpdateBanner />
     </>
