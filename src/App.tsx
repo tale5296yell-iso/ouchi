@@ -105,7 +105,9 @@ export function App() {
           ) : (
             <PlaceholderPage what="こんだて" />
           ))}
-        {tab.id === 'life' && <LifePage me={me} onSignedOut={reloadMe} onChanged={reloadMe} />}
+        {tab.id === 'life' && (
+          <LifePage me={me} onSignedOut={reloadMe} onChanged={reloadMe} onNavigate={navigate} />
+        )}
       </Layout>
       <UpdateBanner />
     </>
