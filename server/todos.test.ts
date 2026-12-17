@@ -194,6 +194,10 @@ describe('変更・サブタスク・削除', () => {
       (await api(env, admin, `/todos/${t.id}/items/${item.id}`, 'POST', { done: true })).status,
     ).toBe(200)
     expect((await list(env, admin))[0]?.items).toEqual([expect.objectContaining({ done: true })])
+    // チェックで版が進むので、古い版の PATCH は 409（保存済みのチェックを戻さない）
+    expect(
+      (await api(env, admin, `/todos/${t.id}`, 'PATCH', { version: 1, title: 'z' })).status,
+    ).toBe(409)
   })
 
   it('入力の検査と削除', async () => {

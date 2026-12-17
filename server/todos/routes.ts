@@ -378,19 +378,32 @@ todos.delete('/:id', async (c) => {
   return c.json({ ok: true })
 })
 
-/** サブタスクの完了だけを切り替える（版は見ない。チェックは軽く押せるように） */
+/**
+ * サブタスクの完了だけを切り替える（版は見ない。チェックは軽く押せるように）。
+ * ただし親の版は進める（古い items を持つ PATCH が、保存済みのチェックを戻さないように）
+ */
 todos.post('/:id/items/:itemId', async (c) => {
   const id = c.req.param('id')
   const t = await findVisible(c, id)
   if (!t) return notFound(c)
   if (!canEdit(c, t)) return forbidden(c, 'この Todo は変えられません')
   const body = await c.req.json().catch(() => null)
-  const r = await c.env.DB.prepare(
-    'UPDATE todo_items SET done = ?, updated_at = ? WHERE id = ? AND todo_id = ?',
-  )
-    .bind(body?.done === true ? 1 : 0, nowSec(), c.req.param('itemId'), id)
-    .run()
-  return r.meta.changes ? c.json({ ok: true }) : notFound(c)
+  const db = c.env.DB
+  const itemId = c.req.param('itemId')
+  const now = nowSec()
+  const [bump, upd] = await db.batch([
+    db
+      .prepare(
+        `UPDATE todos SET version = version + 1, updated_at = ?
+          WHERE id = ? AND deleted_at IS NULL
+            AND EXISTS (SELECT 1 FROM todo_items WHERE id = ? AND todo_id = ?)`,
+      )
+      .bind(now, id, itemId, id),
+    db
+      .prepare('UPDATE todo_items SET done = ?, updated_at = ? WHERE id = ? AND todo_id = ?')
+      .bind(body?.done === true ? 1 : 0, now, itemId, id),
+  ])
+  return bump?.meta.changes && upd?.meta.changes ? c.json({ ok: true }) : notFound(c)
 })
 
 /**
