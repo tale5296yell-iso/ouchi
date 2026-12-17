@@ -9,8 +9,9 @@ export type DayForecast = {
 }
 
 export function weatherText(code: number): string {
-  if (code === 0) return '晴れ'
-  if (code <= 2) return '晴れ時々くもり'
+  // 0 快晴・1 おおむね晴れ（ホームの演出・アイコンも晴れ）
+  if (code <= 1) return '晴れ'
+  if (code === 2) return '晴れ時々くもり'
   if (code === 3) return 'くもり'
   if (code === 45 || code === 48) return '霧'
   if (code >= 51 && code <= 67) return '雨'
