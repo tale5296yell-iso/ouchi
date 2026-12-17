@@ -157,9 +157,11 @@ export function buildSql(input: ImportInput): string[] {
   check(input)
   const { data, familyId: f, memberMap, importId, exportRef, now } = input
   const out: string[] = []
-  // 直前の INSERT OR IGNORE が実際に行を足したときだけ「入れた行」として残す（前の取込の行を戻しで消さないため）
-  const row = (table: string, key: string) =>
-    `INSERT OR IGNORE INTO kondate_import_rows (import_id, table_name, row_key, action) SELECT ${lit(importId)}, ${lit(table)}, ${lit(key)}, 'insert' WHERE changes() > 0;`
+  // 行を足す「前」に、その行がまだ無いときだけ「入れた行」として残す。
+  // 前の取込の行は戻しで消さず、途中で止まって同じ取込 ID で再開しても履歴が欠けない（足す前に記録済みのため）
+  const row = (table: string, key: string, where: string) =>
+    `INSERT OR IGNORE INTO kondate_import_rows (import_id, table_name, row_key, action) SELECT ${lit(importId)}, ${lit(table)}, ${lit(key)}, 'insert' WHERE NOT EXISTS (SELECT 1 FROM ${table} WHERE family_id = ${lit(f)} AND ${where});`
+  const byId = (id: string) => `id = ${lit(id)}`
 
   out.push(
     `INSERT OR IGNORE INTO kondate_imports (id, family_id, export_ref, status, created_at, updated_at) VALUES (${lit(importId)}, ${lit(f)}, ${lit(exportRef)}, 'running', ${now}, ${now});`,
@@ -169,9 +171,9 @@ export function buildSql(input: ImportInput): string[] {
   const h = data.household
   const seeded = data.counters.some((c) => c.k === 'recipesSeeded')
   out.push(
+    // 前からあった設定の行は「入れた行」として残さない（戻すときに消さないため）
+    row('kondate_settings', f, '1 = 1'),
     `INSERT INTO kondate_settings (family_id, budget, ng_confirmed_at, onboarded_at, enabled_at, recipes_seeded_at, version, created_at, updated_at) VALUES (${lit(f)}, ${lit(h?.budget ?? 'normal')}, ${h?.noNgFoodsConfirmed ? now : 'NULL'}, ${h?.onboarded ? now : 'NULL'}, NULL, ${seeded ? now : 'NULL'}, 1, ${now}, ${now}) ON CONFLICT (family_id) DO NOTHING;`,
-    // 前からあった設定の行は「入れた行」として残さない（戻すときに消さないため。changes() は直前の文の件数）
-    `INSERT OR IGNORE INTO kondate_import_rows (import_id, table_name, row_key, action) SELECT ${lit(importId)}, 'kondate_settings', ${lit(f)}, 'insert' WHERE changes() > 0;`,
   )
 
   // 子どもの年齢（既存の members の行の age だけ。変更前の値を先に残す）
@@ -187,30 +189,34 @@ export function buildSql(input: ImportInput): string[] {
 
   for (const n of data.ngFoods) {
     out.push(
+      row('kondate_ng_foods', n.id, byId(n.id)),
       `INSERT OR IGNORE INTO kondate_ng_foods (id, family_id, name, severity, sort_order, created_at, updated_at) VALUES (${lit(n.id)}, ${lit(f)}, ${lit(n.name)}, ${lit(n.severity)}, ${lit(n.sortOrder)}, ${now}, ${now});`,
-      row('kondate_ng_foods', n.id),
     )
   }
 
   for (const r of data.recipes) {
     out.push(
+      row('kondate_recipes', r.id, byId(r.id)),
       `INSERT OR IGNORE INTO kondate_recipes (id, family_id, name, emoji, minutes, servings, tags, rating, ingredients, steps, kids_note, imported, created_at, updated_at) VALUES (${lit(r.id)}, ${lit(f)}, ${lit(r.name)}, ${lit(r.emoji)}, ${lit(r.minutes)}, ${lit(r.servings)}, ${lit(r.tags)}, ${lit(r.rating)}, ${lit(r.ingredients)}, ${lit(r.steps)}, ${lit(r.kidsNote)}, ${r.imported ? 1 : 0}, ${sec(r.createdAt)}, ${now});`,
-      row('kondate_recipes', r.id),
     )
   }
 
   for (const e of data.mealEntries) {
     out.push(
+      row(
+        'kondate_meal_entries',
+        `${e.date}|${e.slot}|${e.position}`,
+        `date = ${lit(e.date)} AND slot = ${lit(e.slot)} AND position = ${lit(e.position)}`,
+      ),
       `INSERT OR IGNORE INTO kondate_meal_entries (family_id, date, slot, position, recipe_id, free_text, updated_at) VALUES (${lit(f)}, ${lit(e.date)}, ${lit(e.slot)}, ${lit(e.position)}, ${lit(e.recipeId)}, ${lit(e.freeText)}, ${sec(e.updatedAt)});`,
-      row('kondate_meal_entries', `${e.date}|${e.slot}|${e.position}`),
     )
   }
 
   for (const s of data.shoppingItems) {
     const by = s.checkedBy ? (memberMap[s.checkedBy] ?? null) : null
     out.push(
+      row('kondate_shopping_items', s.id, byId(s.id)),
       `INSERT OR IGNORE INTO kondate_shopping_items (family_id, id, list, name, quantity, unit, section, for_recipes, manual, checked, checked_by_member_id, checked_at_ms, created_at_ms, check_clock_ms, fields_clock_ms, deleted_at_ms, seq) VALUES (${lit(f)}, ${lit(s.id)}, ${lit(s.list)}, ${lit(s.name)}, ${lit(s.quantity)}, ${lit(s.unit)}, ${lit(s.section)}, ${lit(s.forRecipes)}, ${s.manual ? 1 : 0}, ${s.checked ? 1 : 0}, ${lit(by)}, ${lit(s.checkedAt)}, ${lit(s.createdAt)}, ${lit(s.checkClock)}, ${lit(s.fieldsClock)}, ${lit(s.deletedAt)}, ${lit(s.seq)});`,
-      row('kondate_shopping_items', s.id),
     )
   }
 
@@ -220,17 +226,18 @@ export function buildSql(input: ImportInput): string[] {
     ...data.shoppingItems.map((s) => s.seq),
     ...data.counters.filter((c) => c.k === 'shop').map((c) => c.v),
   )
-  // 前からある番号は変更前の値を残し（戻すときに復元）、無かったときだけ「入れた行」にする
+  // 無いときは足す前に「入れた行」を記録し、前からあるときは変更前の値を残す（戻すときに復元）。
+  // どちらも更新の前に記録し、同じ取込 ID での再開でも先に記録した方が残る（主キーで重複は無視）
   out.push(
+    row('kondate_counters', 'shop', `k = 'shop'`),
     `INSERT OR IGNORE INTO kondate_import_rows (import_id, table_name, row_key, action, before_json) SELECT ${lit(importId)}, 'kondate_counters', 'shop', 'update', json_object('v', v) FROM kondate_counters WHERE family_id = ${lit(f)} AND k = 'shop';`,
     `INSERT INTO kondate_counters (family_id, k, v) VALUES (${lit(f)}, 'shop', ${maxSeq}) ON CONFLICT (family_id, k) DO UPDATE SET v = MAX(v, excluded.v);`,
-    `INSERT OR IGNORE INTO kondate_import_rows (import_id, table_name, row_key, action) SELECT ${lit(importId)}, 'kondate_counters', 'shop', 'insert' WHERE NOT EXISTS (SELECT 1 FROM kondate_import_rows WHERE import_id = ${lit(importId)} AND table_name = 'kondate_counters' AND row_key = 'shop');`,
   )
 
   for (const a of data.aiCalls) {
     out.push(
+      row('kondate_ai_calls', a.id, byId(a.id)),
       `INSERT OR IGNORE INTO kondate_ai_calls (id, family_id, user_id, kind, model, status, input_tokens, output_tokens, cost_yen, month, error, duration_ms, created_at, updated_at) VALUES (${lit(a.id)}, ${lit(f)}, NULL, ${lit(a.kind)}, ${lit(a.model)}, ${lit(a.status)}, ${lit(a.inputTokens)}, ${lit(a.outputTokens)}, ${lit(a.costYen)}, ${lit(a.month)}, ${lit(a.error)}, ${lit(a.durationMs)}, ${sec(a.createdAt)}, ${now});`,
-      row('kondate_ai_calls', a.id),
     )
   }
   return out
