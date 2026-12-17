@@ -190,4 +190,55 @@ describe('購入の反映', () => {
     expect((await f.item(itemId)).item.quantity).toBe(1)
     expect(f.active()).toBe(0)
   })
+
+  it('圏外でチェックして「購入済みを消す」まで同じ同期で届いても、在庫に1回だけ足す', async () => {
+    const f = await family()
+    const { itemId, rowId } = await f.lowCount(1)
+    const t = Date.now() - 10_000
+    const scope = f.db
+      .prepare(
+        "SELECT m.id, m.family_id FROM members m JOIN users u ON u.id = m.user_id WHERE u.login_id = 'iso'",
+      )
+      .get() as { id: string; family_id: string }
+    await f.call(f.admin, '/shopping/ops', 'POST', {
+      ops: [
+        {
+          opId: 'c1',
+          itemId: rowId,
+          kind: 'check',
+          payload: { checked: true, checkedAt: t },
+          createdAt: t,
+          scope: { memberId: scope.id, familyId: scope.family_id },
+        },
+        {
+          opId: 'd1',
+          itemId: rowId,
+          kind: 'delete',
+          payload: {},
+          createdAt: t + 1,
+          scope: { memberId: scope.id, familyId: scope.family_id },
+        },
+      ],
+    })
+    expect((await f.item(itemId)).item.quantity).toBe(2)
+    expect(f.active()).toBe(1)
+  })
+
+  it('取消のときに、購入の間に自動で足された同じ日用品の行があれば、未購入を1行だけ残す', async () => {
+    const f = await family()
+    // 在庫0・目安1：買って1になっても目安以下なので、もう1行足される
+    const { itemId, rowId } = await f.lowCount(0)
+    const t = Date.now() - 10_000
+    await f.check(f.admin, rowId, true, t)
+    const open = () =>
+      f.db
+        .prepare(
+          "SELECT id FROM kondate_shopping_items WHERE list = 'buy' AND stock_item_id = ? AND checked = 0 AND deleted_at_ms IS NULL",
+        )
+        .all(itemId) as { id: string }[]
+    expect(open()).toHaveLength(1)
+    await f.check(f.admin, rowId, false, t + 1000)
+    expect(open().map((r) => r.id)).toEqual([rowId])
+    expect((await f.item(itemId)).item.quantity).toBe(0)
+  })
 })
