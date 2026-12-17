@@ -16,7 +16,8 @@ weather.use('*', requireUser, requireMember)
 
 type C = Context<AppEnv>
 
-const CACHE_SEC = 3 * 3600
+/** 今の天気（ホームの演出）にも使うので、1時間で取り直す（地域ごとに1日 24回ほど） */
+const CACHE_SEC = 3600
 /** 控えが古すぎるときは使わない */
 const MAX_STALE_SEC = 24 * 3600
 
@@ -30,7 +31,13 @@ export type DayForecast = {
   pop: number | null
 }
 
+/** 今の天気（ホームの背景と演出に使う） */
+export type CurrentWeather = { code: number; isDay: boolean }
+
+export type Forecast = { days: DayForecast[]; current: CurrentWeather | null }
+
 type OpenMeteo = {
+  current?: { weather_code?: number; is_day?: number }
   daily?: {
     time?: string[]
     weather_code?: number[]
@@ -40,16 +47,28 @@ type OpenMeteo = {
   }
 }
 
-function parse(body: OpenMeteo): DayForecast[] | null {
+function parse(body: OpenMeteo): Forecast | null {
   const d = body.daily
   if (!d?.time || !d.weather_code) return null
-  return d.time.map((date, i) => ({
-    date,
-    code: d.weather_code?.[i] ?? -1,
-    max: d.temperature_2m_max?.[i] ?? null,
-    min: d.temperature_2m_min?.[i] ?? null,
-    pop: d.precipitation_probability_max?.[i] ?? null,
-  }))
+  const c = body.current
+  const current =
+    c && typeof c.weather_code === 'number' ? { code: c.weather_code, isDay: c.is_day !== 0 } : null
+  return {
+    current,
+    days: d.time.map((date, i) => ({
+      date,
+      code: d.weather_code?.[i] ?? -1,
+      max: d.temperature_2m_max?.[i] ?? null,
+      min: d.temperature_2m_min?.[i] ?? null,
+      pop: d.precipitation_probability_max?.[i] ?? null,
+    })),
+  }
+}
+
+/** 控えを読む（前の形：日ごとの配列だけ、にも合わせる） */
+function readCache(body: string): Forecast {
+  const v = JSON.parse(body) as Forecast | DayForecast[]
+  return Array.isArray(v) ? { days: v, current: null } : v
 }
 
 /** 地域の予報（控えが新しければ控え。外部が失敗したら、24時間までの控え） */
@@ -60,28 +79,29 @@ export async function forecastOf(db: D1Database, area: string, now: number) {
     .prepare('SELECT fetched_at AS at, body FROM weather_cache WHERE area = ?')
     .bind(area)
     .first<{ at: number; body: string }>()
-  if (cached && now - cached.at < CACHE_SEC) return JSON.parse(cached.body) as DayForecast[]
+  if (cached && now - cached.at < CACHE_SEC) return readCache(cached.body)
   try {
     const url =
       'https://api.open-meteo.com/v1/forecast' +
       `?latitude=${a.lat}&longitude=${a.lon}` +
+      '&current=weather_code,is_day' +
       '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max' +
       '&timezone=Asia%2FTokyo&forecast_days=3'
     const res = await fetch(url, { signal: AbortSignal.timeout(5000) })
     if (!res.ok) throw new Error(`天気の取得が ${res.status}`)
-    const days = parse((await res.json()) as OpenMeteo)
-    if (!days) throw new Error('天気の形が違う')
+    const forecast = parse((await res.json()) as OpenMeteo)
+    if (!forecast) throw new Error('天気の形が違う')
     await db
       .prepare(
         `INSERT INTO weather_cache (area, fetched_at, body) VALUES (?, ?, ?)
          ON CONFLICT(area) DO UPDATE SET fetched_at = excluded.fetched_at, body = excluded.body`,
       )
-      .bind(area, now, JSON.stringify(days))
+      .bind(area, now, JSON.stringify(forecast))
       .run()
-    return days
+    return forecast
   } catch (e) {
     console.warn('天気を取れませんでした', e)
-    if (cached && now - cached.at < MAX_STALE_SEC) return JSON.parse(cached.body) as DayForecast[]
+    if (cached && now - cached.at < MAX_STALE_SEC) return readCache(cached.body)
     return null
   }
 }
@@ -96,9 +116,14 @@ async function areaOf(c: C) {
 weather.get('/', async (c) => {
   c.header('Cache-Control', 'no-store')
   const area = await areaOf(c)
-  if (!area) return c.json({ area: null, days: null })
-  const days = await forecastOf(c.env.DB, area, nowSec())
-  return c.json({ area, areaName: AREAS[area]?.name ?? '', days })
+  if (!area) return c.json({ area: null, days: null, current: null })
+  const f = await forecastOf(c.env.DB, area, nowSec())
+  return c.json({
+    area,
+    areaName: AREAS[area]?.name ?? '',
+    days: f?.days ?? null,
+    current: f?.current ?? null,
+  })
 })
 
 weather.get('/areas', (c) =>

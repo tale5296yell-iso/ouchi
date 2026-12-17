@@ -203,6 +203,7 @@ describe('明日の準備の夜の通知', () => {
 
 describe('天気', () => {
   const BODY = {
+    current: { weather_code: 71, is_day: 1 },
     daily: {
       time: ['2027-01-10', '2027-01-11'],
       weather_code: [1, 61],
@@ -222,19 +223,27 @@ describe('天気', () => {
         return Response.json(BODY)
       }),
     )
-    expect(await (await api(env, admin, '/weather')).json()).toEqual({ area: null, days: null })
+    expect(await (await api(env, admin, '/weather')).json()).toEqual({
+      area: null,
+      days: null,
+      current: null,
+    })
     expect((await api(env, admin, '/weather/area', 'PUT', { area: '99' })).status).toBe(400)
     expect((await api(env, admin, '/weather/area', 'PUT', { area: '13' })).status).toBe(200)
     const r = (await (await api(env, admin, '/weather')).json()) as {
       areaName: string
       days: { date: string; pop: number }[]
+      current: unknown
     }
     expect(r.areaName).toBe('東京都')
+    // 今の天気も返す（ホームの演出に使う）
+    expect(r.current).toEqual({ code: 71, isDay: true })
     expect(r.days[1]).toEqual({ date: '2027-01-11', code: 61, max: 8, min: 3, pop: 80 })
     await api(env, admin, '/weather')
     expect(urls).toHaveLength(1)
     // 送るのは都道府県庁の所在地の座標だけ
     expect(urls[0]).toContain('latitude=35.69&longitude=139.69')
+    expect(urls[0]).toContain('current=weather_code,is_day')
   })
 
   it('取れないときは 24 時間までの控え、それも無ければ null', async () => {
@@ -243,13 +252,28 @@ describe('天気', () => {
       'fetch',
       vi.fn(async () => Response.json(BODY)),
     )
-    expect(await forecastOf(env.DB, '13', 1_000_000)).toHaveLength(2)
+    expect((await forecastOf(env.DB, '13', 1_000_000))?.days).toHaveLength(2)
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => new Response('', { status: 500 })),
     )
-    expect(await forecastOf(env.DB, '13', 1_000_000 + 4 * H)).toHaveLength(2)
+    expect((await forecastOf(env.DB, '13', 1_000_000 + 4 * H))?.days).toHaveLength(2)
     expect(await forecastOf(env.DB, '13', 1_000_000 + 25 * H)).toBeNull()
     expect(await forecastOf(env.DB, '27', 1_000_000)).toBeNull()
+  })
+
+  it('前の形（日ごとの配列だけ）の控えも読める', async () => {
+    const { env, db } = await family()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('', { status: 500 })),
+    )
+    db.prepare("INSERT INTO weather_cache (area, fetched_at, body) VALUES ('13', 1000000, ?)").run(
+      JSON.stringify(BODY.daily.time.map((date) => ({ date, code: 1, max: 1, min: 0, pop: 0 }))),
+    )
+    expect(await forecastOf(env.DB, '13', 1_000_000 + 60)).toEqual({
+      days: expect.any(Array),
+      current: null,
+    })
   })
 })
