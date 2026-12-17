@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api } from '@/lib/api'
 import { DAY, hhmm, startOfDay, type Ymd, ymdOf } from '@/schedule/date'
 import type { CarView, Member } from '@/schedule/types'
+import { carStatus, useFresh, useRefreshTick } from './useHomeData'
 import { WeatherCanvas } from './WeatherCanvas'
 import { iconOf, iconSrc, isNightHour, jstHour, sceneLabel, sceneOf, skyOf } from './weatherScene'
 
@@ -10,7 +11,8 @@ import { iconOf, iconSrc, isNightHour, jstHour, sceneLabel, sceneOf, skyOf } fro
  * ホームのジオラマ（PR 2-6、requirements.md の 4.10。見た目は段階U の U-2 で見本 01・05 に合わせた）。
  * - 左に車の状態（今の予約の有無と、次の使用）、右に家と車の絵
  * - 家と車の画像は home（車あり）と away（予約中）の2枚だけを、比率（3:2）を保って切り替える
- * - 今の時刻にかかる確定の車の予約があれば away。1分ごとに見直す
+ * - 今の時刻にかかる確定の車の予約があれば away。時刻は1分ごとに見直し、予約は別に取り直す（U2-0：画面に戻ったとき・
+ *   通信が戻ったとき・日付が変わったとき・3分ごと）。取得中・失敗のときは「空いています」と言わない
  * - 画像はログインの後だけ API から読む（/api/assets/home-image）。読めないときは同じ比率の無地の枠
  * - 時刻と天気は背景の色と動きで表す（段階U の U-8。今の天気は /api/weather。地域が未設定なら時刻だけ）
  * - 文言は「予約」の話にとどめ、実際に車が家にあるかは書かない（requirements.md の 4.3）
@@ -21,7 +23,6 @@ const nowSec = () => Math.floor(Date.now() / 1000)
 export function HomeDiorama() {
   const [members, setMembers] = useState<Member[]>([])
   const [now, setNow] = useState(nowSec)
-  const [cars, setCars] = useState<CarView[] | null | undefined>(undefined)
   const [broken, setBroken] = useState<Record<string, boolean>>({})
   const [weather, setWeather] = useState<{ code: number; isDay: boolean } | null>(null)
   const today: Ymd = ymdOf(now)
@@ -52,21 +53,29 @@ export function HomeDiorama() {
     }
   }, [])
 
-  useEffect(() => {
-    let alive = true
-    api<{ reservations: CarView[] }>(`/car?from=${from}&to=${from + DAY}`)
-      .then((r) => alive && setCars(r.reservations))
-      .catch(() => alive && setCars(null))
-    return () => {
-      alive = false
-    }
-  }, [from])
-
-  const current = cars?.find((r) => r.startAt <= now && now < r.endAt)
+  // 車の予約は、時刻の更新（1分ごと）とは別に取り直す（U2-0。home-u2.md の 7章）
+  const { tick } = useRefreshTick(String(from))
+  const carsFresh = useFresh<{ reservations: CarView[] }>(
+    `/car?from=${from}&to=${from + DAY}`,
+    tick,
+  )
+  const car = carStatus(
+    carsFresh.status === 'ok'
+      ? { status: 'ok', value: carsFresh.value.reservations, at: carsFresh.at }
+      : {
+          status: carsFresh.status,
+          last: carsFresh.last && {
+            value: carsFresh.last.value.reservations,
+            at: carsFresh.last.at,
+          },
+        },
+    now,
+  )
+  const current = car.current
   const state = current ? 'away' : 'home'
   const name = (r: CarView) =>
     (r.reservedBy && members.find((m) => m.id === r.reservedBy)?.displayName) || ''
-  const next = (cars ?? []).filter((r) => r.startAt > now).sort((a, b) => a.startAt - b.startAt)[0]
+  const next = car.kind === 'ok' ? car.next : undefined
   const hour = jstHour(now)
   // 夜かどうかは時刻で決める（天気の is_day は日の入りで変わるが、家の欄の色は時刻の区切りにそろえる）
   const night = isNightHour(hour)
@@ -122,15 +131,15 @@ export function HomeDiorama() {
             aria-hidden
             className={`inline-block size-2 shrink-0 rounded-full ${current ? 'bg-[#bd6d20]' : 'bg-[#208355]'}`}
           />
-          {cars === undefined
-            ? '車の予約を読み込んでいます…'
-            : cars === null
-              ? '車の予約を読み込めませんでした。'
-              : current
-                ? `車の予約あり（使用中）${name(current) ? `　${name(current)}` : ''}`
+          {current
+            ? `車の予約あり（使用中）${name(current) ? `　${name(current)}` : ''}`
+            : car.kind === 'checking'
+              ? '車の状況を確かめています'
+              : car.kind === 'error'
+                ? `車の状況を確かめられません${car.lastAt ? `（最後の確認 ${hhmm(Math.floor(car.lastAt / 1000))}）` : ''}`
                 : '車は空いています'}
         </p>
-        {cars && (
+        {(car.kind === 'ok' || current) && (
           <div className="flex flex-col gap-0.5">
             {current ? (
               <>

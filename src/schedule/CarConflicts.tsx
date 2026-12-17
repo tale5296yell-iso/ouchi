@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 
+import { useFresh, useRefreshTick } from '@/home/useHomeData'
 import { ApiError, api } from '@/lib/api'
 import { dateInput, dayLabel, fromInputs, timeInput, timeLabel, ymdOf } from './date'
 import type { CarConflict } from './types'
@@ -150,16 +151,12 @@ function ConflictRow({ r, onDone }: { r: CarConflict; onDone: () => void }) {
 
 /** ホームの短い知らせ（件数だけ。押すと予定のタブで解消する） */
 export function CarConflictNotice({ onOpen }: { onOpen: () => void }) {
-  const [n, setN] = useState(0)
-  useEffect(() => {
-    let alive = true
-    api<{ conflicts: CarConflict[] }>('/car/conflicts')
-      .then((r) => alive && setN(r.conflicts.length))
-      .catch(() => alive && setN(0))
-    return () => {
-      alive = false
-    }
-  }, [])
+  // 画面に戻ったとき・通信が戻ったとき・3分ごとに取り直す（U2-0）。取り直しに失敗しても、
+  // 前に分かっていた重なりの知らせは消さない（警告なしとは扱わない）
+  const { tick } = useRefreshTick('car-conflicts')
+  const fresh = useFresh<{ conflicts: CarConflict[] }>('/car/conflicts', tick)
+  const n =
+    fresh.status === 'ok' ? fresh.value.conflicts.length : (fresh.last?.value.conflicts.length ?? 0)
   if (n === 0) return null
   return (
     <button
