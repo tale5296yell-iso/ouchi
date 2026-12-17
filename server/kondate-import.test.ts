@@ -234,4 +234,19 @@ describe('移し替えの台本', () => {
     run(db, rollbackSql('f1', 'imp-1', rows, NOW + 10))
     expect(count(db, 'kondate_settings')).toBe(1)
   })
+
+  it('前の取込が残ったまま新しい取込の ID でやり直し、それを戻しても、前の取込の行は消えない', () => {
+    const db = target()
+    run(db, buildSql(inputFor(oldDb())))
+    run(db, buildSql(inputFor(oldDb(), { importId: 'imp-2' })))
+    const rows = db
+      .prepare("SELECT * FROM kondate_import_rows WHERE import_id = 'imp-2'")
+      .all() as Parameters<typeof rollbackSql>[2]
+    run(db, rollbackSql('f1', 'imp-2', rows, NOW + 10))
+    expect(verify(db, inputFor(oldDb()))).toEqual([])
+    expect(count(db, 'kondate_recipes')).toBe(2)
+    expect(db.prepare("SELECT v FROM kondate_counters WHERE family_id = 'f1'").get()).toEqual({
+      v: 9,
+    })
+  })
 })
