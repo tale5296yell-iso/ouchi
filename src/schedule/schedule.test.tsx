@@ -53,7 +53,7 @@ describe('予定のタブ', () => {
       'aria-pressed',
       'true',
     )
-    expect(calls[0]?.key).toBe(
+    expect(calls.find((c) => c.key.startsWith('GET /api/events'))?.key).toBe(
       `GET /api/events?from=${startOfDay({ y: 2026, m: 12, d: 1 })}&to=${startOfDay({ y: 2027, m: 1, d: 1 })}`,
     )
   })

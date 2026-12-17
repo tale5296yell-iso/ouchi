@@ -19,6 +19,9 @@ export type Todo = {
   items: { id: string; title: string; done: boolean }[]
   done: { by: string | null; at: number } | null
   occurrenceKey: string
+  /** 紐づく予定（見る人に内容まで見える予定のときだけ） */
+  eventId: string | null
+  eventTitle: string | null
 }
 
 export type HistoryRow = {

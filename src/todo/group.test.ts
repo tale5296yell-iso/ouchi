@@ -22,6 +22,8 @@ const t = (id: string, over: Partial<Todo> = {}): Todo => ({
   items: [],
   done: null,
   occurrenceKey: 'once',
+  eventId: null,
+  eventTitle: null,
   ...over,
 })
 

@@ -47,15 +47,21 @@ const MAX_ITEMS = 30
 const SELECT = `
   SELECT t.id, t.kind, t.owner_user_id AS ownerUserId, om.id AS ownerMemberId,
          t.assignee_member_id AS assigneeMemberId, t.title, t.memo, t.priority, t.due_at AS dueAt,
-         t.repeat, t.show_on_calendar AS showOnCalendar, t.version
+         t.repeat, t.show_on_calendar AS showOnCalendar, t.version,
+         ev.id AS evId, ev.title AS evTitle, ev.owner_user_id AS evOwner, ev.visibility AS evVis
     FROM todos t
+    LEFT JOIN events ev ON ev.id = t.event_id AND ev.family_id = t.family_id AND ev.deleted_at IS NULL
     LEFT JOIN members om ON om.user_id = t.owner_user_id AND om.family_id = t.family_id
                         AND om.deleted_at IS NULL
    WHERE t.family_id = ? AND t.deleted_at IS NULL
      AND NOT (t.kind = 'personal' AND t.owner_user_id != ?)`
 
-type Row = Omit<TodoRecord, 'showOnCalendar' | 'items' | 'done' | 'occurrenceKey'> & {
+type Row = Omit<TodoRecord, 'showOnCalendar' | 'items' | 'done' | 'occurrenceKey' | 'event'> & {
   showOnCalendar: number
+  evId: string | null
+  evTitle: string | null
+  evOwner: string | null
+  evVis: string | null
 }
 
 /** 見える Todo を読み、サブタスクと今の回の完了を付ける */
@@ -90,7 +96,7 @@ async function load(c: C, extra = '', args: unknown[] = []): Promise<TodoRecord[
       .bind(c.get('me').familyId, ...ids)
       .all<{ todoId: string; k: string; at: number; by: string | null }>(),
   ])
-  return rows.map((r) => {
+  return rows.map(({ evId, evTitle, evOwner, evVis, ...r }) => {
     const key = periodKey(r.repeat, now)
     const d = done.results.find((x) => x.todoId === r.id && x.k === key)
     return {
@@ -101,6 +107,10 @@ async function load(c: C, extra = '', args: unknown[] = []): Promise<TodoRecord[
         .map((i) => ({ id: i.id, title: i.title, done: Boolean(i.done) })),
       done: d ? { by: d.by, at: d.at } : null,
       occurrenceKey: key,
+      event:
+        evId && evTitle !== null && evOwner && evVis
+          ? { id: evId, title: evTitle, ownerUserId: evOwner, visibility: evVis }
+          : null,
     }
   })
 }
@@ -180,6 +190,7 @@ type Fields = {
   assigneeMemberId: string | null
   showOnCalendar: boolean
   items: { id?: string; title: string; done: boolean }[] | undefined
+  eventId: string | null
 }
 
 /** 入力を確かめる。base があれば、来なかった項目は base の値（PATCH） */
@@ -251,7 +262,36 @@ async function readFields(
       })
     }
   }
-  return { kind, title, memo, priority, dueAt, repeat, assigneeMemberId, showOnCalendar, items }
+  // 予定への紐づけ：自分に内容まで見える予定だけ（見えない予定と無い予定は同じ断り方）
+  let eventId = base?.event?.id ?? null
+  if (has('eventId')) {
+    if (body.eventId === null || body.eventId === undefined || body.eventId === '') eventId = null
+    else {
+      const ev =
+        typeof body.eventId === 'string'
+          ? await c.env.DB.prepare(
+              `SELECT id FROM events WHERE id = ? AND family_id = ? AND deleted_at IS NULL
+                  AND (owner_user_id = ? OR visibility = 'full')`,
+            )
+              .bind(body.eventId, c.get('me').familyId, c.get('user').id)
+              .first()
+          : null
+      if (!ev) return '紐づける予定を選び直してください'
+      eventId = body.eventId as string
+    }
+  }
+  return {
+    kind,
+    title,
+    memo,
+    priority,
+    dueAt,
+    repeat,
+    assigneeMemberId,
+    showOnCalendar,
+    items,
+    eventId,
+  }
 }
 
 function itemStatements(c: C, todoId: string, items: Fields['items'], guard: string, g: unknown[]) {
@@ -283,8 +323,8 @@ todos.post('/', async (c) => {
     db
       .prepare(
         `INSERT INTO todos (id, family_id, kind, owner_user_id, assignee_member_id, title, memo, priority,
-                            due_at, repeat, show_on_calendar, version, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+                            due_at, repeat, show_on_calendar, event_id, version, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
       )
       .bind(
         id,
@@ -298,6 +338,7 @@ todos.post('/', async (c) => {
         f.dueAt,
         f.repeat,
         f.showOnCalendar ? 1 : 0,
+        f.eventId,
         now,
         now,
       ),
@@ -338,7 +379,7 @@ todos.patch('/:id', async (c) => {
     db
       .prepare(
         `UPDATE todos SET kind = ?, assignee_member_id = ?, title = ?, memo = ?, priority = ?, due_at = ?,
-                repeat = ?, show_on_calendar = ?, version = version + 1, updated_at = ?
+                repeat = ?, show_on_calendar = ?, event_id = ?, version = version + 1, updated_at = ?
           WHERE id = ? AND version = ? AND deleted_at IS NULL`,
       )
       .bind(
@@ -350,6 +391,7 @@ todos.patch('/:id', async (c) => {
         f.dueAt,
         f.repeat,
         f.showOnCalendar ? 1 : 0,
+        f.eventId,
         nowSec(),
         id,
         t.version,

@@ -1,9 +1,19 @@
 import { Trash2 } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 
 import { ApiError, api } from '@/lib/api'
-import { dateInput, fromInputs, startOfDay, timeInput, ymdOf } from '@/schedule/date'
+import {
+  DAY,
+  dateInput,
+  fromInputs,
+  hhmm,
+  parseDate,
+  startOfDay,
+  timeInput,
+  ymdOf,
+} from '@/schedule/date'
 import type { Member } from '@/schedule/types'
+import { type EventView, isDetailed } from '@/schedule/types'
 import { END_OF_DAY } from './group'
 import {
   KIND_LABELS,
@@ -32,6 +42,7 @@ type Draft = {
   memo: string
   showOnCalendar: boolean
   items: { id?: string; title: string; done: boolean }[]
+  eventId: string
 }
 
 function draftOf(t?: Todo): Draft {
@@ -47,6 +58,7 @@ function draftOf(t?: Todo): Draft {
       memo: '',
       showOnCalendar: false,
       items: [],
+      eventId: '',
     }
   }
   const dayStart = t.dueAt !== null ? startOfDay(ymdOf(t.dueAt)) : 0
@@ -61,10 +73,11 @@ function draftOf(t?: Todo): Draft {
     memo: t.memo ?? '',
     showOnCalendar: t.showOnCalendar,
     items: t.items.map((i) => ({ ...i })),
+    eventId: t.eventId ?? '',
   }
 }
 
-function toBody(d: Draft): Record<string, unknown> | string {
+function toBody(d: Draft, original?: Todo): Record<string, unknown> | string {
   if (!d.title.trim()) return '件名を入れてください'
   if (d.kind === 'assigned' && !d.assigneeMemberId) return '担当者を選んでください'
   let dueAt: number | null = null
@@ -86,6 +99,8 @@ function toBody(d: Draft): Record<string, unknown> | string {
     memo: d.memo.trim() || null,
     showOnCalendar: d.showOnCalendar,
     items: items.map((i) => ({ ...i, title: i.title.trim() })),
+    // 紐づけは変えたときだけ送る（自分に見えない紐づけを、家族の編集で外さない）
+    ...((d.eventId || null) !== (original?.eventId ?? null) ? { eventId: d.eventId || null } : {}),
   }
 }
 
@@ -126,7 +141,7 @@ export function TodoForm({
   }
 
   const save = async () => {
-    const body = toBody(draft)
+    const body = toBody(draft, todo)
     if (typeof body === 'string') {
       setError(body)
       return
@@ -342,6 +357,8 @@ export function TodoForm({
         </button>
       </fieldset>
 
+      <EventPicker draft={draft} todo={todo} onChange={(v) => set('eventId', v)} />
+
       <label className="flex flex-col gap-1">
         <span className="font-bold">メモ</span>
         <textarea
@@ -417,5 +434,58 @@ export function TodoForm({
           </button>
         ))}
     </form>
+  )
+}
+
+/** 「予定に紐づける」：期限の日（無ければ今日）の、内容まで見える予定から選ぶ */
+function EventPicker({
+  draft,
+  todo,
+  onChange,
+}: {
+  draft: Draft
+  todo?: Todo
+  onChange: (eventId: string) => void
+}) {
+  const day = parseDate(draft.dueDate) ?? ymdOf(Math.floor(Date.now() / 1000))
+  const from = startOfDay(day)
+  const [events, setEvents] = useState<{ id: string; label: string }[]>([])
+  useEffect(() => {
+    let alive = true
+    api<{ events: EventView[] }>(`/events?from=${from}&to=${from + DAY}`)
+      .then((r) => {
+        if (!alive) return
+        const seen = new Set<string>()
+        setEvents(
+          r.events
+            .filter(isDetailed)
+            .filter((e) => (seen.has(e.id) ? false : (seen.add(e.id), true)))
+            .map((e) => ({ id: e.id, label: `${e.allDay ? '終日' : hhmm(e.startAt)} ${e.title}` })),
+        )
+      })
+      .catch(() => alive && setEvents([]))
+    return () => {
+      alive = false
+    }
+  }, [from])
+  const current =
+    todo?.eventId && !events.some((e) => e.id === todo.eventId)
+      ? [{ id: todo.eventId, label: todo.eventTitle ?? '今の予定' }]
+      : []
+  return (
+    <label className="flex flex-col gap-1">
+      <span className="font-bold">予定に紐づける</span>
+      <select className={field} value={draft.eventId} onChange={(e) => onChange(e.target.value)}>
+        <option value="">紐づけない</option>
+        {[...current, ...events].map((e) => (
+          <option key={e.id} value={e.id}>
+            {e.label}
+          </option>
+        ))}
+      </select>
+      <span className="text-ink/70 text-sm">
+        {dateInput(from).replaceAll('-', '/')} の予定から選べます（期限の日を変えると変わります）。
+      </span>
+    </label>
   )
 }

@@ -31,6 +31,8 @@ const todo = (over: Partial<Todo> = {}): Todo => ({
   items: [],
   done: null,
   occurrenceKey: 'once',
+  eventId: null,
+  eventTitle: null,
   ...over,
 })
 
@@ -193,5 +195,74 @@ describe('Todo のタブ', () => {
     await vi.waitFor(() =>
       expect(calls.some((c) => c.key.includes('q=%E4%B8%8A%E5%B1%A5%E3%81%8D'))).toBe(true),
     )
+  })
+})
+
+describe('予定への紐づけ（3-3）', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('期限の日の予定から選んで紐づけ、一覧に予定の名前を出す', async () => {
+    const user = userEvent.setup()
+    const day = startOfDay({ y: 2027, m: 1, d: 8 })
+    const calls = serve([], {
+      'POST /api/todos': () => Response.json({ todo: todo() }, { status: 201 }),
+      'GET /api/events': () =>
+        Response.json({
+          events: [
+            {
+              id: 'e1',
+              mine: true,
+              visibility: 'full',
+              title: '参観日',
+              location: null,
+              memo: null,
+              category: null,
+              allDay: false,
+              startAt: day + 10 * 3600,
+              endAt: day + 11 * 3600,
+              ownerMemberId: 'm1',
+              memberIds: [],
+            },
+            {
+              id: 'b1',
+              mine: false,
+              visibility: 'busy',
+              allDay: false,
+              startAt: day,
+              endAt: day + 3600,
+            },
+          ],
+        }),
+    })
+    render(<TodoPage />)
+    await user.click(await screen.findByRole('button', { name: 'やることを追加' }))
+    await user.type(screen.getByLabelText('件名'), '上履き')
+    await user.type(screen.getByLabelText('期限の日'), '2027-01-08')
+    const picker = screen.getByLabelText(/予定に紐づける/)
+    await vi.waitFor(() => expect(picker).toHaveTextContent('10:00 参観日'))
+    // 時間帯のみの予定は選べない
+    expect(picker.querySelectorAll('option')).toHaveLength(2)
+    await user.selectOptions(picker, '10:00 参観日')
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    await screen.findByRole('button', { name: 'やることを追加' })
+    expect(calls.find((c) => c.key === 'POST /api/todos')?.body).toMatchObject({ eventId: 'e1' })
+  })
+
+  it('紐づけを変えない編集では eventId を送らない（見えない紐づけを外さない）', async () => {
+    const user = userEvent.setup()
+    const calls = serve([todo({ mine: false })], {
+      'PATCH /api/todos/t1': () => Response.json({ todo: todo() }),
+    })
+    render(<TodoPage />)
+    await user.click(await screen.findByText('回覧板を回す'))
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    await screen.findByRole('button', { name: 'やることを追加' })
+    expect(calls.find((c) => c.key === 'PATCH /api/todos/t1')?.body).not.toHaveProperty('eventId')
+  })
+
+  it('一覧に紐づく予定の名前を出す', async () => {
+    serve([todo({ eventId: 'e1', eventTitle: '参観日' })])
+    render(<TodoPage />)
+    expect(await screen.findByText('予定：参観日')).toBeInTheDocument()
   })
 })
