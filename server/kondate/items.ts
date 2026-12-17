@@ -216,17 +216,34 @@ async function linkedItem(db: D1Database, familyId: string, jan: string) {
 /** 紐づける。ほかの今もある日用品に紐づいていれば断る（消えた品目の紐づけは付け替える） */
 async function link(c: C, familyId: string, itemId: string, jan: string) {
   const db = c.env.DB
-  const other = await linkedItem(db, familyId, jan)
-  if (other && other.id !== itemId) {
-    return apiError(c, 409, 'barcode_taken', `このバーコードは「${other.name}」に紐づいています`)
-  }
-  await db
+  // 確かめと書き込みを1つの文で行う（同時に別の品目へ紐づけても、先の紐づけを上書きしない）。
+  // 既存の紐づけ先が同じ品目か、消えた品目のときだけ更新する
+  const res = await db
     .prepare(
       `INSERT INTO kondate_item_barcodes (family_id, jan, item_id, created_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT (family_id, jan) DO UPDATE SET item_id = excluded.item_id, created_at = excluded.created_at`,
+       ON CONFLICT (family_id, jan) DO UPDATE
+         SET item_id = excluded.item_id, created_at = excluded.created_at
+       WHERE kondate_item_barcodes.item_id = excluded.item_id
+          OR NOT EXISTS (
+            SELECT 1 FROM kondate_shopping_items h
+              LEFT JOIN kondate_item_details d ON d.family_id = h.family_id AND d.item_id = h.id
+             WHERE h.family_id = kondate_item_barcodes.family_id AND h.id = kondate_item_barcodes.item_id
+               AND h.list = 'home' AND h.deleted_at_ms IS NULL
+               AND (h.section = 'household' OR d.item_id IS NOT NULL))`,
     )
     .bind(familyId, jan, itemId, nowSec())
     .run()
+  if (res.meta.changes === 0) {
+    const other = await linkedItem(db, familyId, jan)
+    return apiError(
+      c,
+      409,
+      'barcode_taken',
+      other
+        ? `このバーコードは「${other.name}」に紐づいています`
+        : 'このバーコードは、ほかの日用品に紐づいています',
+    )
+  }
   return null
 }
 
@@ -297,18 +314,13 @@ items.post(
     const db = c.env.DB
     const { familyId } = c.get('me')
     const b = c.req.valid('json')
-    if (b.jan) {
-      const other = await linkedItem(db, familyId, b.jan)
-      if (other) {
-        return apiError(
-          c,
-          409,
-          'barcode_taken',
-          `このバーコードは「${other.name}」に紐づいています`,
-        )
-      }
-    }
     const id = crypto.randomUUID()
+    // 先に JAN を確保する。競合なら品目を作らずに 409（確保できた後に作れなくても、
+    // 紐づけ先は「消えた品目」と同じ扱いで、あとで付け替えられる）
+    if (b.jan) {
+      const refused = await link(c, familyId, id, b.jan)
+      if (refused) return refused
+    }
     const now = Date.now()
     await syncOps(db, familyId, [
       op(id, 'add', {
@@ -338,7 +350,6 @@ items.post(
         nowSec(),
       )
       .run()
-    if (b.jan) await link(c, familyId, id, b.jan)
     await autoAddLow(db, familyId, [id])
     return c.json({ item: await loadItem(db, familyId, id) }, 201)
   },
