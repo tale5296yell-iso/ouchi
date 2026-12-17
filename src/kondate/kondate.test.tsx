@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { route } from '@/test/route'
@@ -62,7 +62,7 @@ describe('こんだてのタブ', () => {
     expect(calls.map((c) => c.key)).toEqual(['GET /api/kondate/status'])
   })
 
-  it('一覧から詳細を開くと、アレルギーの材料が目立ち、AI は準備中', async () => {
+  it('一覧から詳細を開くと、アレルギーの材料が目立つ', async () => {
     const user = userEvent.setup()
     route({
       'GET /api/kondate/status': () => Response.json({ enabled: true, ngConfirmed: false }),
@@ -78,10 +78,6 @@ describe('こんだてのタブ', () => {
     expect(window.location.pathname).toBe('/kondate/recipes/r-1')
     expect(await screen.findByRole('heading', { name: '親子丼' })).toBeInTheDocument()
     expect(screen.getAllByText(/卵/).length).toBeGreaterThan(0)
-
-    const nav = screen.getByRole('navigation', { name: 'こんだての中の切り替え' })
-    await user.click(within(nav).getByRole('link', { name: 'AI' }))
-    expect(await screen.findByText(/AI に頼むは、おうちに移している途中です/)).toBeInTheDocument()
   })
 
   it('新しいレシピを登録できる（何人前は家族の人数から始まる）', async () => {
@@ -164,5 +160,36 @@ describe('こんだてのタブ', () => {
       noNgFoodsConfirmed: true,
       onboard: true,
     })
+  })
+
+  it('レシピを文字から取り込み、確かめてから保存する', async () => {
+    const user = userEvent.setup()
+    const calls = route({
+      'GET /api/kondate/status': () => Response.json({ enabled: true, ngConfirmed: true }),
+      'GET /api/kondate/household': () => Response.json(household),
+      'GET /api/kondate/recipes': () => Response.json([]),
+      'GET /api/kondate/ai/usage': () =>
+        Response.json({ monthYen: 0, limitYen: 1000, enabled: false }),
+      'POST /api/kondate/recipes/parse': () =>
+        Response.json({
+          name: '親子丼',
+          minutes: 20,
+          servings: 2,
+          ingredients: [{ raw: '卵 3個', name: '卵', quantity: 3, unit: '個', section: 'dairy' }],
+          steps: ['煮る'],
+          ngMatches: [{ ngFoodId: 'n1', ngName: '卵', severity: 'allergy', ingredientName: '卵' }],
+          tags: [],
+          source: 'rule',
+        }),
+      'POST /api/kondate/recipes': () =>
+        Response.json({ ...oyakodon, id: 'r-new' }, { status: 201 }),
+    })
+    open('/kondate/recipes/import')
+    render(<KondateApp scope={SCOPE} />)
+    const box = await screen.findByRole('textbox')
+    await user.type(box, '親子丼')
+    await user.click(screen.getByRole('button', { name: '読み取る' }))
+    expect(calls.some((c) => c.key === 'POST /api/kondate/recipes/parse')).toBe(true)
+    expect(await screen.findByDisplayValue('親子丼')).toBeInTheDocument()
   })
 })

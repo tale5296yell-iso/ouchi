@@ -170,6 +170,11 @@
 - 新しいレシピは `/kondate/recipes/new`（編集の画面を流用）。取り込み（文字・写真）は K-4。「献立に追加」は K-2。
 - 献立の書き込みの判定 `mealBlockReason`（NG 未確認・アレルギー）は `server/kondate/repo.ts` に用意した（K-2 で使う）。
 - K-2（献立、PR #37 の次）：API は `server/kondate/plan.ts`（`/home`・`/weeks/:weekStart`・`/meal-changes`）。新しく入る料理（その枠に前から無かった物）だけを、最新の NG と材料で照合し、アレルギーなら全体を断る。前から入っている料理は外す・並べ替えができる。照合に使った版が保存のときに変わっていたら、batch の最初の文で NOT NULL の違反を起こして全体を取り消し、409 を返す。料理名だけのメモも料理名で照合する（`dishNgMatches`）。画面の「それでも入れる」は無くした。ホームの「こんだて」は `src/home/HomeKondate.tsx`（使い始めた家族だけ今日の昼と夜）。
+- K-3・K-4（買い物・設定・AI、1つの PR）：
+  - 設定は `server/kondate/household.ts`（版つき。members は age だけを書く。初回設定の完了で見本のレシピを1回だけ）
+  - 買い物の同期は `server/kondate/shopping.ts`（条件付きの書き込み・送信待ちの所属の照合・既存の行への add はチェックだけ）
+  - 端末の控えは `src/kondate/scope.ts`（利用者・所属・家族ごとの名前。ログアウト・401・no_family・所属の変更で全部消す。圏外は最後の確認から7日まで買い物だけ。`useMe` が status 'offline' を返す）
+  - AI は `server/kondate/ai.ts`・`ai/`（本番の公開先 `PROD_HOST` で鍵があるときだけ。上限は家族ごとで判定と予約を1つの書き込み）。鍵 `ANTHROPIC_API_KEY` はいそが入れる（まだ入っていない）
 - 試験用の家族：本番の D1 の `f-kondate-test`（`kondate-test1`・`kondate-test2`、パスワードはいその物と同じ）。NG は「えび（アレルギー）」「ピーマン（苦手）」。K-5 の後に消す。
 - 手元の `wrangler dev` は、入口のファイルが定数 `DAILY_CRON` も書き出しているために立ち上がらない（前からの問題。仮公開・本番は動く）。
 

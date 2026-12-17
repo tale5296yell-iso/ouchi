@@ -9,9 +9,11 @@ import { Skeleton } from '@/kondate/components/ui/skeleton'
 import { Toaster } from '@/kondate/components/ui/sonner'
 import { openKondateDb } from '@/kondate/db'
 import { startSync } from '@/kondate/db/sync'
+import { ChatPage } from '@/kondate/features/chat/ChatPage'
 import { PlanPage } from '@/kondate/features/plan/PlanPage'
 import { RecipeDetailPage } from '@/kondate/features/recipes/RecipeDetailPage'
 import { RecipeEditPage, RecipeNewPage } from '@/kondate/features/recipes/RecipeEditPage'
+import { RecipeImportPage } from '@/kondate/features/recipes/RecipeImportPage'
 import { RecipesPage } from '@/kondate/features/recipes/RecipesPage'
 import { SettingsPage } from '@/kondate/features/settings/SettingsPage'
 import { ShoppingPage } from '@/kondate/features/shopping/ShoppingPage'
@@ -22,7 +24,7 @@ import { lastConfirmedAt, OFFLINE_LIMIT_MS, type Scope, setScope } from '@/konda
  * こんだてのタブの中身（docs/plans/kondate-merge.md の 4.1・4.12）。
  * - こんだての画面は react-router で切り替える。使うのはこのタブの中だけ（基準は /kondate）
  * - 利用開始の印が無い家族には、案内と、今のこんだてのアプリへのリンクだけを出す（4.13）
- * - K-3 までにできたのはレシピ・献立・買い物・設定。AI は「準備中」（K-4）
+ * - K-1〜K-4：レシピ・献立・買い物・設定・AI（仮公開では AI を呼ばない）
  */
 
 const SECTIONS = [
@@ -167,7 +169,8 @@ function Opened() {
         <Route path="recipes/:id/edit" element={<RecipeEditPage />} />
         <Route path="plan" element={<PlanPage />} />
         <Route path="shopping" element={<ShoppingGuarded />} />
-        <Route path="chat" element={<Preparing what="AI に頼む" />} />
+        <Route path="chat" element={<ChatPage />} />
+        <Route path="recipes/import" element={<RecipeImportPage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/recipes" replace />} />
       </Routes>
@@ -204,18 +207,6 @@ function SectionNav() {
         こんだての設定（NG 食材・年齢・予算）
       </NavLink>
     </nav>
-  )
-}
-
-function Preparing({ what }: { what: string }) {
-  return (
-    <section className="flex flex-col gap-2 rounded-2xl bg-white p-4 shadow-sm">
-      <h2 className="text-lg">{what}</h2>
-      <p>
-        {what}は、おうちに移している途中です（準備中）。今は、こんだてのアプリを使ってください。
-      </p>
-      <KondateLink />
-    </section>
   )
 }
 

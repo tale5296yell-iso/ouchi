@@ -6,10 +6,14 @@ import { ApiError } from './client'
 import type {
   AiUsage,
   Budget,
+  ChatReply,
+  ChatRequest,
   HomeData,
   MealChange,
   Member,
   NgFood,
+  RecipeImage,
+  RecipeImportPreview,
   RecipeInput,
   RecipeWithNg,
   WeekPlan,
@@ -22,10 +26,17 @@ import type {
  */
 
 const TIMEOUT_MS = 15_000
+/** AI に写真を読ませる・相談するときは時間がかかる */
+const AI_TIMEOUT_MS = 90_000
 
 type ErrorBody = { error?: { code?: string; message?: string } }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  timeoutMs = TIMEOUT_MS,
+): Promise<T> {
   let res: Response
   try {
     res = await fetch(`/api/kondate${path}`, {
@@ -33,7 +44,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       credentials: 'same-origin',
       headers: body === undefined ? undefined : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     })
   } catch {
     throw new ApiError(
@@ -50,6 +61,13 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
   if (err?.code === 'kondate_closed') throw new ApiError(err.message ?? '', 'closed')
   throw new ApiError(err?.message ?? 'サーバーでエラーが起きました', 'server')
+}
+
+/** 画面の外（AI に頼むの会話など）から呼ぶ API */
+export const api = {
+  getWeekPlan: (weekStart: string) =>
+    request<WeekPlan>('GET', `/weeks/${encodeURIComponent(weekStart)}`),
+  sendChat: (req: ChatRequest) => request<ChatReply>('POST', '/chat', req, AI_TIMEOUT_MS),
 }
 
 export type KondateStatus = { enabled: boolean; ngConfirmed: boolean }
@@ -148,6 +166,20 @@ export function useRecipes() {
   return useQuery({
     queryKey: queryKeys.recipes,
     queryFn: () => request<RecipeWithNg[]>('GET', '/recipes'),
+  })
+}
+
+export function useParseRecipe() {
+  return useMutation({
+    mutationFn: (text: string) =>
+      request<RecipeImportPreview>('POST', '/recipes/parse', { text }, AI_TIMEOUT_MS),
+  })
+}
+
+export function useParseRecipeImage() {
+  return useMutation({
+    mutationFn: (images: RecipeImage[]) =>
+      request<RecipeImportPreview>('POST', '/recipes/parse-image', { images }, AI_TIMEOUT_MS),
   })
 }
 
