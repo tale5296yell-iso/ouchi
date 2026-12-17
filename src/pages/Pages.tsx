@@ -6,8 +6,10 @@ import { GarbageSection } from '@/garbage/GarbageSection'
 import { HomeGarbage } from '@/garbage/HomeGarbage'
 import { HomeDiorama } from '@/home/HomeDiorama'
 import { HomeToday } from '@/home/HomeToday'
+import { BackToLife, LifeMenu } from '@/life/LifeMenu'
 import { NotifySettings } from '@/notify/NotifySettings'
 import { HomePrep } from '@/prep/HomePrep'
+import { tomorrowOf } from '@/prep/PrepPage'
 import { InstallHintCard, InstallSection } from '@/pwa/InstallSection'
 import { CarConflictNotice } from '@/schedule/CarConflicts'
 import { TextSizeSetting } from '@/settings/TextSizeSetting'
@@ -88,40 +90,38 @@ function AccountSection({ me, onSignedOut }: { me: Me; onSignedOut: () => void }
 
 export function LifePage({
   me,
+  path = '/life',
   onSignedOut,
   onChanged,
   onNavigate,
 }: {
   me: Me
+  path?: string
   onSignedOut: () => void
   onChanged: () => void
   onNavigate?: (path: string) => void
 }) {
+  const sub = path.replace(/\/$/, '')
+  if (me.member && onNavigate && sub === '/life/garbage') {
+    return (
+      <>
+        <BackToLife onNavigate={onNavigate} />
+        <Card>
+          <GarbageSection />
+        </Card>
+      </>
+    )
+  }
+  // 入口（家族に入っている人だけ）。家族が無い人・設定の画面は、設定を並べる
+  if (me.member && onNavigate && sub !== '/life/settings') {
+    return <LifeMenu onNavigate={onNavigate} tomorrow={tomorrowOf(Math.floor(Date.now() / 1000))} />
+  }
   return (
     <>
-      {me.member && onNavigate && (
-        <Card>
-          <h2 className="text-lg">明日の準備</h2>
-          <p className="text-ink/70 text-sm">
-            起床の目安・傘・ゴミ・車と、学校の持ち物・提出物・お弁当をまとめて見られます。
-          </p>
-          <button
-            type="button"
-            onClick={() => onNavigate('/prep')}
-            className="min-h-11 self-start rounded-xl bg-(--tab-strong) px-4 font-bold text-white"
-          >
-            明日の準備を開く
-          </button>
-        </Card>
-      )}
+      {me.member && onNavigate && <BackToLife onNavigate={onNavigate} />}
       {me.member && (
         <Card>
           <FamilySection me={me} onChanged={onChanged} />
-        </Card>
-      )}
-      {me.member && (
-        <Card>
-          <GarbageSection />
         </Card>
       )}
       {me.member && (

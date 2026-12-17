@@ -87,13 +87,13 @@ describe('明日の準備', () => {
     serve()
     render(<PrepPage canEdit now={NOW} />)
     const quick = screen.getByRole('region', { name: '早く見たい4項目' })
-    expect(await within(quick).findByText('傘を持って')).toBeInTheDocument()
+    expect(await within(quick).findByText('折りたたみ傘')).toBeInTheDocument()
     expect(within(quick).getByText('燃えるゴミ')).toBeInTheDocument()
-    expect(within(quick).getByText('13:00〜15:00')).toBeInTheDocument()
-    expect(within(quick).getByText(/朝の予定と時間を設定すると出ます/)).toBeInTheDocument()
+    expect(within(quick).getByText(/朝の予定と時間を決めると出ます/)).toBeInTheDocument()
     expect(within(quick).queryByText('7:30')).not.toBeInTheDocument()
     // 車の予約者は名前で出す（家族の人の ID は出さない）
-    expect(await screen.findByText(/13:00〜15:00（はな）/)).toBeInTheDocument()
+    expect(await within(quick).findByText('はな')).toBeInTheDocument()
+    expect(within(quick).getByText(/13:00–15:00/)).toBeInTheDocument()
     expect(screen.queryByText(/m2/)).not.toBeInTheDocument()
     // 家族の時間帯のみの予定は「予定あり」だけ
     expect(screen.getByText('予定あり')).toBeInTheDocument()
@@ -107,6 +107,7 @@ describe('明日の準備', () => {
     })
     render(<PrepPage canEdit now={NOW} />)
     await user.click(await screen.findByRole('checkbox', { name: /体操服/ }))
+    await user.click(screen.getByRole('button', { name: /持ち物・提出物・お弁当を足す/ }))
     await user.type(screen.getByLabelText('中身'), '絵の具')
     await user.click(screen.getByRole('button', { name: '足す' }))
     await vi.waitFor(() =>
@@ -139,7 +140,7 @@ describe('明日の準備', () => {
     serve()
     render(<PrepPage canEdit={false} now={NOW} />)
     await screen.findByRole('checkbox', { name: /体操服/ })
-    expect(screen.queryByRole('button', { name: '足す' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /足す/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '体操服を消す' })).not.toBeInTheDocument()
   })
 

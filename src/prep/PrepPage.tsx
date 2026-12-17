@@ -1,3 +1,4 @@
+import { Plus, X } from 'lucide-react'
 import { useCallback, useEffect, useId, useState } from 'react'
 
 import type { GarbageData } from '@/garbage/types'
@@ -5,6 +6,7 @@ import { api } from '@/lib/api'
 import { DAY, dayLabel, hhmm, startOfDay, timeLabel, ymdOf } from '@/schedule/date'
 import { type CarView, type EventView, isDetailed, type Member } from '@/schedule/types'
 import type { Todo } from '@/todo/types'
+import { Button, Card, Note, Row, Section, SectionAction } from '@/ui/ui'
 import { type DayForecast, needsUmbrella, weatherText } from './weather'
 
 /*
@@ -30,7 +32,6 @@ type Wake = {
 }
 type Weather = { area: string | null; areaName?: string; days: DayForecast[] | null }
 
-const card = 'flex flex-col gap-2 ui-card p-4'
 const field = 'min-h-11 rounded-xl border border-ink/20 bg-white px-3'
 const button = 'min-h-11 rounded-xl border border-ink/20 px-4 font-bold disabled:opacity-50'
 
@@ -57,9 +58,11 @@ function useJson<T>(path: string, reload: number) {
 
 export function PrepPage({
   canEdit,
+  onNavigate,
   now = Math.floor(Date.now() / 1000),
 }: {
   canEdit: boolean
+  onNavigate?: (path: string) => void
   now?: number
 }) {
   const date = tomorrowOf(now)
@@ -91,97 +94,200 @@ export function PrepPage({
       )
     : []
 
-  return (
-    <div className="flex flex-col gap-3">
-      <h1 className="text-xl">明日の準備（{dayLabel(day)}）</h1>
+  const list = items?.ok ? items.value.items : []
+  const done = list.filter((i) => i.checked).length
+  const rainy = forecast ? forecast.code >= 51 && forecast.code <= 99 : false
 
-      <section aria-label="早く見たい4項目" className="grid grid-cols-2 gap-2">
-        <Quick title="起床の目安">
-          {!wake ? '…' : !wake.ok ? '読めませんでした' : wakeText(wake.value)}
+  return (
+    <div className="flex flex-col gap-5">
+      <p className="-mt-3 px-0.5 text-[#54695d] text-sm">{dayLabel(day)}のための準備</p>
+
+      <section aria-label="明日の予定" className="flex flex-col gap-2">
+        {events?.ok === false && <Retry onRetry={again} />}
+        {events?.ok && events.value.events.length === 0 && (
+          <Card padded>
+            <p className="text-ink/70">明日の予定はありません。</p>
+          </Card>
+        )}
+        {events?.ok && events.value.events.length > 0 && (
+          <Card as="ul">
+            {events.value.events.map((e) => {
+              const who = isDetailed(e)
+                ? (e.memberIds.length ? e.memberIds : [])
+                    .map((id) => nameOfMember(id))
+                    .filter(Boolean)
+                    .join('・') || '家族'
+                : undefined
+              return (
+                <li key={`${e.id}:${e.startAt}`}>
+                  <Row aside={who}>
+                    <span className="line-clamp-2 break-words font-bold">
+                      {isDetailed(e) ? e.title : '予定あり'}
+                    </span>
+                    <span className="text-ink/65 text-sm">{timeLabel(e, day)}</span>
+                  </Row>
+                </li>
+              )
+            })}
+          </Card>
+        )}
+      </section>
+
+      <section
+        aria-label="早く見たい4項目"
+        className="grid grid-cols-2 rounded-[1.3rem] bg-linear-125 from-[#e9e4f1] via-[#efecf3] to-[#f4f1ea] p-4 shadow-[inset_0_1px_1px_#ffffff91,0_5px_10px_#514d2307]"
+      >
+        <Quick title="起床の目安" className="border-[#d8d0e4] border-r pr-3 pb-3">
+          {!wake ? (
+            '…'
+          ) : !wake.ok ? (
+            '読めませんでした'
+          ) : wake.value.wakeAt !== null ? (
+            <span className="font-semibold text-[2.3rem] text-(--tab-strong) leading-tight tracking-tight">
+              {hhmm(wake.value.wakeAt)}
+            </span>
+          ) : (
+            <span className="font-normal text-sm">{wakeText(wake.value)}</span>
+          )}
         </Quick>
-        <Quick title="傘">
-          {!weather
-            ? '…'
-            : !forecast
-              ? '天気を取得できませんでした'
-              : needsUmbrella(forecast)
-                ? '傘を持って'
-                : '要らなさそう'}
+        <Quick
+          title={
+            forecast
+              ? `${weatherText(forecast.code)}${forecast.max !== null ? `　${Math.round(forecast.max)}℃` : ''}`
+              : '天気'
+          }
+          className="relative pb-3 pl-3"
+        >
+          {!weather ? (
+            '…'
+          ) : !forecast ? (
+            <span className="font-normal text-sm">
+              {weather.ok && weather.value.area === null
+                ? '下で地域を選ぶと出ます'
+                : '天気を取得できませんでした'}
+            </span>
+          ) : (
+            <>
+              <span className="block">
+                {needsUmbrella(forecast) ? '折りたたみ傘' : '傘は要らなさそう'}
+              </span>
+              {forecast.pop !== null && (
+                <span className="block font-normal text-ink/65 text-sm">
+                  降水確率 {forecast.pop}%
+                </span>
+              )}
+              {/* 天気の絵は「くもり時々雨」の1枚だけ。予報が雨・雪のときだけ出し、合わなければ隠す（README） */}
+              {rainy && (
+                <img
+                  src="/api/assets/art/weather.png"
+                  alt=""
+                  aria-hidden
+                  className="ui-art absolute top-0 right-0 w-14"
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none'
+                  }}
+                />
+              )}
+            </>
+          )}
         </Quick>
-        <Quick title="ゴミ">
+        <Quick title="ゴミ出し" className="border-[#d8d0e4] border-t border-r pt-3 pr-3">
           {!garbage ? '…' : garbageNames.length > 0 ? garbageNames.join('、') : 'なし'}
         </Quick>
-        <Quick title="車">
+        <Quick title="車" className="border-[#d8d0e4] border-t pt-3 pl-3">
           {!cars
             ? '…'
             : carList.length === 0
               ? '予約なし'
-              : carList.map((c) => `${hhmm(c.startAt)}〜${hhmm(c.endAt)}`).join('、')}
+              : carList.map((c) => (
+                  <span key={c.id} className="block">
+                    {hhmm(c.startAt)}–{hhmm(c.endAt)}
+                    {nameOfMember(c.reservedBy) && (
+                      <span className="block font-normal text-ink/65 text-sm">
+                        {nameOfMember(c.reservedBy)}
+                      </span>
+                    )}
+                  </span>
+                ))}
         </Quick>
       </section>
 
-      <section aria-labelledby="prep-events" className={card}>
-        <h2 id="prep-events" className="text-lg">
-          明日の予定
-        </h2>
-        {events?.ok === false && <Retry onRetry={again} />}
-        {events?.ok && events.value.events.length === 0 && (
-          <p className="text-ink/70">明日の予定はありません。</p>
+      <Section
+        id="prep-items"
+        title="持ち物チェック"
+        action={
+          list.length > 0 && (
+            <span className="font-semibold text-(--tab-strong) text-sm">
+              {done} / {list.length}
+            </span>
+          )
+        }
+      >
+        {list.length > 0 && (
+          <div
+            role="progressbar"
+            aria-label="持ち物の進み具合"
+            aria-valuemin={0}
+            aria-valuemax={list.length}
+            aria-valuenow={done}
+            className="h-1.5 overflow-hidden rounded-full bg-[#e3e1da]"
+          >
+            <div
+              className="h-full rounded-full bg-(--tab-strong) transition-[width]"
+              style={{ width: `${(done / list.length) * 100}%` }}
+            />
+          </div>
         )}
-        {events?.ok && events.value.events.length > 0 && (
-          <ul className="flex flex-col gap-1">
-            {events.value.events.map((e) => (
-              <li key={`${e.id}:${e.startAt}`}>
-                <span className="text-ink/70">{timeLabel(e, day)}</span>{' '}
-                {isDetailed(e) ? e.title : '予定あり'}
+        <SchoolItems
+          date={date}
+          items={items?.ok ? items.value.items : null}
+          members={members}
+          canEdit={canEdit}
+          onChanged={again}
+        />
+      </Section>
+
+      <Section
+        id="prep-todos"
+        title="残っているやること"
+        action={
+          onNavigate && (
+            <SectionAction icon="more" onClick={() => onNavigate('/todo')}>
+              {openTodos.length}件
+            </SectionAction>
+          )
+        }
+      >
+        {todos?.ok === false && <Retry onRetry={again} />}
+        {todos?.ok && openTodos.length === 0 && <Note>ありません。</Note>}
+        {openTodos.length > 0 && (
+          <Card as="ul">
+            {openTodos.slice(0, 5).map((t) => (
+              <li key={t.id}>
+                <Row>{t.title}</Row>
               </li>
             ))}
-          </ul>
+          </Card>
         )}
-        {carList.length > 0 && (
-          <p className="text-sm">
-            車の予約：
-            {carList
-              .map(
-                (c) =>
-                  `${hhmm(c.startAt)}〜${hhmm(c.endAt)}${nameOfMember(c.reservedBy) ? `（${nameOfMember(c.reservedBy)}）` : ''}`,
-              )
-              .join('、')}
-          </p>
-        )}
-      </section>
+      </Section>
 
-      <SchoolItems
-        date={date}
-        items={items?.ok ? items.value.items : null}
-        members={members}
-        canEdit={canEdit}
-        onChanged={again}
-      />
-
-      <section aria-labelledby="prep-todos" className={card}>
-        <h2 id="prep-todos" className="text-lg">
-          まだのやること
-        </h2>
-        {todos?.ok === false && <Retry onRetry={again} />}
-        {todos?.ok && openTodos.length === 0 && <p className="text-ink/70">ありません。</p>}
-        {openTodos.length > 0 && (
-          <ul className="flex flex-col gap-1">
-            {openTodos.slice(0, 10).map((t) => (
-              <li key={t.id}>{t.title}</li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <WeatherCard
-        weather={weather?.ok ? weather.value : null}
-        forecast={forecast}
-        canEdit={canEdit}
-        onChanged={again}
-      />
-
-      {wake?.ok && <WakeCard date={date} wake={wake.value} onChanged={again} />}
+      <details className="ui-card group p-4">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between font-bold">
+          起床の目安と天気の設定
+          <span aria-hidden className="text-ink/50 transition group-open:rotate-90">
+            ›
+          </span>
+        </summary>
+        <div className="mt-3 flex flex-col gap-4">
+          {wake?.ok && <WakeCard date={date} wake={wake.value} onChanged={again} />}
+          <WeatherCard
+            weather={weather?.ok ? weather.value : null}
+            forecast={forecast}
+            canEdit={canEdit}
+            onChanged={again}
+          />
+        </div>
+      </details>
     </div>
   )
 }
@@ -189,14 +295,22 @@ export function PrepPage({
 function wakeText(w: Wake): string {
   if (w.wakeAt !== null) return hhmm(w.wakeAt)
   if (w.stale) return '基準の予定を選び直してください'
-  return '下で、朝の予定と時間を設定すると出ます'
+  return '下の設定で、朝の予定と時間を決めると出ます'
 }
 
-function Quick({ title, children }: { title: string; children: React.ReactNode }) {
+function Quick({
+  title,
+  children,
+  className,
+}: {
+  title: string
+  children: React.ReactNode
+  className?: string
+}) {
   return (
-    <div className="flex min-h-20 flex-col gap-1 ui-card p-3">
-      <h2 className="text-ink/70 text-sm">{title}</h2>
-      <p className="break-words font-bold">{children}</p>
+    <div className={`flex min-h-20 flex-col gap-1 ${className ?? ''}`}>
+      <h2 className="font-sans text-ink/70 text-sm">{title}</h2>
+      <div className="break-words font-bold text-[1.05rem]">{children}</div>
     </div>
   )
 }
@@ -230,9 +344,9 @@ function SchoolItems({
   const [kind, setKind] = useState<Item['kind']>('item')
   const [title, setTitle] = useState('')
   const [memberId, setMemberId] = useState('')
+  const [adding, setAdding] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const id = useId()
   const run = async (f: () => Promise<unknown>) => {
     setBusy(true)
     setMessage(null)
@@ -247,26 +361,21 @@ function SchoolItems({
   }
   const nameOf = (mid: string | null) => members.find((m) => m.id === mid)?.displayName
   const list = items ?? []
-  const done = list.filter((i) => i.checked).length
   return (
-    <section aria-labelledby={`${id}-school`} className={card}>
-      <h2 id={`${id}-school`} className="text-lg">
-        学校の持ち物・提出物・お弁当
-        {list.length > 0 && (
-          <span className="ml-2 text-base text-ink/70">
-            {done}/{list.length}
-          </span>
-        )}
-      </h2>
-      {items && list.length === 0 && <p className="text-ink/70">ありません。</p>}
+    <div className="flex flex-col gap-3">
+      {items && list.length === 0 && (
+        <Card padded>
+          <p className="text-ink/70">学校の持ち物・提出物・お弁当は、まだありません。</p>
+        </Card>
+      )}
       {list.length > 0 && (
-        <ul className="flex flex-col">
+        <Card as="ul">
           {list.map((i) => (
-            <li key={i.id} className="flex items-center gap-2">
-              <label className="flex min-h-11 flex-1 items-center gap-2">
+            <li key={i.id} className="ui-row flex items-center gap-2">
+              <label className="flex min-h-[3.375rem] flex-1 items-center gap-3">
                 <input
                   type="checkbox"
-                  className="size-5"
+                  className="ui-check"
                   checked={i.checked}
                   disabled={busy}
                   onChange={(e) =>
@@ -278,31 +387,42 @@ function SchoolItems({
                     )
                   }
                 />
-                <span className={i.checked ? 'text-ink/50 line-through' : ''}>
-                  <span className="text-ink/70 text-sm">{KIND_LABEL[i.kind]}</span> {i.title}
-                  {nameOf(i.memberId) && (
-                    <span className="text-ink/70 text-sm">（{nameOf(i.memberId)}）</span>
+                <span className={`min-w-0 flex-1 ${i.checked ? 'text-ink/45 line-through' : ''}`}>
+                  {i.title}
+                  {i.kind === 'submit' && (
+                    <span className="ml-1.5 rounded-full bg-(--tab-selected) px-2 py-0.5 text-(--tab-strong) text-xs">
+                      {KIND_LABEL[i.kind]}
+                    </span>
                   )}
                 </span>
+                {nameOf(i.memberId) && (
+                  <span className="shrink-0 text-ink/65 text-sm">{nameOf(i.memberId)}</span>
+                )}
               </label>
               {canEdit && (
                 <button
                   type="button"
-                  className="min-h-11 px-2 text-ink/70"
+                  className="-mr-2 grid size-11 shrink-0 place-items-center text-ink/40"
                   disabled={busy}
                   aria-label={`${i.title}を消す`}
                   onClick={() => run(() => api(`/prep/items/${i.id}`, { method: 'DELETE' }))}
                 >
-                  消す
+                  <X aria-hidden className="size-4" />
                 </button>
               )}
             </li>
           ))}
-        </ul>
+        </Card>
       )}
-      {canEdit && (
+      {canEdit && !adding && (
+        <Button variant="soft" onClick={() => setAdding(true)}>
+          <Plus aria-hidden className="size-4" />
+          持ち物・提出物・お弁当を足す
+        </Button>
+      )}
+      {canEdit && adding && (
         <form
-          className="flex flex-wrap items-end gap-2"
+          className="flex flex-wrap items-end gap-2 rounded-2xl bg-white/60 p-3"
           onSubmit={(e) => {
             e.preventDefault()
             void run(async () => {
@@ -352,9 +472,9 @@ function SchoolItems({
               ))}
             </select>
           </label>
-          <button type="submit" className={button} disabled={busy}>
+          <Button type="submit" variant="soft" disabled={busy}>
             足す
-          </button>
+          </Button>
         </form>
       )}
       {message && (
@@ -362,7 +482,7 @@ function SchoolItems({
           {message}
         </p>
       )}
-    </section>
+    </div>
   )
 }
 
@@ -381,7 +501,7 @@ function WeatherCard({
   const [message, setMessage] = useState<string | null>(null)
   const id = useId()
   return (
-    <section aria-labelledby={`${id}-weather`} className={card}>
+    <section aria-labelledby={`${id}-weather`} className="flex flex-col gap-2">
       <h2 id={`${id}-weather`} className="text-lg">
         天気{weather?.areaName ? `（${weather.areaName}）` : ''}
       </h2>
@@ -471,7 +591,7 @@ function WakeCard({ date, wake, onChanged }: { date: string; wake: Wake; onChang
   }
   const chosenKey = wake.chosen ? `${wake.chosen.eventId}:${wake.chosen.occurrenceKey}` : ''
   return (
-    <section aria-labelledby={`${id}-wake`} className={card}>
+    <section aria-labelledby={`${id}-wake`} className="flex flex-col gap-2">
       <h2 id={`${id}-wake`} className="text-lg">
         起床の目安（自分だけに出ます）
       </h2>

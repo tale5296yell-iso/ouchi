@@ -44,3 +44,17 @@ describe('家と車の画像', () => {
     expect((await api(env, admin, '/assets/home-image?state=home')).status).toBe(503)
   })
 })
+
+describe('飾りの絵（段階U）', () => {
+  it('ログインの後だけ、決まった3点を R2 から返す。ほかの名前は 404', async () => {
+    const s = setup()
+    const env = { ...s.env, PRIVATE_ASSETS: fakeBucket(['art/weather.png', 'art/backpack.png']) }
+    const cookie = await setupFamily(env)
+    expect((await api(env, '', '/assets/art/weather.png')).status).toBe(401)
+    const ok = await api(env, cookie, '/assets/art/weather.png')
+    expect(ok.status).toBe(200)
+    expect(ok.headers.get('content-type')).toBe('image/png')
+    expect((await api(env, cookie, '/assets/art/home.png')).status).toBe(404)
+    expect((await api(env, cookie, '/assets/art/clipboard.png')).status).toBe(503)
+  })
+})

@@ -208,9 +208,24 @@ const context = await browser.newContext({
 })
 await context.route('**/api/**', (route) => {
   const url = new URL(route.request().url())
+  // 飾りの絵（自宅の絵ではない）は、SHOTS_ART のフォルダーに切り出した物があれば使う
+  const art = /^\/api\/assets\/art\/(\w+)\.png$/.exec(url.pathname)
+  if (art && process.env.SHOTS_ART && existsSync(path.join(process.env.SHOTS_ART, `${art[1]}.png`)))
+    return route.fulfill({
+      status: 200,
+      contentType: 'image/png',
+      path: path.join(process.env.SHOTS_ART, `${art[1]}.png`),
+    })
   if (url.pathname.startsWith('/api/assets/'))
     return route.fulfill({ status: 200, contentType: 'image/png', body: BLANK })
-  const body = API[url.pathname]
+  let body = API[url.pathname]
+  // 予定と車は、頼まれた期間に重なる物だけ（本物の API と同じ）
+  const from = Number(url.searchParams.get('from'))
+  const to = Number(url.searchParams.get('to'))
+  if (body && from && to && (url.pathname === '/api/events' || url.pathname === '/api/car')) {
+    const key = url.pathname === '/api/events' ? 'events' : 'reservations'
+    body = { [key]: body[key].filter((x) => x.startAt < to && x.endAt > from) }
+  }
   return body
     ? route.fulfill({ status: 200, json: body })
     : route.fulfill({ status: 404, json: { error: { code: 'not_found', message: '見本なし' } } })
