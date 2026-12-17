@@ -282,4 +282,49 @@ describe('日用品の品目', () => {
     const list = await f.call<{ items: StockItem[] }>(f.admin, '/items')
     expect(list.body.items.map((i) => i.name)).toEqual(['ティッシュ'])
   })
+
+  it('バーコード：同じ JAN で2人が同時に作っても（同じミリ秒でも）、品目・詳細・在庫・買い物リストは1つだけ', async () => {
+    const f = await family()
+    const fixed = Date.now()
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(fixed)
+    try {
+      // 在庫0・目安1：作るとすぐ買い物リストに足される条件
+      const body = (name: string) => ({
+        name,
+        mode: 'count',
+        quantity: 0,
+        reorderPoint: 1,
+        jan: '4901234567894',
+      })
+      const [r1, r2] = await Promise.all([
+        f.call(f.admin, '/items', 'POST', body('ティッシュA')),
+        f.call(f.spouse, '/items', 'POST', body('ティッシュB')),
+      ])
+      expect([r1.status, r2.status].sort()).toEqual([201, 409])
+    } finally {
+      spy.mockRestore()
+    }
+    const live = f.db
+      .prepare(
+        "SELECT id, name FROM kondate_shopping_items WHERE list = 'home' AND deleted_at_ms IS NULL",
+      )
+      .all() as { id: string; name: string }[]
+    expect(live).toHaveLength(1)
+    const any = f.db
+      .prepare("SELECT count(*) n FROM kondate_shopping_items WHERE list = 'home'")
+      .get() as { n: number }
+    expect(any.n).toBe(1) // 負けた方は行そのものを作らない（消した印の行も残らない）
+    const details = f.db.prepare('SELECT item_id FROM kondate_item_details').all() as {
+      item_id: string
+    }[]
+    expect(details.map((d) => d.item_id)).toEqual([live[0]?.id])
+    const buy = f.db
+      .prepare(
+        "SELECT stock_item_id AS s FROM kondate_shopping_items WHERE list = 'buy' AND deleted_at_ms IS NULL",
+      )
+      .all() as { s: string }[]
+    expect(buy).toEqual([{ s: live[0]?.id }])
+    const found = await f.call<{ item: StockItem }>(f.admin, '/items/barcode/4901234567894')
+    expect(found.body.item.id).toBe(live[0]?.id)
+  })
 })

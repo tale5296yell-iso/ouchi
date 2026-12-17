@@ -42,7 +42,13 @@ export function Scanner({
   const [manual, setManual] = useState('')
   const uid = useId()
 
+  /** 起動の世代。止めるたびに進め、起動を待っている間に止めた（閉じた）ときは、後から届いた映像をすぐ止める */
+  const generation = useRef(0)
+  /** 画面に出ているか（閉じた後に届いた映像を使わない） */
+  const mounted = useRef(true)
+
   const stop = useCallback(() => {
+    generation.current++
     for (const t of stream.current?.getTracks() ?? []) t.stop()
     stream.current = null
     setScanning(false)
@@ -50,7 +56,13 @@ export function Scanner({
   }, [])
 
   // 画面を離れたらカメラを止める
-  useEffect(() => stop, [stop])
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      stop()
+    }
+  }, [stop])
 
   useEffect(() => {
     if (!scanning) return
@@ -85,6 +97,7 @@ export function Scanner({
   const start = async () => {
     setMessage(null)
     setSlow(false)
+    const mine = generation.current
     try {
       const s = await navigator.mediaDevices.getUserMedia({
         video: {
@@ -94,6 +107,11 @@ export function Scanner({
         },
         audio: false,
       })
+      // 許可を待っている間に閉じた・止めたときは、届いた映像をすぐ止めて使わない
+      if (!mounted.current || mine !== generation.current) {
+        for (const t of s.getTracks()) t.stop()
+        return
+      }
       stream.current = s
       if (video.current) {
         video.current.srcObject = s
@@ -104,7 +122,7 @@ export function Scanner({
       startedAt.current = performance.now()
       setScanning(true)
     } catch (e) {
-      setMessage(cameraError(e))
+      if (mounted.current) setMessage(cameraError(e))
     }
   }
 

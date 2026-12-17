@@ -141,4 +141,29 @@ describe('日用品', () => {
     await user.click(screen.getByRole('button', { name: '決める' }))
     expect(await screen.findByText(/数字（8 桁か 13 桁）を確かめてください/)).toBeInTheDocument()
   })
+
+  it('バーコード：カメラの許可を待っている間に閉じても、後から届いた映像を止める', async () => {
+    const user = userEvent.setup()
+    route({ 'GET /api/kondate/items': () => Response.json({ items: [base] }) })
+    const stopTrack = vi.fn()
+    let resolve: (s: MediaStream) => void = () => {}
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      mediaDevices: {
+        getUserMedia: () =>
+          new Promise<MediaStream>((r) => {
+            resolve = r
+          }),
+      },
+    })
+    render(<ItemsPage path="/life/items" onNavigate={vi.fn()} />)
+    await user.click(await screen.findByRole('button', { name: /バーコードで探す/ }))
+    // 許可を待っている間に「やめる」
+    await user.click(screen.getByRole('button', { name: 'やめる' }))
+    resolve({
+      getTracks: () => [{ stop: stopTrack }],
+      getVideoTracks: () => [],
+    } as unknown as MediaStream)
+    await vi.waitFor(() => expect(stopTrack).toHaveBeenCalled())
+  })
 })

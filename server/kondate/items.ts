@@ -12,7 +12,8 @@ import { loadRows, syncOps } from './shopping'
 /*
  * 日用品の品目（段階5の 5-1。/api/kondate/items）。
  * 統合の決定 4-A：在庫は、こんだての「家にあるもの」（kondate_shopping_items の list='home'）を家族の唯一の物にし、広げる。
- * - 品目の名前・個数・売り場は「家にあるもの」の行（端末と同期する。サーバーから変えるときも同期の仕組み〈syncOps〉で書く）
+ * - 品目の名前・個数・売り場は「家にあるもの」の行（端末と同期する。サーバーから変えるときも同期の時刻と通し番号を進めて書く。
+ *   作るときは JAN の確保と1つの batch で書くため直接 INSERT、変える・消すときは同期の仕組み〈syncOps〉）
  * - 日用品の詳細（個数か3段階か・段階・買い足す目安・保管場所・通販の URL）は kondate_item_details（同期しない。通信が要る）
  * - 一覧に出すのは、売り場が「日用品」の行と、詳細を持つ行
  * - 残り少なくなったら、買い物リスト（いつでも用）に1行だけ足す（未購入の行がすでにあれば足さない）
@@ -213,12 +214,12 @@ async function linkedItem(db: D1Database, familyId: string, jan: string) {
   return r ? loadItem(db, familyId, r.itemId) : null
 }
 
-/** 紐づける。ほかの今もある日用品に紐づいていれば断る（消えた品目の紐づけは付け替える） */
-async function link(c: C, familyId: string, itemId: string, jan: string) {
-  const db = c.env.DB
-  // 確かめと書き込みを1つの文で行う（同時に別の品目へ紐づけても、先の紐づけを上書きしない）。
-  // 既存の紐づけ先が同じ品目か、消えた品目のときだけ更新する
-  const res = await db
+/**
+ * JAN を品目に紐づける文。確かめと書き込みを1つの文で行う（同時に別の品目へ紐づけても、先の紐づけを上書きしない）。
+ * 既存の紐づけ先が同じ品目か、消えた品目のときだけ付け替える
+ */
+function upsertBarcode(db: D1Database, familyId: string, jan: string, itemId: string) {
+  return db
     .prepare(
       `INSERT INTO kondate_item_barcodes (family_id, jan, item_id, created_at) VALUES (?, ?, ?, ?)
        ON CONFLICT (family_id, jan) DO UPDATE
@@ -232,19 +233,24 @@ async function link(c: C, familyId: string, itemId: string, jan: string) {
                AND (h.section = 'household' OR d.item_id IS NOT NULL))`,
     )
     .bind(familyId, jan, itemId, nowSec())
-    .run()
-  if (res.meta.changes === 0) {
-    const other = await linkedItem(db, familyId, jan)
-    return apiError(
-      c,
-      409,
-      'barcode_taken',
-      other
-        ? `このバーコードは「${other.name}」に紐づいています`
-        : 'このバーコードは、ほかの日用品に紐づいています',
-    )
-  }
-  return null
+}
+
+async function barcodeTaken(c: C, familyId: string, jan: string) {
+  const other = await linkedItem(c.env.DB, familyId, jan)
+  return apiError(
+    c,
+    409,
+    'barcode_taken',
+    other
+      ? `このバーコードは「${other.name}」に紐づいています`
+      : 'このバーコードは、ほかの日用品に紐づいています',
+  )
+}
+
+/** 紐づける。ほかの今もある日用品に紐づいていれば断る（消えた品目の紐づけは付け替える） */
+async function link(c: C, familyId: string, itemId: string, jan: string) {
+  const res = await upsertBarcode(c.env.DB, familyId, jan, itemId).run()
+  return res.meta.changes === 0 ? barcodeTaken(c, familyId, jan) : null
 }
 
 items.get('/items/barcode/:jan', async (c) => {
@@ -315,60 +321,66 @@ items.post(
     const { familyId } = c.get('me')
     const b = c.req.valid('json')
     const id = crypto.randomUUID()
-    // 先に今の紐づけを見て、ほかの日用品に付いていれば品目を作らずに 409。
-    // 確保は品目を作った後に行う（作る前に確保すると、まだ無い品目の紐づけは「消えた品目」と同じ扱いで、
-    // その間に別の端末に取られうる）。作った後の確保に負けたら、作った品目を消して 409
-    if (b.jan) {
-      const other = await linkedItem(db, familyId, b.jan)
-      if (other) {
-        return apiError(
-          c,
-          409,
-          'barcode_taken',
-          `このバーコードは「${other.name}」に紐づいています`,
-        )
-      }
-    }
+    // 品目（家にあるものの行と詳細）と JAN の確保を、1つの batch（1つのトランザクション）で書く。
+    // JAN があるときは、確保できたときだけ品目を作る（行の作成をその確保に条件づける）。
+    // 途中で別の要求が割り込めないので、競合に負けても品目・在庫・詳細は1つも残らない
     const now = Date.now()
-    await syncOps(db, familyId, [
-      op(id, 'add', {
-        list: 'home',
-        name: b.name,
-        quantity: b.mode === 'count' ? (b.quantity ?? 0) : null,
-        unit: '個',
-        section: 'household',
-        manual: true,
-        createdAt: now,
-      }),
+    const gate = b.jan
+      ? 'EXISTS (SELECT 1 FROM kondate_item_barcodes WHERE family_id = ? AND jan = ? AND item_id = ?)'
+      : '1 = 1'
+    const gateArgs = b.jan ? [familyId, b.jan, id] : []
+    const results = await db.batch([
+      db
+        .prepare("INSERT OR IGNORE INTO kondate_counters (family_id, k, v) VALUES (?, 'shop', 0)")
+        .bind(familyId),
+      ...(b.jan ? [upsertBarcode(db, familyId, b.jan, id)] : []),
+      db
+        .prepare(
+          `UPDATE kondate_counters SET v = v + 1 WHERE family_id = ? AND k = 'shop' AND ${gate}`,
+        )
+        .bind(familyId, ...gateArgs),
+      db
+        .prepare(
+          `INSERT INTO kondate_shopping_items
+             (family_id, id, list, name, quantity, unit, section, for_recipes, manual, checked,
+              checked_by_member_id, checked_at_ms, created_at_ms, check_clock_ms, fields_clock_ms,
+              deleted_at_ms, seq)
+           SELECT ?, ?, 'home', ?, ?, '個', 'household', '[]', 1, 0, NULL, NULL, ?, ?, ?, NULL,
+                  (SELECT v FROM kondate_counters WHERE family_id = ? AND k = 'shop')
+            WHERE ${gate}`,
+        )
+        .bind(
+          familyId,
+          id,
+          b.name,
+          b.mode === 'count' ? (b.quantity ?? 0) : null,
+          now,
+          now,
+          now,
+          familyId,
+          ...gateArgs,
+        ),
+      db
+        .prepare(
+          `INSERT INTO kondate_item_details
+             (family_id, item_id, mode, level, reorder_point, location, shop_url, version, updated_at)
+           SELECT ?, ?, ?, ?, ?, ?, ?, 1, ?
+            WHERE ${gate}`,
+        )
+        .bind(
+          familyId,
+          id,
+          b.mode,
+          b.mode === 'level' ? (b.level ?? 'enough') : null,
+          b.mode === 'count' ? (b.reorderPoint ?? null) : null,
+          empty(b.location),
+          empty(b.shopUrl),
+          nowSec(),
+          ...gateArgs,
+        ),
     ])
-    await db
-      .prepare(
-        `INSERT INTO kondate_item_details
-           (family_id, item_id, mode, level, reorder_point, location, shop_url, version, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-      )
-      .bind(
-        familyId,
-        id,
-        b.mode,
-        b.mode === 'level' ? (b.level ?? 'enough') : null,
-        b.mode === 'count' ? (b.reorderPoint ?? null) : null,
-        empty(b.location),
-        empty(b.shopUrl),
-        nowSec(),
-      )
-      .run()
-    if (b.jan) {
-      const refused = await link(c, familyId, id, b.jan)
-      if (refused) {
-        await syncOps(db, familyId, [op(id, 'delete', {})])
-        await db
-          .prepare('DELETE FROM kondate_item_details WHERE family_id = ? AND item_id = ?')
-          .bind(familyId, id)
-          .run()
-        return refused
-      }
-    }
+    const created = results[results.length - 2]?.meta.changes
+    if (!created) return barcodeTaken(c, familyId, b.jan ?? '')
     await autoAddLow(db, familyId, [id])
     return c.json({ item: await loadItem(db, familyId, id) }, 201)
   },
