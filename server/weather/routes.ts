@@ -65,21 +65,37 @@ function parse(body: OpenMeteo): Forecast | null {
   }
 }
 
-/** 控えを読む（前の形：日ごとの配列だけ、にも合わせる） */
-function readCache(body: string): Forecast {
-  const v = JSON.parse(body) as Forecast | DayForecast[]
-  return Array.isArray(v) ? { days: v, current: null } : v
+/*
+ * 控えの形：日ごとの配列は `area` の行に、今の天気は `now:<area>` の行に分けて持つ。
+ * 仮公開と本番は同じ D1 を使うので、前の版が読む `area` の行は配列のままにしておく。
+ */
+const nowKey = (area: string) => `now:${area}`
+
+type Row = { at: number; body: string }
+
+function readCurrent(row: Row | null, now: number): CurrentWeather | null {
+  if (!row || now - row.at >= MAX_STALE_SEC) return null
+  return JSON.parse(row.body) as CurrentWeather | null
 }
 
 /** 地域の予報（控えが新しければ控え。外部が失敗したら、24時間までの控え） */
-export async function forecastOf(db: D1Database, area: string, now: number) {
+export async function forecastOf(
+  db: D1Database,
+  area: string,
+  now: number,
+): Promise<Forecast | null> {
   const a = AREAS[area]
   if (!a) return null
-  const cached = await db
-    .prepare('SELECT fetched_at AS at, body FROM weather_cache WHERE area = ?')
-    .bind(area)
-    .first<{ at: number; body: string }>()
-  if (cached && now - cached.at < CACHE_SEC) return readCache(cached.body)
+  const sql = 'SELECT fetched_at AS at, body FROM weather_cache WHERE area = ?'
+  const [cached, cachedNow] = await Promise.all([
+    db.prepare(sql).bind(area).first<Row>(),
+    db.prepare(sql).bind(nowKey(area)).first<Row>(),
+  ])
+  const fromCache = (): Forecast | null =>
+    cached
+      ? { days: JSON.parse(cached.body) as DayForecast[], current: readCurrent(cachedNow, now) }
+      : null
+  if (cached && now - cached.at < CACHE_SEC) return fromCache()
   try {
     const url =
       'https://api.open-meteo.com/v1/forecast' +
@@ -91,17 +107,18 @@ export async function forecastOf(db: D1Database, area: string, now: number) {
     if (!res.ok) throw new Error(`天気の取得が ${res.status}`)
     const forecast = parse((await res.json()) as OpenMeteo)
     if (!forecast) throw new Error('天気の形が違う')
-    await db
-      .prepare(
-        `INSERT INTO weather_cache (area, fetched_at, body) VALUES (?, ?, ?)
-         ON CONFLICT(area) DO UPDATE SET fetched_at = excluded.fetched_at, body = excluded.body`,
-      )
-      .bind(area, now, JSON.stringify(forecast))
-      .run()
+    const upsert = db.prepare(
+      `INSERT INTO weather_cache (area, fetched_at, body) VALUES (?, ?, ?)
+       ON CONFLICT(area) DO UPDATE SET fetched_at = excluded.fetched_at, body = excluded.body`,
+    )
+    await db.batch([
+      upsert.bind(area, now, JSON.stringify(forecast.days)),
+      upsert.bind(nowKey(area), now, JSON.stringify(forecast.current)),
+    ])
     return forecast
   } catch (e) {
     console.warn('天気を取れませんでした', e)
-    if (cached && now - cached.at < MAX_STALE_SEC) return readCache(cached.body)
+    if (cached && now - cached.at < MAX_STALE_SEC) return fromCache()
     return null
   }
 }
