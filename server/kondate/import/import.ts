@@ -184,6 +184,9 @@ export function buildSql(input: ImportInput): string[] {
     out.push(
       `INSERT OR IGNORE INTO kondate_import_rows (import_id, table_name, row_key, action, before_json, after_updated_at) SELECT ${lit(importId)}, 'members', id, 'update', json_object('age', age), ${now} FROM members WHERE id = ${lit(to)} AND family_id = ${lit(f)};`,
       `UPDATE members SET age = ${lit(m.age)}, updated_at = ${now} WHERE id = ${lit(to)} AND family_id = ${lit(f)};`,
+      // 同じ取込の ID で作り直して再開したときも、戻すときの照らし合わせ（反映後の版）を今回の書き込みに合わせる。
+      // 変更前の値（before_json）は最初の1回の物を保つ
+      `UPDATE kondate_import_rows SET after_updated_at = ${now} WHERE import_id = ${lit(importId)} AND table_name = 'members' AND row_key = ${lit(to)};`,
     )
   }
 

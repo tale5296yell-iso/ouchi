@@ -266,4 +266,20 @@ describe('移し替えの台本', () => {
     expect(count(db, 'kondate_ng_foods')).toBe(0)
     expect(count(db, 'kondate_recipes')).toBe(0)
   })
+
+  it('同じ取込の ID で台本を作り直して再開しても、戻すときに取込の前の年齢に戻る', () => {
+    const db = target()
+    db.exec("UPDATE members SET age = 5 WHERE id = 'm-3'")
+    const first = buildSql(inputFor(oldDb()))
+    const at = first.findIndex((x) => x.startsWith('UPDATE members SET age'))
+    run(db, first.slice(0, at + 1))
+    // 時刻を変えて作り直し、最初から流し直す
+    run(db, buildSql(inputFor(oldDb(), { now: NOW + 3600 })))
+    expect(db.prepare("SELECT age FROM members WHERE id = 'm-3'").get()).toEqual({ age: 6 })
+    const rows = db
+      .prepare("SELECT * FROM kondate_import_rows WHERE import_id = 'imp-1'")
+      .all() as Parameters<typeof rollbackSql>[2]
+    run(db, rollbackSql('f1', 'imp-1', rows, NOW + 7200))
+    expect(db.prepare("SELECT age FROM members WHERE id = 'm-3'").get()).toEqual({ age: 5 })
+  })
 })
