@@ -9,6 +9,7 @@ import { car } from './car/routes'
 import type { AppEnv } from './env'
 import { events } from './events/routes'
 import { family } from './family/routes'
+import { kondate } from './kondate/routes'
 import { nowSec } from './lib/crypto'
 import { me } from './me'
 import { dispatchDue, push } from './push/routes'
@@ -33,6 +34,7 @@ app.route('/events', events)
 app.route('/car', car)
 app.route('/assets', assets)
 app.route('/todos', todos)
+app.route('/kondate', kondate)
 app.route('/push', push)
 
 app.notFound((c) => c.json({ error: { code: 'not_found', message: '見つかりません' } }, 404))

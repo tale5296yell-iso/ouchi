@@ -1,4 +1,4 @@
-import { readdirSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 
 import { migratedSqlite } from './test/d1'
@@ -21,6 +21,30 @@ describe('移行', () => {
     expect(new Set(nums).size).toBe(nums.length)
   })
 
+  it('0011 から後の移行は足すだけ（本番の家族のデータが入った後。表・列の削除や書き換えが無い）', () => {
+    const files = readdirSync(dir).filter((f) => f.endsWith('.sql') && f >= '0011')
+    for (const f of files) {
+      const sql = readFileSync(path.join(dir, f), 'utf8')
+        .replace(/--.*$/gm, '')
+        .replace(/'[^']*'/g, "''")
+        .toUpperCase()
+      expect(sql, f).not.toMatch(/\b(DROP|DELETE|UPDATE|RENAME|REPLACE)\b/)
+      for (const m of sql.matchAll(/ALTER\s+TABLE\s+\w+\s+(\w+)/g)) expect(m[1], f).toBe('ADD')
+    }
+  })
+
+  it('こんだての年齢は 0〜17 歳か未登録', () => {
+    const db = migrated()
+    db.exec(`
+      INSERT INTO families VALUES ('f1', 'いその家', 'Asia/Tokyo', 0, 0);
+      INSERT INTO members (id, family_id, role, display_name, color, short_label, created_at, updated_at)
+        VALUES ('m1', 'f1', 'child', 'こ', '#000', 'こ', 0, 0);
+    `)
+    db.exec("UPDATE members SET age = 17 WHERE id = 'm1'")
+    db.exec("UPDATE members SET age = NULL WHERE id = 'm1'")
+    expect(() => db.exec("UPDATE members SET age = 18 WHERE id = 'm1'")).toThrow()
+  })
+
   it('最初の表が作られる', () => {
     const db = migrated()
     const names = db
@@ -37,6 +61,15 @@ describe('移行', () => {
       'events',
       'families',
       'invitations',
+      'kondate_ai_calls',
+      'kondate_counters',
+      'kondate_import_rows',
+      'kondate_imports',
+      'kondate_meal_entries',
+      'kondate_ng_foods',
+      'kondate_recipes',
+      'kondate_settings',
+      'kondate_shopping_items',
       'login_failures',
       'login_handoffs',
       'members',

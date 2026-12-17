@@ -1,12 +1,19 @@
+import { lazy, Suspense } from 'react'
+
 import { Layout } from './app/Layout'
 import { tabFromPath } from './app/tabs'
 import { usePath } from './app/usePath'
 import { SignedOutScreen } from './auth/LoginScreen'
 import { useMe } from './auth/useMe'
-import { HomePage, KondatePage, LifePage, PlaceholderPage } from './pages/Pages'
+import { HomePage, LifePage, PlaceholderPage } from './pages/Pages'
 import { UpdateBanner } from './pwa/UpdateBanner'
 import { SchedulePage } from './schedule/SchedulePage'
 import { TodoPage } from './todo/TodoPage'
+
+// こんだての画面は大きいので、タブを開いたときに読み込む
+const KondateApp = lazy(async () => ({
+  default: (await import('./kondate/KondateApp')).KondateApp,
+}))
 
 export function App() {
   const [path, navigate] = usePath()
@@ -46,7 +53,14 @@ export function App() {
             <PlaceholderPage what="予定と車の予約" />
           ))}
         {tab.id === 'todo' && (me.member ? <TodoPage /> : <PlaceholderPage what="Todo" />)}
-        {tab.id === 'kondate' && <KondatePage />}
+        {tab.id === 'kondate' &&
+          (me.member ? (
+            <Suspense fallback={<p className="text-ink/70">読み込んでいます…</p>}>
+              <KondateApp key={me.member.id} />
+            </Suspense>
+          ) : (
+            <PlaceholderPage what="こんだて" />
+          ))}
         {tab.id === 'life' && <LifePage me={me} onSignedOut={reloadMe} onChanged={reloadMe} />}
       </Layout>
       <UpdateBanner />

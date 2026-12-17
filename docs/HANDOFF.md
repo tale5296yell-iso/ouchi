@@ -162,6 +162,14 @@
 - PR は段階2・3 と同じく、前の PR の上に重ねてよい（下書き → 仕上がったら「レビュー待ち」→ AI の直しを取り込む → 報告）。
 - 新しい段階に入るときは、作業の前にチャットで計画の概要を送る（CLAUDE.md）。K-2 以降も PR ごとに1行の計画を先に送る。
 
+**K-1 の実装で決めたこと（2026-12-17）**：
+- 表は移行 `0011_kondate.sql`（足すだけ。献立・買い物・AI・取込の表も先に作った）。利用開始の印は `kondate_settings.enabled_at`、NG なしの確認は `ng_confirmed_at`、必ず進む版は `version`（レシピの書き込みで進む）。
+- サーバーは drizzle を入れず、おうちと同じ生の SQL にした（テスト用の D1 の代わりが drizzle の呼び方に対応していないため。zod と `@hono/zod-validator` は使う）。API は `server/kondate/`。
+- 画面は `src/kondate/` に旧 kondate-ui の `src/` を写し、読み込み先を `@/kondate/` に直した（shadcn/ui の部品・react-query・react-router〈このタブの中だけ、基準 `/kondate`〉・sonner）。色は `src/index.css` の末尾（主の色はこんだてのタブの色）。mock のアダプタ・Dexie は持ち込んでいない。
+- 新しいレシピは `/kondate/recipes/new`（編集の画面を流用）。取り込み（文字・写真）は K-4。「献立に追加」は K-2。
+- 献立の書き込みの判定 `mealBlockReason`（NG 未確認・アレルギー）は `server/kondate/repo.ts` に用意した（K-2 で使う）。
+- 手元の `wrangler dev` は、入口のファイルが定数 `DAILY_CRON` も書き出しているために立ち上がらない（前からの問題。仮公開・本番は動く）。
+
 **このセッションで分かったこと（こんだての調査の要点）**：
 - 規模：画面 約1.7万行、サーバー 約3,300行。drizzle・zod・react-query・react-router・Dexie・dnd-kit・radix-ui・sonner を使う。本番の D1 は約 184KB。
 - ログインは合言葉1つ・家族1つ（表に家族の ID が無い）・アカウント無し。AI は Anthropic（`claude-opus-5-5`）でレシピの読み取りと「AI に頼む」、月の上限を予約してから呼ぶ。
