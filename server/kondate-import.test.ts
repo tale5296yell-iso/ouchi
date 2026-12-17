@@ -249,4 +249,21 @@ describe('移し替えの台本', () => {
       v: 9,
     })
   })
+
+  it('行を足した直後に止まっても、同じ取込の ID でやり直せば、戻すときにその行も消える', () => {
+    const input = inputFor(oldDb())
+    const db = target()
+    const sql = buildSql(input)
+    const at = sql.findIndex((x) => x.startsWith('INSERT OR IGNORE INTO kondate_ng_foods'))
+    expect(at).toBeGreaterThan(0)
+    // NG 食材の行を足した所で止まる
+    run(db, sql.slice(0, at + 1))
+    run(db, sql)
+    const rows = db
+      .prepare("SELECT * FROM kondate_import_rows WHERE import_id = 'imp-1'")
+      .all() as Parameters<typeof rollbackSql>[2]
+    run(db, rollbackSql('f1', 'imp-1', rows, NOW + 10))
+    expect(count(db, 'kondate_ng_foods')).toBe(0)
+    expect(count(db, 'kondate_recipes')).toBe(0)
+  })
 })
