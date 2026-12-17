@@ -12,6 +12,7 @@ import { family } from './family/routes'
 import { nowSec } from './lib/crypto'
 import { me } from './me'
 import { dispatchDue, push } from './push/routes'
+import { todos } from './todos/routes'
 
 /*
  * おうちの API（/api/*）。画面のファイルは wrangler.jsonc の assets が Worker を通さずに配る。
@@ -31,6 +32,7 @@ app.route('/family', family)
 app.route('/events', events)
 app.route('/car', car)
 app.route('/assets', assets)
+app.route('/todos', todos)
 app.route('/push', push)
 
 app.notFound((c) => c.json({ error: { code: 'not_found', message: '見つかりません' } }, 404))

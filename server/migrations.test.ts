@@ -43,6 +43,9 @@ describe('移行', () => {
       'notification_jobs',
       'oauth_states',
       'sessions',
+      'todo_completions',
+      'todo_items',
+      'todos',
       'users',
     ])
   })
