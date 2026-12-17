@@ -2,7 +2,17 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { withFavorite } from '@/kondate/lib/recipeTags'
 import { ApiError } from './client'
-import type { HomeData, MealChange, NgFood, RecipeInput, RecipeWithNg, WeekPlan } from './schema'
+import type {
+  AiUsage,
+  Budget,
+  HomeData,
+  MealChange,
+  Member,
+  NgFood,
+  RecipeInput,
+  RecipeWithNg,
+  WeekPlan,
+} from './schema'
 
 /*
  * こんだての画面から使う API（/api/kondate/*）。ログインはおうちの Cookie。
@@ -39,9 +49,24 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 export type KondateStatus = { enabled: boolean; ngConfirmed: boolean }
 export type KondateHousehold = {
+  /** 家族（おうちの members。こんだてで変えられるのは子どもの年齢だけ） */
+  members: Member[]
   ngFoods: NgFood[]
   noNgFoodsConfirmed: boolean
+  budget: Budget
+  onboarded: boolean
+  /** 設定・NG・材料の版。保存のときに送り、ほかの端末で変わっていたら 409 */
+  version: number
   memberCount: number
+}
+
+export type HouseholdSave = {
+  version: number
+  budget: Budget
+  noNgFoodsConfirmed: boolean
+  ngFoods: NgFood[]
+  ages: Record<string, number | null>
+  onboard?: boolean
 }
 
 export const queryKeys = {
@@ -92,6 +117,25 @@ export function useHousehold() {
   return useQuery({
     queryKey: queryKeys.household,
     queryFn: () => request<KondateHousehold>('GET', '/household'),
+  })
+}
+
+export function useSaveHousehold() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: HouseholdSave) => request<KondateHousehold>('PUT', '/household', body),
+    onSuccess: (saved) => {
+      qc.setQueryData(queryKeys.household, saved)
+      // NG が変わると、レシピ・献立・ホームの警告も変わる
+      qc.invalidateQueries({ queryKey: ['kondate'] })
+    },
+  })
+}
+
+export function useAiUsage() {
+  return useQuery({
+    queryKey: ['kondate', 'ai-usage'],
+    queryFn: () => request<AiUsage>('GET', '/ai/usage'),
   })
 }
 

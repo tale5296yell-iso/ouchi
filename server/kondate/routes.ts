@@ -8,6 +8,7 @@ import { withFavorite } from '@/kondate/lib/recipeTags'
 import { requireMember, requireUser } from '../auth/require'
 import type { AppEnv } from '../env'
 import { nowSec } from '../lib/crypto'
+import { household } from './household'
 import { plan } from './plan'
 import { bumpVersion, loadNgFoods, loadRecipe, loadRecipes, loadSettings, withNg } from './repo'
 
@@ -54,25 +55,7 @@ const requireOpen = createMiddleware<AppEnv>(async (c, next) => {
 })
 kondate.use('*', requireOpen)
 kondate.route('/', plan)
-
-/** 家族の設定のうち、K-1 の画面で使う物（NG 食材と人数）。編集は K-3 */
-kondate.get('/household', async (c) => {
-  const { familyId } = c.get('me')
-  const db = c.env.DB
-  const [s, ngFoods, n] = await Promise.all([
-    loadSettings(db, familyId),
-    loadNgFoods(db, familyId),
-    db
-      .prepare('SELECT COUNT(*) AS n FROM members WHERE family_id = ? AND deleted_at IS NULL')
-      .bind(familyId)
-      .first<{ n: number }>(),
-  ])
-  return c.json({
-    ngFoods,
-    noNgFoodsConfirmed: Boolean(s?.ngConfirmedAt),
-    memberCount: n?.n ?? 1,
-  })
-})
+kondate.route('/', household)
 
 const MAX_RECIPES = 2000
 

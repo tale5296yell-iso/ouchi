@@ -16,7 +16,8 @@ export const MemberSchema = z.object({
   kind: z.enum(['adult', 'child']),
   /** 子どものときだけ。取り分けの提案に使う */
   age: z.number().int().min(0).max(17).nullable(),
-  color: MemberColorSchema,
+  /** おうちの members の色（#rrggbb） */
+  color: z.string(),
 })
 export type Member = z.infer<typeof MemberSchema>
 

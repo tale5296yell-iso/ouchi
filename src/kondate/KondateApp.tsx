@@ -1,15 +1,17 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { Settings } from 'lucide-react'
 import { useState } from 'react'
 import { BrowserRouter, Navigate, NavLink, Route, Routes } from 'react-router'
 
 import { KONDATE_URL } from '@/home/HomeToday'
-import { useKondateStatus } from '@/kondate/api'
+import { useHousehold, useKondateStatus } from '@/kondate/api'
 import { Skeleton } from '@/kondate/components/ui/skeleton'
 import { Toaster } from '@/kondate/components/ui/sonner'
 import { PlanPage } from '@/kondate/features/plan/PlanPage'
 import { RecipeDetailPage } from '@/kondate/features/recipes/RecipeDetailPage'
 import { RecipeEditPage, RecipeNewPage } from '@/kondate/features/recipes/RecipeEditPage'
 import { RecipesPage } from '@/kondate/features/recipes/RecipesPage'
+import { SettingsPage } from '@/kondate/features/settings/SettingsPage'
 import { cn } from '@/kondate/lib/utils'
 
 /*
@@ -67,6 +69,28 @@ function Gate() {
     )
   }
   if (!status.data.enabled) return <ClosedNotice />
+  return <Opened />
+}
+
+/** 利用開始の後。初回設定がまだなら、先に初回設定（NG 食材を決める） */
+function Opened() {
+  const household = useHousehold()
+  if (household.isPending) return <Skeleton className="h-28" />
+  if (household.isError) {
+    return (
+      <section role="alert" className="flex flex-col gap-3 rounded-2xl bg-white p-4 shadow-sm">
+        <p>{household.error.message}</p>
+        <button
+          type="button"
+          onClick={() => household.refetch()}
+          className="min-h-11 self-start rounded-xl border border-ink/20 px-4 font-bold"
+        >
+          もう一度
+        </button>
+      </section>
+    )
+  }
+  if (!household.data.onboarded) return <SettingsPage onboarding />
   return (
     <BrowserRouter basename="/kondate">
       <SectionNav />
@@ -79,6 +103,7 @@ function Gate() {
         <Route path="plan" element={<PlanPage />} />
         <Route path="shopping" element={<Preparing what="買い物リスト" />} />
         <Route path="chat" element={<Preparing what="AI に頼む" />} />
+        <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/recipes" replace />} />
       </Routes>
     </BrowserRouter>
@@ -106,6 +131,13 @@ function SectionNav() {
           </li>
         ))}
       </ul>
+      <NavLink
+        to="/settings"
+        className="mt-1 flex min-h-11 items-center justify-end gap-1 px-1 text-sm font-bold text-kondate-strong underline"
+      >
+        <Settings aria-hidden className="size-4" />
+        こんだての設定（NG 食材・年齢・予算）
+      </NavLink>
     </nav>
   )
 }

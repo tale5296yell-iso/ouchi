@@ -27,8 +27,15 @@ const oyakodon: RecipeWithNg = {
 }
 
 const household = {
+  members: [
+    { id: 'm1', name: 'いそ', kind: 'adult', age: null, color: '#3a7bd5' },
+    { id: 'm2', name: 'はな', kind: 'adult', age: null, color: '#e0607e' },
+  ],
   ngFoods: [{ id: 'n1', name: '卵', severity: 'allergy' }],
   noNgFoodsConfirmed: false,
+  budget: 'normal',
+  onboarded: true,
+  version: 3,
   memberCount: 2,
 }
 
@@ -57,6 +64,7 @@ describe('こんだてのタブ', () => {
     const user = userEvent.setup()
     route({
       'GET /api/kondate/status': () => Response.json({ enabled: true, ngConfirmed: false }),
+      'GET /api/kondate/household': () => Response.json(household),
       'GET /api/kondate/recipes': () => Response.json([oyakodon]),
     })
     open('/kondate')
@@ -127,10 +135,34 @@ describe('こんだてのタブ', () => {
     }
     route({
       'GET /api/kondate/status': () => Response.json({ enabled: true, ngConfirmed: true }),
+      'GET /api/kondate/household': () => Response.json(household),
       [`GET /api/kondate/weeks/${monday}`]: () => Response.json({ weekStart: monday, days }),
     })
     open('/kondate/plan')
     render(<KondateApp />)
     expect((await screen.findAllByText('親子丼')).length).toBeGreaterThan(0)
+  })
+
+  it('初回設定がまだなら、先に NG 食材を決め、「はじめる」で版つきで保存する', async () => {
+    const user = userEvent.setup()
+    const calls = route({
+      'GET /api/kondate/status': () => Response.json({ enabled: true, ngConfirmed: false }),
+      'GET /api/kondate/household': () =>
+        Response.json({ ...household, ngFoods: [], onboarded: false }),
+      'PUT /api/kondate/household': () => Response.json({ ...household, ngFoods: [] }),
+      'GET /api/kondate/recipes': () => Response.json([]),
+    })
+    open('/kondate')
+    render(<KondateApp />)
+    expect(await screen.findByRole('heading', { name: 'こんだてをはじめる' })).toBeInTheDocument()
+    const start = screen.getByRole('button', { name: /はじめる/ })
+    expect(start).toBeDisabled()
+    await user.click(screen.getByLabelText(/ありません/))
+    await user.click(start)
+    expect(calls.find((c) => c.key === 'PUT /api/kondate/household')?.body).toMatchObject({
+      version: 3,
+      noNgFoodsConfirmed: true,
+      onboard: true,
+    })
   })
 })
