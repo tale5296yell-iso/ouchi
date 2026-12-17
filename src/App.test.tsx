@@ -108,7 +108,7 @@ describe('タブ', () => {
     }
     await user.click(within(nav).getByRole('link', { name: 'Todo' }))
     expect(window.location.pathname).toBe('/todo')
-    expect(screen.getByRole('heading', { level: 1, name: 'Todo' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'やること' })).toBeInTheDocument()
     expect(within(nav).getByRole('link', { name: 'Todo' })).toHaveAttribute('aria-current', 'page')
   })
 
