@@ -280,7 +280,11 @@ input[type="radio"] {
 }
 
 /* こんだての画面のカード（shadcn の bg-card）も、おうちのカードの見た目にそろえる（段階U の U-6） */
-.kondate-root :is(.rounded-xl, .rounded-2xl, .rounded-lg).bg-card.border {
+/* 警告などの色付きの枠（border-destructive など）は、そのまま残す */
+.kondate-root
+  :is(.rounded-xl, .rounded-2xl, .rounded-lg).bg-card.border:not([class*="border-destructive"]):not(
+    [class*="border-caution"]
+  ):not([class*="border-primary"]):not([class*="border-success"]) {
   border-color: #eae6dc;
   border-radius: 1.125rem;
   box-shadow:

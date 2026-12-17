@@ -248,4 +248,41 @@ describe('こんだての最初の画面（段階U の U-6）', () => {
     await user.click(screen.getByRole('button', { name: /あと3品/ }))
     expect(window.location.pathname).toBe('/kondate/shopping')
   })
+
+  it('アレルギーに当たる料理があれば、今日の画面でも警告を出す', async () => {
+    route({
+      'GET /api/kondate/status': () => Response.json({ enabled: true, ngConfirmed: true }),
+      'GET /api/kondate/household': () => Response.json(household),
+      'GET /api/kondate/home': () =>
+        Response.json({
+          date: '2026-12-19',
+          weekPlannedCount: 1,
+          meals: [
+            { slot: 'lunch', dishes: [] },
+            {
+              slot: 'dinner',
+              dishes: [
+                {
+                  position: 0,
+                  entry: {
+                    date: '2026-12-19',
+                    slot: 'dinner',
+                    position: 0,
+                    recipeId: 'r-1',
+                    freeText: null,
+                  },
+                  recipe: oyakodon,
+                  ngMatches: [
+                    { ngFoodId: 'n', ngName: '卵', severity: 'allergy', ingredientName: '卵' },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+    })
+    open('/kondate')
+    render(<KondateApp scope={SCOPE} />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('アレルギーに当たる食材があります')
+  })
 })
