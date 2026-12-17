@@ -41,7 +41,7 @@ export function HomeHero() {
     tick,
   )
   const carsFresh = useFresh<{ reservations: CarView[] }>(
-    `/car?from=${from}&to=${from + DAY}`,
+    `/car?from=${from}&to=${from + 2 * DAY}`,
     tick,
   )
   const conflictsFresh = useFresh<{ conflicts: CarConflict[] }>('/car/conflicts', tick)
@@ -126,41 +126,48 @@ export function HomeHero() {
         </span>
       </div>
 
-      <div className="relative mt-4 min-h-[11.5rem]">
+      {/* 舞台：左に主役、右下に家と車（下端を丘に接地させる。文字を拡大して舞台が伸びても浮かない） */}
+      <div className="relative mt-3 flex min-h-[10.5rem] items-end">
+        <span aria-hidden className={`hero-mound ${night ? 'is-night' : ''}`} />
         <div
           aria-hidden={broken[state] ? true : undefined}
-          className="-right-[7%] absolute top-0 -z-10 aspect-[3/2] w-[58%]"
+          className="-right-[8%] absolute bottom-[-0.35rem] z-0 aspect-[3/2] w-[62%]"
         >
           {!broken[state] && (
             <img
               key={state}
               src={`/api/assets/home-image?state=${state}`}
-              alt={state === 'away' ? '家の絵（車は出かけています）' : '家の絵（車は家にあります）'}
-              className={`size-full object-contain drop-shadow-[0_6px_5px_#45432c26] ${night ? 'brightness-[0.86]' : ''}`}
+              alt={state === 'away' ? '家の絵（車の予約中）' : '家と車の絵'}
+              className={`size-full object-contain object-bottom drop-shadow-[0_6px_5px_#45432c26] ${night ? 'brightness-[0.86]' : ''}`}
               onError={() => setBroken((b) => ({ ...b, [state]: true }))}
             />
           )}
         </div>
-        <div className="relative z-10 flex max-w-[54%] flex-col gap-1">
+        <div className="relative z-10 flex max-w-[56%] flex-col gap-1 self-start pb-1">
           <h1 id="home-hero-title" className={`font-semibold text-[0.875rem] ${sub}`}>
             <span className="sr-only">ホーム　</span>
             {date}
           </h1>
           <p
             aria-live="polite"
-            className={`mt-2 font-bold font-heading text-[clamp(1.2rem,5.4vw,1.5rem)] leading-[1.35] ${
+            className={`hero-head mt-2 font-bold font-heading ${
               hero.tone === 'warn' ? (night ? 'text-[#ffd2b8]' : 'text-[#9a3b16]') : ''
             }`}
           >
-            <span className="block">{hero.before}</span>
+            {hero.lines.map((l) => (
+              <span key={l} className="hero-line">
+                {l}
+              </span>
+            ))}
             {hero.big && (
-              <span className="mt-1 block whitespace-nowrap">
+              <span className="hero-line hero-line-big mt-0.5">
                 {hero.lead && <>{hero.lead} </>}
                 <b className="hero-num">{hero.big}</b>
                 {hero.after && <> {hero.after}</>}
               </span>
             )}
           </p>
+          {hero.by && <p className={`font-semibold text-[0.875rem] ${sub}`}>{hero.by}</p>}
           {hero.note && <p className={`font-semibold text-[0.8125rem] ${sub}`}>{hero.note}</p>}
         </div>
       </div>

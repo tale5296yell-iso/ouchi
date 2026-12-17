@@ -46,6 +46,21 @@ export const SCENES = [
     env: { SHOTS_TIME: '13:10', SHOTS_TEXT: '1.3' },
   },
   {
+    id: '1410-next-w320',
+    label: '14:10 連続する予約・幅320px',
+    env: { SHOTS_TIME: '14:10', SHOTS_SCENE: 'next-car', SHOTS_WIDTH: '320' },
+  },
+  {
+    id: '1410-next-text',
+    label: '14:10 連続する予約・文字の拡大（1.3倍）',
+    env: { SHOTS_TIME: '14:10', SHOTS_SCENE: 'next-car', SHOTS_TEXT: '1.3' },
+  },
+  {
+    id: '1410-next-w320-text',
+    label: '14:10 連続する予約・幅320px・文字1.3倍',
+    env: { SHOTS_TIME: '14:10', SHOTS_SCENE: 'next-car', SHOTS_WIDTH: '320', SHOTS_TEXT: '1.3' },
+  },
+  {
     id: '2010-reduced',
     label: '20:10 動きを減らす設定',
     env: { SHOTS_TIME: '20:10', SHOTS_REDUCED: '1' },

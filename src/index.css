@@ -327,11 +327,40 @@ input[type="radio"] {
   box-shadow: 0 6px 14px #385d4312;
   backdrop-filter: blur(6px);
 }
+.hero-head {
+  font-size: clamp(1.25rem, 5.6vw, 1.5rem);
+  line-height: 1.38;
+}
+/* 主役の1行。行の途中で改行しない（詰まったときだけ折る） */
+.hero-line {
+  display: block;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+/* 大きな数字の行（「15:30 まで」「あと 20 分」）は折らない。文字を拡大すると舞台が伸びて家が下がるので、右へはみ出しても家と重ならない */
+.hero-line-big {
+  white-space: nowrap;
+}
+/* 大きな数字：system-ui の 550〜560。幅390pxで40〜44px、320pxで36〜40px（rem なので文字の拡大にも合わせる） */
 .hero-num {
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-weight: 560;
-  font-size: 2.6em;
+  font-weight: 555;
+  font-size: clamp(2.25rem, 11.2vw, 2.75rem);
   line-height: 1.05;
-  letter-spacing: -0.045em;
+  letter-spacing: -0.04em;
   font-variant-numeric: tabular-nums;
+}
+/* 家の下の丘（家の絵の下端をここに接地させる） */
+.hero-mound {
+  position: absolute;
+  z-index: -1;
+  right: -18%;
+  bottom: -1.6rem;
+  width: 82%;
+  height: 3.6rem;
+  border-radius: 50%;
+  background: #c4dcb9;
+}
+.hero-mound.is-night {
+  background: #2a4b4e;
 }

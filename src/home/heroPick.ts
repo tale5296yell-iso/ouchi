@@ -32,14 +32,19 @@ export type HeroInput = {
   nameOf: (memberId: string | null) => string
 }
 
-/** 主役の文。1行目に before、2行目に lead big after（大きな数字の行。折り返さない） */
+/**
+ * 主役の文。lines を1行ずつ出し（行の途中で改行させない）、big があれば次の行に lead big after を大きな数字で、
+ * 最後に by（予約者）を出す。見本の「車の予約まで／あと 20 分／予約者 ママ」の3段
+ */
 export type Hero = {
   kind: '1a' | '1b' | '2' | '3' | '6' | 'checking' | 'error'
-  before: string
+  lines: string[]
   /** 大きな数字の前の短い言葉（「あと」など） */
   lead?: string
   big?: string
   after?: string
+  /** 予約者（「予約者 ママ」「予約者 自分」） */
+  by?: string
   /** 主役の下の小さな1行 */
   note?: string
   /** 補足カード（事実があるときだけ） */
@@ -52,7 +57,8 @@ export type Hero = {
 
 export const SOON_SEC = 60 * 60
 
-const range = (r: HeroCar) => `${hhmm(r.startAt)}–${hhmm(r.endAt)}`
+/** 日本時間の日付の番号（日付が変わったかを見る） */
+const jstDay = (sec: number) => Math.floor((sec + 9 * 3600) / 86400)
 
 export function pickHero(input: HeroInput): Hero {
   const { now, car, nameOf } = input
@@ -63,6 +69,14 @@ export function pickHero(input: HeroInput): Hero {
   const next = future[0]
   const away = Boolean(current)
   const who = (r: HeroCar) => (r.mine ? '自分' : nameOf(r.reservedBy) || '家族')
+  /** 今日でない時刻には「明日」を添える（深夜0時をまたぐ予約） */
+  const at = (sec: number) =>
+    jstDay(sec) === jstDay(now)
+      ? hhmm(sec)
+      : jstDay(sec) === jstDay(now) + 1
+        ? `明日 ${hhmm(sec)}`
+        : hhmm(sec)
+  const range = (r: HeroCar) => `${at(r.startAt)}–${hhmm(r.endAt)}`
   const nextFact = (r: HeroCar | undefined) =>
     r ? { label: '次の車の予約', value: `${range(r)}　${who(r)}` } : undefined
 
@@ -70,7 +84,7 @@ export function pickHero(input: HeroInput): Hero {
   if (input.conflicts && input.conflicts > 0) {
     return {
       kind: '1a',
-      before: '車の予約の重なり',
+      lines: ['車の予約が', '重なって', 'います'],
       big: String(input.conflicts),
       after: '件',
       note: '予定のタブで、回ごとに決めてください',
@@ -82,7 +96,7 @@ export function pickHero(input: HeroInput): Hero {
   if (input.allergy) {
     return {
       kind: '1b',
-      before: 'アレルギーに注意の料理があります',
+      lines: ['アレルギーに', '注意の料理が', 'あります'],
       note: '今日のこんだてを確かめてください',
       away,
       tone: 'warn',
@@ -90,20 +104,26 @@ export function pickHero(input: HeroInput): Hero {
   }
   // 2 予約中（取得中・失敗でも、10分以内の控えの「今の予約」は出してよい）
   if (current) {
+    // 続けて始まる予約（深夜0時をまたいでも、終わりの時刻と始まりが同じなら続き）
     const following = future.find((r) => r.startAt === current.endAt)
     const support =
       car.kind !== 'ok'
         ? undefined
         : following
-          ? { label: `${hhmm(following.startAt)} から次の予約`, value: who(following) }
+          ? { label: '次の予約', value: `${at(following.startAt)}から　${who(following)}` }
           : next
             ? nextFact(next)
-            : { label: 'このあと', value: '今日の予約はありません' }
+            : {
+                label: 'この予約のあと',
+                value:
+                  jstDay(current.endAt) === jstDay(now) ? '今日は次の予約なし' : '次の予約なし',
+              }
     return {
       kind: '2',
-      before: current.mine ? '予約は' : `${who(current)}の車の予約は`,
-      big: hhmm(current.endAt),
+      lines: ['車の予約は'],
+      big: at(current.endAt),
       after: 'まで',
+      by: `予約者 ${who(current)}`,
       support,
       note: car.kind === 'ok' ? undefined : '最新の予約を確かめています',
       away,
@@ -111,12 +131,12 @@ export function pickHero(input: HeroInput): Hero {
     }
   }
   if (car.kind === 'checking') {
-    return { kind: 'checking', before: '車の状況を確かめています', away, tone: 'normal' }
+    return { kind: 'checking', lines: ['車の状況を', '確かめて', 'います'], away, tone: 'normal' }
   }
   if (car.kind === 'error') {
     return {
       kind: 'error',
-      before: '車の状況を確かめられません',
+      lines: ['車の状況を', '確かめ', 'られません'],
       note: car.lastAt ? `最後の確認 ${hhmm(Math.floor(car.lastAt / 1000))}` : undefined,
       away,
       tone: 'normal',
@@ -127,10 +147,11 @@ export function pickHero(input: HeroInput): Hero {
     const min = Math.max(1, Math.ceil((next.startAt - now) / 60))
     return {
       kind: '3',
-      before: `${next.mine ? '自分' : who(next)}の車の予約まで`,
+      lines: ['車の予約まで'],
       lead: 'あと',
       big: String(min),
       after: '分',
+      by: `予約者 ${who(next)}`,
       support: nextFact(next),
       away,
       tone: 'normal',
@@ -138,11 +159,19 @@ export function pickHero(input: HeroInput): Hero {
   }
   // 6 通常時
   if (next) {
-    return { kind: '6', before: '車は空いています', support: nextFact(next), away, tone: 'normal' }
+    return {
+      kind: '6',
+      lines: ['車は', '空いています'],
+      support: nextFact(next),
+      away,
+      tone: 'normal',
+    }
   }
   return {
     kind: '6',
-    before: list.length > 0 ? 'このあと車の予約はありません' : '今日は車の予約はありません',
+    lines: list.some((r) => jstDay(r.startAt) === jstDay(now))
+      ? ['このあと', '車の予約は', 'ありません']
+      : ['今日は', '車の予約は', 'ありません'],
     away,
     tone: 'normal',
   }

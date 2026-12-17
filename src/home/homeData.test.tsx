@@ -81,7 +81,7 @@ describe('ホームの上部の取り直し', () => {
       'GET /api/car': () => Response.json({ error: { message: 'x' } }, { status: 500 }),
     })
     render(<HomeHero />)
-    expect(await screen.findByText(/車の状況を確かめられません/)).toBeInTheDocument()
+    expect(await screen.findByText('られません')).toBeInTheDocument()
     expect(screen.queryByText(/空いています/)).not.toBeInTheDocument()
     expect(screen.queryByText(/予約はありません/)).not.toBeInTheDocument()
   })
@@ -94,7 +94,7 @@ describe('ホームの上部の取り直し', () => {
       'GET /api/car': () => Response.json({ reservations }),
     })
     render(<HomeHero />)
-    expect(await screen.findByText('今日は車の予約はありません')).toBeInTheDocument()
+    expect(await screen.findByText('ありません')).toBeInTheDocument()
     const t = Math.floor(Date.now() / 1000)
     reservations = [
       {
@@ -107,7 +107,7 @@ describe('ホームの上部の取り直し', () => {
       },
     ]
     fireEvent(document, new Event('visibilitychange'))
-    expect(await screen.findByText(/の車の予約は/)).toBeInTheDocument()
+    expect(await screen.findByText('車の予約は')).toBeInTheDocument()
     expect(calls.filter((c) => c.key.startsWith('GET /api/car?')).length).toBe(2)
   })
 })
