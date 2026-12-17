@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 @import "@fontsource/zen-maru-gothic/700.css";
 
 /* 配色は docs/design/README.md の「配色の決定事項｜Ver.3.1」 */
@@ -90,5 +91,85 @@ h3 {
 @media (prefers-reduced-motion: reduce) {
   .todo-pop {
     animation: none;
+  }
+}
+
+/*
+ * こんだての画面（src/kondate/。旧 kondate-ui の shadcn/ui の部品）の色。おうちの配色に寄せて、主の色はこんだてのタブの色。
+ * ダイアログ・シート・トーストは body の直下に出るので、:root に置く。おうちの画面はこの名前の色を使っていない。
+ * 角丸と本文の大きさはおうちのまま（こんだての値に変えると、おうちの画面が変わるため）。
+ */
+:root {
+  --background: #fcfaf5;
+  --foreground: #1d3932;
+  --card: #ffffff;
+  --card-foreground: #1d3932;
+  --popover: #ffffff;
+  --popover-foreground: #1d3932;
+  --primary: #885510;
+  --primary-foreground: #ffffff;
+  --secondary: #f6efe3;
+  --secondary-foreground: #1d3932;
+  --muted: #f6efe3;
+  --muted-foreground: #5d6460;
+  --accent: #f8efe1;
+  --accent-foreground: #1d3932;
+  --success: #4e6b46;
+  --success-foreground: #ffffff;
+  --success-soft: #e6efe2;
+  --destructive: #b3261e;
+  --destructive-foreground: #ffffff;
+  --destructive-soft: #fbe9e7;
+  --caution: #f8ebcf;
+  --caution-foreground: #6b4a00;
+  --border: #e8dfd2;
+  --input: #8c8174;
+  --ring: #885510;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-success-soft: var(--success-soft);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-caution: var(--caution);
+  --color-caution-foreground: var(--caution-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --spacing-tap: 3rem;
+}
+
+@layer base {
+  /* 色を書いていない枠線は、こんだての区切り線の色（おうちの画面は枠線に必ず色を書いている） */
+  *,
+  ::before,
+  ::after {
+    border-color: var(--color-border);
+  }
+  /* iOS の自動ズームを防ぐため、こんだての入力欄は 16px 以上 */
+  .kondate-root input,
+  .kondate-root textarea,
+  .kondate-root select {
+    font-size: max(1rem, 16px);
+  }
+  .kondate-root fieldset {
+    min-width: 0;
   }
 }
