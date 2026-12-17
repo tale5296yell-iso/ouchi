@@ -2,6 +2,7 @@ import { zValidator } from '@hono/zod-validator'
 import { type Context, Hono } from 'hono'
 import { z } from 'zod'
 
+import { isValidJan } from '@/items/jan'
 import type { ShoppingOp } from '@/kondate/api/schema'
 import type { AppEnv } from '../env'
 import { nowSec } from '../lib/crypto'
@@ -190,7 +191,69 @@ items.get('/items/:id', async (c) => {
   )
     .bind(familyId, item.id)
     .all<Purchase>()
-  return c.json({ item, purchases: results })
+  const barcodes = await c.env.DB.prepare(
+    'SELECT jan FROM kondate_item_barcodes WHERE family_id = ? AND item_id = ? ORDER BY created_at',
+  )
+    .bind(familyId, item.id)
+    .all<{ jan: string }>()
+  return c.json({ item, purchases: results, barcodes: barcodes.results.map((b) => b.jan) })
+})
+
+/*
+ * バーコード（5-3）。1つの JAN は家族の中で1つの日用品。読み取りは品目を開く・紐づけるだけで、在庫は変えない
+ */
+const Jan = z.string().refine(isValidJan, 'バーコードの数字を確かめてください')
+
+/** その JAN が紐づいている、今もある日用品 */
+async function linkedItem(db: D1Database, familyId: string, jan: string) {
+  const r = await db
+    .prepare('SELECT item_id AS itemId FROM kondate_item_barcodes WHERE family_id = ? AND jan = ?')
+    .bind(familyId, jan)
+    .first<{ itemId: string }>()
+  return r ? loadItem(db, familyId, r.itemId) : null
+}
+
+/** 紐づける。ほかの今もある日用品に紐づいていれば断る（消えた品目の紐づけは付け替える） */
+async function link(c: C, familyId: string, itemId: string, jan: string) {
+  const db = c.env.DB
+  const other = await linkedItem(db, familyId, jan)
+  if (other && other.id !== itemId) {
+    return apiError(c, 409, 'barcode_taken', `このバーコードは「${other.name}」に紐づいています`)
+  }
+  await db
+    .prepare(
+      `INSERT INTO kondate_item_barcodes (family_id, jan, item_id, created_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (family_id, jan) DO UPDATE SET item_id = excluded.item_id, created_at = excluded.created_at`,
+    )
+    .bind(familyId, jan, itemId, nowSec())
+    .run()
+  return null
+}
+
+items.get('/items/barcode/:jan', async (c) => {
+  const jan = c.req.param('jan')
+  if (!isValidJan(jan)) return apiError(c, 400, 'bad_request', 'バーコードの数字を確かめてください')
+  const item = await linkedItem(c.env.DB, c.get('me').familyId, jan)
+  if (!item) return apiError(c, 404, 'unknown_barcode', 'まだ登録されていない商品です')
+  return c.json({ item })
+})
+
+items.post('/items/:id/barcodes', validJson(z.object({ jan: Jan })), async (c) => {
+  const { familyId } = c.get('me')
+  const id = c.req.param('id')
+  if (!(await loadItem(c.env.DB, familyId, id))) return notFound(c)
+  const refused = await link(c, familyId, id, c.req.valid('json').jan)
+  if (refused) return refused
+  return c.json({ ok: true })
+})
+
+items.delete('/items/:id/barcodes/:jan', async (c) => {
+  await c.env.DB.prepare(
+    'DELETE FROM kondate_item_barcodes WHERE family_id = ? AND item_id = ? AND jan = ?',
+  )
+    .bind(c.get('me').familyId, c.req.param('id'), c.req.param('jan'))
+    .run()
+  return c.json({ ok: true })
 })
 
 /** 「在庫を確かめてください」を、確かめたとして消す */
@@ -226,12 +289,25 @@ items.post(
       reorderPoint: Count.nullable().optional(),
       location: Text.optional(),
       shopUrl: Url.optional(),
+      /** バーコードから作るとき（5-3） */
+      jan: Jan.optional(),
     }),
   ),
   async (c) => {
     const db = c.env.DB
     const { familyId } = c.get('me')
     const b = c.req.valid('json')
+    if (b.jan) {
+      const other = await linkedItem(db, familyId, b.jan)
+      if (other) {
+        return apiError(
+          c,
+          409,
+          'barcode_taken',
+          `このバーコードは「${other.name}」に紐づいています`,
+        )
+      }
+    }
     const id = crypto.randomUUID()
     const now = Date.now()
     await syncOps(db, familyId, [
@@ -262,6 +338,7 @@ items.post(
         nowSec(),
       )
       .run()
+    if (b.jan) await link(c, familyId, id, b.jan)
     await autoAddLow(db, familyId, [id])
     return c.json({ item: await loadItem(db, familyId, id) }, 201)
   },

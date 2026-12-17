@@ -1,9 +1,10 @@
-import { ChevronLeft, ExternalLink, Minus, Plus, ShoppingCart } from 'lucide-react'
+import { ChevronLeft, ExternalLink, Minus, Plus, ScanBarcode, ShoppingCart } from 'lucide-react'
 import { type FormEvent, useCallback, useEffect, useId, useState } from 'react'
 
 import { Photos } from '@/attach/Photos'
 import { ApiError, api } from '@/lib/api'
 import { Button, Card, Note, Row, Section, SectionAction } from '@/ui/ui'
+import { Scanner } from './Scanner'
 import {
   type ItemLevel,
   type ItemMode,
@@ -44,6 +45,35 @@ function ItemList({ onNavigate }: { onNavigate: Nav }) {
   const [items, setItems] = useState<StockItem[] | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
+  /** バーコード：読んでいる／登録されていない JAN（新しく作る・今ある日用品に紐づける） */
+  const [scan, setScan] = useState<null | 'scanning' | { jan: string; linking: boolean }>(null)
+
+  const onCode = useCallback(
+    async (jan: string) => {
+      try {
+        const r = await api<{ item: StockItem }>(`/kondate/items/barcode/${jan}`)
+        setScan(null)
+        onNavigate(`/life/items/${encodeURIComponent(r.item.id)}`)
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) setScan({ jan, linking: false })
+        else {
+          setScan(null)
+          setMessage((e as Error).message)
+        }
+      }
+    },
+    [onNavigate],
+  )
+
+  async function linkTo(item: StockItem, jan: string) {
+    try {
+      await api(`/kondate/items/${item.id}/barcodes`, { method: 'POST', body: { jan } })
+      setScan(null)
+      onNavigate(`/life/items/${encodeURIComponent(item.id)}`)
+    } catch (e) {
+      setMessage((e as Error).message)
+    }
+  }
 
   const load = useCallback(async () => {
     try {
@@ -65,11 +95,57 @@ function ItemList({ onNavigate }: { onNavigate: Nav }) {
   return (
     <>
       {message && <Note>{message}</Note>}
+      {items && !adding && scan === null && (
+        <Button variant="soft" onClick={() => setScan('scanning')}>
+          <ScanBarcode aria-hidden className="size-4" />
+          バーコードで探す
+        </Button>
+      )}
+      {scan === 'scanning' && <Scanner onCode={onCode} onClose={() => setScan(null)} />}
+      {scan !== null && scan !== 'scanning' && !adding && (
+        <Card padded>
+          <div className="flex flex-col gap-3">
+            <p className="font-semibold">まだ登録されていない商品です</p>
+            <Note>バーコード {scan.jan}。読み取っただけでは、在庫は変わりません。</Note>
+            {scan.linking ? (
+              <>
+                <p className="font-semibold text-sm">どの日用品に紐づけますか？</p>
+                <ul className="flex flex-col gap-2">
+                  {(items ?? []).map((i) => (
+                    <li key={i.id}>
+                      <Button variant="plain" block onClick={() => linkTo(i, scan.jan)}>
+                        {i.name}
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={() => setAdding(true)}>新しい日用品にする</Button>
+                {(items?.length ?? 0) > 0 && (
+                  <Button variant="plain" onClick={() => setScan({ ...scan, linking: true })}>
+                    今ある日用品に紐づける
+                  </Button>
+                )}
+              </div>
+            )}
+            <Button variant="plain" onClick={() => setScan(null)}>
+              やめる
+            </Button>
+          </div>
+        </Card>
+      )}
       {adding && (
         <ItemForm
-          onCancel={() => setAdding(false)}
+          jan={scan !== null && scan !== 'scanning' ? scan.jan : undefined}
+          onCancel={() => {
+            setAdding(false)
+            setScan(null)
+          }}
           onSaved={(item) => {
             setAdding(false)
+            setScan(null)
             setItems((list) => sortItems([...(list ?? []), item]))
           }}
         />
@@ -289,10 +365,13 @@ const num = (v: string) => (v.trim() === '' ? null : Math.max(0, Math.floor(Numb
 /** 追加・編集のフォーム */
 function ItemForm({
   item,
+  jan,
   onSaved,
   onCancel,
 }: {
   item?: StockItem
+  /** バーコードから作るとき、その JAN を一緒に紐づける */
+  jan?: string
   onSaved: (item: StockItem) => void
   onCancel: () => void
 }) {
@@ -328,6 +407,7 @@ function ItemForm({
             body: {
               ...common,
               ...(d.mode === 'count' ? { quantity: num(d.quantity) ?? 0 } : { level: d.level }),
+              ...(jan ? { jan } : {}),
             },
           })
       onSaved(r.item)
@@ -342,6 +422,7 @@ function ItemForm({
     <Card padded>
       <form onSubmit={submit} className="flex flex-col gap-4">
         <p className="font-bold font-heading text-lg">{item ? '日用品を変える' : '日用品を追加'}</p>
+        {jan && <Note>バーコード {jan} を紐づけます</Note>}
         <label className="flex flex-col gap-1" htmlFor={`${uid}-name`}>
           <span className="font-semibold text-sm">名前</span>
           <input
@@ -480,14 +561,17 @@ function ItemDetail({ id, onNavigate }: { id: string; onNavigate: Nav }) {
   const [editing, setEditing] = useState(false)
   const [missing, setMissing] = useState(false)
   const [purchases, setPurchases] = useState<Purchase[]>([])
+  const [barcodes, setBarcodes] = useState<string[]>([])
+  const [scanning, setScanning] = useState(false)
 
   const load = useCallback(async () => {
     try {
-      const r = await api<{ item: StockItem; purchases: Purchase[] }>(
+      const r = await api<{ item: StockItem; purchases: Purchase[]; barcodes?: string[] }>(
         `/kondate/items/${encodeURIComponent(id)}`,
       )
       setItem(r.item)
       setPurchases(r.purchases)
+      setBarcodes(r.barcodes ?? [])
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) setMissing(true)
       else setMessage(closedMessage(e))
@@ -496,6 +580,31 @@ function ItemDetail({ id, onNavigate }: { id: string; onNavigate: Nav }) {
   useEffect(() => {
     void load()
   }, [load])
+
+  const addBarcode = useCallback(
+    async (jan: string) => {
+      setScanning(false)
+      try {
+        await api(`/kondate/items/${encodeURIComponent(id)}/barcodes`, {
+          method: 'POST',
+          body: { jan },
+        })
+        await load()
+      } catch (e) {
+        setMessage((e as Error).message)
+      }
+    },
+    [id, load],
+  )
+
+  async function removeBarcode(jan: string) {
+    try {
+      await api(`/kondate/items/${encodeURIComponent(id)}/barcodes/${jan}`, { method: 'DELETE' })
+      await load()
+    } catch (e) {
+      setMessage((e as Error).message)
+    }
+  }
 
   async function remove() {
     if (
@@ -653,6 +762,46 @@ function ItemDetail({ id, onNavigate }: { id: string; onNavigate: Nav }) {
           <Row aside="未設定">通販のページ</Row>
         )}
       </Card>
+      <Section
+        title="バーコード"
+        action={
+          !scanning && (
+            <SectionAction icon="add" onClick={() => setScanning(true)}>
+              足す
+            </SectionAction>
+          )
+        }
+      >
+        {scanning ? (
+          <Scanner
+            title="この日用品のバーコードを読む"
+            onCode={addBarcode}
+            onClose={() => setScanning(false)}
+          />
+        ) : barcodes.length === 0 ? (
+          <Note>バーコードを足すと、次からは読み取るだけでこの画面を開けます。</Note>
+        ) : (
+          <Card as="ul">
+            {barcodes.map((jan) => (
+              <li key={jan}>
+                <Row
+                  aside={
+                    <button
+                      type="button"
+                      onClick={() => removeBarcode(jan)}
+                      className="min-h-11 px-2 font-semibold text-(--tab-strong) text-sm"
+                    >
+                      外す
+                    </button>
+                  }
+                >
+                  <span className="tabular-nums">{jan}</span>
+                </Row>
+              </li>
+            ))}
+          </Card>
+        )}
+      </Section>
       <Card padded>
         <Photos parentType="item" parentId={item.id} />
       </Card>

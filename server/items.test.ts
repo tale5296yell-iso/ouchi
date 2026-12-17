@@ -219,4 +219,39 @@ describe('日用品の品目', () => {
     )
     expect(deleted).toEqual(['k1'])
   })
+
+  it('バーコード：紐づけた JAN で品目を開け、在庫は変えない。ほかの品目の JAN は断る', async () => {
+    const f = await family()
+    const tissue = await f.create({
+      name: 'ティッシュ',
+      mode: 'count',
+      quantity: 3,
+      jan: '4901234567894',
+    })
+    const other = await f.create({ name: '洗剤', mode: 'level' })
+    const found = await f.call<{ item: StockItem }>(f.spouse, '/items/barcode/4901234567894')
+    expect(found.body.item).toMatchObject({ id: tissue.id, quantity: 3 })
+    expect((await f.call(f.spouse, '/items/barcode/4912345678904')).status).toBe(404)
+    // チェックデジットの合わない数字は断る
+    expect((await f.call(f.spouse, '/items/barcode/4901234567890')).status).toBe(400)
+    const taken = await f.call(f.admin, `/items/${other.id}/barcodes`, 'POST', {
+      jan: '4901234567894',
+    })
+    expect(taken.status).toBe(409)
+    expect(
+      (await f.call(f.admin, `/items/${other.id}/barcodes`, 'POST', { jan: '4912345678904' }))
+        .status,
+    ).toBe(200)
+    const detail = await f.call<{ barcodes: string[] }>(f.admin, `/items/${other.id}`)
+    expect(detail.body.barcodes).toEqual(['4912345678904'])
+    // 品目を消すと、その JAN はほかの品目に付け替えられる
+    await f.call(f.admin, `/items/${tissue.id}`, 'DELETE')
+    expect(
+      (await f.call(f.admin, `/items/${other.id}/barcodes`, 'POST', { jan: '4901234567894' }))
+        .status,
+    ).toBe(200)
+    // 外す
+    await f.call(f.admin, `/items/${other.id}/barcodes/4912345678904`, 'DELETE')
+    expect((await f.call(f.admin, '/items/barcode/4912345678904')).status).toBe(404)
+  })
 })
