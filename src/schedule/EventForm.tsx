@@ -193,7 +193,7 @@ type Status =
   | { kind: 'car'; conflicts: CarView[] }
   | { kind: 'split'; affected: number[] }
 
-const field = 'min-h-11 w-full rounded-xl border border-ink/20 bg-white px-3'
+const field = 'ui-field'
 
 export function EventForm({
   event,
@@ -349,166 +349,180 @@ export function EventForm({
               : '予定を追加'}
       </h2>
 
-      <label className="flex flex-col gap-1">
-        <span className="font-bold">件名</span>
-        <input
-          className={field}
-          value={draft.title}
-          maxLength={100}
-          onChange={(e) => set('title', e.target.value)}
-        />
-      </label>
-
-      {!once && (
-        <label className="flex min-h-11 items-center gap-2">
+      <div className="ui-card flex flex-col gap-4 p-4">
+        <label className="flex flex-col gap-1">
+          <span className="font-bold">件名</span>
           <input
-            type="checkbox"
-            className="size-5"
-            checked={draft.allDay}
-            onChange={(e) => set('allDay', e.target.checked)}
+            className={field}
+            value={draft.title}
+            maxLength={100}
+            onChange={(e) => set('title', e.target.value)}
           />
-          <span>終日</span>
         </label>
-      )}
 
-      <fieldset className="grid grid-cols-2 gap-2">
-        <legend className="mb-1 font-bold">始まり</legend>
-        <input
-          type="date"
-          aria-label="始まりの日"
-          className={field}
-          value={draft.startDate}
-          onChange={(e) => {
-            const v = e.target.value
-            // 始まりの日を動かしたら、終わりの日も同じだけ動かす（前の日に取り残さない）
-            setDraft((d) => {
-              const before = parseDate(d.startDate)
-              const after = parseDate(v)
-              const end = parseDate(d.endDate)
-              if (!before || !after || !end) return { ...d, startDate: v }
-              const shift = startOfDay(after) - startOfDay(before)
-              return { ...d, startDate: v, endDate: dateInput(startOfDay(end) + shift) }
-            })
-          }}
-        />
-        {!draft.allDay && (
-          <input
-            type="time"
-            aria-label="始まりの時刻"
-            className={field}
-            value={draft.startTime}
-            onChange={(e) => set('startTime', e.target.value)}
-          />
+        {!once && (
+          <label className="flex min-h-11 items-center gap-2">
+            <input
+              type="checkbox"
+              className="size-5"
+              checked={draft.allDay}
+              onChange={(e) => set('allDay', e.target.checked)}
+            />
+            <span>終日</span>
+          </label>
         )}
-      </fieldset>
 
-      <fieldset className="grid grid-cols-2 gap-2">
-        <legend className="mb-1 font-bold">終わり</legend>
-        <input
-          type="date"
-          aria-label="終わりの日"
-          className={field}
-          value={draft.endDate}
-          onChange={(e) => set('endDate', e.target.value)}
-        />
-        {!draft.allDay && (
+        <fieldset className="grid grid-cols-2 gap-2">
+          <legend className="mb-1 font-bold">始まり</legend>
           <input
-            type="time"
-            aria-label="終わりの時刻"
+            type="date"
+            aria-label="始まりの日"
             className={field}
-            value={draft.endTime}
-            onChange={(e) => set('endTime', e.target.value)}
+            value={draft.startDate}
+            onChange={(e) => {
+              const v = e.target.value
+              // 始まりの日を動かしたら、終わりの日も同じだけ動かす（前の日に取り残さない）
+              setDraft((d) => {
+                const before = parseDate(d.startDate)
+                const after = parseDate(v)
+                const end = parseDate(d.endDate)
+                if (!before || !after || !end) return { ...d, startDate: v }
+                const shift = startOfDay(after) - startOfDay(before)
+                return { ...d, startDate: v, endDate: dateInput(startOfDay(end) + shift) }
+              })
+            }}
           />
-        )}
-      </fieldset>
-
-      {!once && <RepeatSection draft={draft} setDraft={setDraft} />}
-
-      <label className="flex flex-col gap-1">
-        <span className="font-bold">場所</span>
-        <input
-          className={field}
-          value={draft.location}
-          maxLength={100}
-          onChange={(e) => set('location', e.target.value)}
-        />
-      </label>
-
-      <label className="flex flex-col gap-1">
-        <span className="font-bold">メモ</span>
-        <textarea
-          className={`${field} min-h-24 py-2`}
-          value={draft.memo}
-          maxLength={1000}
-          onChange={(e) => set('memo', e.target.value)}
-        />
-      </label>
-
-      {!once && members.length > 0 && (
-        <fieldset className="flex flex-col gap-1">
-          <legend className="mb-1 font-bold">だれの予定か</legend>
-          <div className="flex flex-wrap gap-2">
-            {members.map((m) => {
-              const on = draft.memberIds.includes(m.id)
-              return (
-                <label
-                  key={m.id}
-                  className={`flex min-h-11 items-center gap-2 rounded-full border px-3 ${
-                    on ? 'border-transparent text-white' : 'border-ink/20'
-                  }`}
-                  style={on ? { backgroundColor: m.color } : undefined}
-                >
-                  <input
-                    type="checkbox"
-                    className="sr-only"
-                    checked={on}
-                    onChange={(e) =>
-                      set(
-                        'memberIds',
-                        e.target.checked
-                          ? [...draft.memberIds, m.id]
-                          : draft.memberIds.filter((x) => x !== m.id),
-                      )
-                    }
-                  />
-                  {m.displayName}
-                </label>
-              )
-            })}
-          </div>
+          {!draft.allDay && (
+            <input
+              type="time"
+              aria-label="始まりの時刻"
+              className={field}
+              value={draft.startTime}
+              onChange={(e) => set('startTime', e.target.value)}
+            />
+          )}
         </fieldset>
-      )}
+
+        <fieldset className="grid grid-cols-2 gap-2">
+          <legend className="mb-1 font-bold">終わり</legend>
+          <input
+            type="date"
+            aria-label="終わりの日"
+            className={field}
+            value={draft.endDate}
+            onChange={(e) => set('endDate', e.target.value)}
+          />
+          {!draft.allDay && (
+            <input
+              type="time"
+              aria-label="終わりの時刻"
+              className={field}
+              value={draft.endTime}
+              onChange={(e) => set('endTime', e.target.value)}
+            />
+          )}
+        </fieldset>
+
+        {!once && <RepeatSection draft={draft} setDraft={setDraft} />}
+      </div>
+
+      <div className="ui-card flex flex-col gap-4 p-4">
+        <label className="flex flex-col gap-1">
+          <span className="font-bold">場所</span>
+          <input
+            className={field}
+            value={draft.location}
+            maxLength={100}
+            onChange={(e) => set('location', e.target.value)}
+          />
+        </label>
+
+        <label className="flex flex-col gap-1">
+          <span className="font-bold">メモ</span>
+          <textarea
+            className={`${field} min-h-24 py-2`}
+            value={draft.memo}
+            maxLength={1000}
+            onChange={(e) => set('memo', e.target.value)}
+          />
+        </label>
+      </div>
 
       {!once && (
-        <fieldset className="flex flex-col gap-1">
-          <legend className="mb-1 font-bold">共有の範囲</legend>
-          {(['full', 'busy', 'private'] as const).map((v) => (
-            <label key={v} className="flex min-h-11 items-start gap-2 py-1">
-              <input
-                type="radio"
-                name={`${id}-visibility`}
-                className="mt-1 size-5"
-                checked={draft.visibility === v}
-                onChange={() => set('visibility', v)}
-              />
-              <span>
-                <span className="font-bold">{VISIBILITY_LABELS[v].label}</span>
-                <span className="block text-ink/70 text-sm">{VISIBILITY_LABELS[v].note}</span>
-              </span>
-            </label>
-          ))}
-        </fieldset>
+        <div className="ui-card flex flex-col gap-4 p-4">
+          {members.length > 0 && (
+            <fieldset className="flex flex-col gap-1">
+              <legend className="mb-1 font-bold">だれの予定か</legend>
+              <div className="flex flex-wrap gap-2">
+                {members.map((m) => {
+                  const on = draft.memberIds.includes(m.id)
+                  return (
+                    <label
+                      key={m.id}
+                      className={`flex min-h-11 items-center gap-2 rounded-full border px-3 ${
+                        on ? 'border-transparent text-white' : 'border-ink/20'
+                      }`}
+                      style={on ? { backgroundColor: m.color } : undefined}
+                    >
+                      <input
+                        type="checkbox"
+                        className="sr-only"
+                        checked={on}
+                        onChange={(e) =>
+                          set(
+                            'memberIds',
+                            e.target.checked
+                              ? [...draft.memberIds, m.id]
+                              : draft.memberIds.filter((x) => x !== m.id),
+                          )
+                        }
+                      />
+                      {m.displayName}
+                    </label>
+                  )
+                })}
+              </div>
+            </fieldset>
+          )}
+
+          {!once && (
+            <fieldset className="flex flex-col gap-1">
+              <legend className="mb-1 font-bold">共有の範囲</legend>
+              {(['full', 'busy', 'private'] as const).map((v) => (
+                <label key={v} className="flex min-h-11 items-start gap-2 py-1">
+                  <input
+                    type="radio"
+                    name={`${id}-visibility`}
+                    className="mt-1 size-5"
+                    checked={draft.visibility === v}
+                    onChange={() => set('visibility', v)}
+                  />
+                  <span>
+                    <span className="font-bold">{VISIBILITY_LABELS[v].label}</span>
+                    <span className="block text-ink/70 text-sm">{VISIBILITY_LABELS[v].note}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          )}
+        </div>
       )}
 
       {withReminder && reminder && (
-        <ReminderSelect
-          allDay={draft.allDay}
-          value={reminder.value}
-          onChange={(v) => setReminder({ ...reminder, value: v })}
-        />
+        <div className="ui-card p-4">
+          <ReminderSelect
+            allDay={draft.allDay}
+            value={reminder.value}
+            onChange={(v) => setReminder({ ...reminder, value: v })}
+          />
+        </div>
       )}
 
-      {!once && <CarSection draft={draft} setDraft={setDraft} />}
+      {!once && (
+        <div className="ui-card p-4">
+          <CarSection draft={draft} setDraft={setDraft} />
+        </div>
+      )}
       {once && event?.carRule && (
         <label className="flex min-h-11 items-center gap-2">
           <input
@@ -563,42 +577,42 @@ export function EventForm({
       )}
 
       {status.kind === 'car' && (
-        <div role="alert" className="flex flex-col gap-2 rounded-xl bg-kondate/10 p-3">
-          <p className="font-bold">車の予約が重なっています</p>
-          <ul className="text-sm">
-            {status.conflicts.map((r) => (
-              <li key={r.id}>
-                {timeLabel({ ...r, allDay: false }, ymdOf(r.startAt))}{' '}
-                {(r.reservedBy && members.find((m) => m.id === r.reservedBy)?.displayName) ?? ''}
-              </li>
-            ))}
-          </ul>
-          <p className="text-sm">
+        <div role="alert" className="flex flex-col gap-3">
+          <div className="rounded-[1.1rem] bg-[#fff0d9] px-4 py-3.5 text-[#7c4918]">
+            <p className="font-bold font-heading">車の予約が重なっています</p>
+            {overlapText(status.conflicts, carOf(draft)) && (
+              <p className="text-sm">{overlapText(status.conflicts, carOf(draft))}</p>
+            )}
+          </div>
+          <CarTimeline
+            mine={carOf(draft)}
+            others={status.conflicts}
+            nameOf={(id) => members.find((m) => m.id === id)?.displayName ?? ''}
+          />
+          <p className="text-ink/70 text-sm">
             車を使う時間だけ変えるか、車を予約せずに予定だけ保存できます（入力はそのままです）。
           </p>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              className="min-h-11 rounded-xl border border-ink/20 bg-white px-4 font-bold"
-              onClick={() => {
-                setStatus({ kind: 'idle' })
-                document.getElementById('car-start')?.focus()
-              }}
-            >
-              車の時間を変える
-            </button>
-            <button
-              type="button"
-              className="min-h-11 rounded-xl border border-ink/20 bg-white px-4 font-bold"
-              onClick={() => {
-                const d = { ...draft, carOn: false }
-                setDraft(d)
-                void save(d)
-              }}
-            >
-              車を予約せず予定だけ保存
-            </button>
-          </div>
+          <button
+            type="button"
+            className="min-h-12 rounded-[0.9375rem] bg-schedule-strong font-bold text-white shadow-sm"
+            onClick={() => {
+              setStatus({ kind: 'idle' })
+              document.getElementById('car-start')?.focus()
+            }}
+          >
+            車の時間を変える
+          </button>
+          <button
+            type="button"
+            className="min-h-12 rounded-[0.9375rem] bg-(--tab-selected) font-bold text-schedule-strong"
+            onClick={() => {
+              const d = { ...draft, carOn: false }
+              setDraft(d)
+              void save(d)
+            }}
+          >
+            車を予約せず予定だけ保存
+          </button>
         </div>
       )}
 
@@ -799,5 +813,65 @@ function RepeatSection({
         </label>
       )}
     </div>
+  )
+}
+
+/** 重なっている時間の文（例：14:30 – 15:30 の1時間） */
+export function overlapText(
+  others: CarView[],
+  mine: { startAt: number; endAt: number } | null,
+): string | null {
+  if (!mine || others.length === 0) return null
+  const from = Math.max(mine.startAt, Math.min(...others.map((o) => o.startAt)))
+  const to = Math.min(mine.endAt, Math.max(...others.map((o) => o.endAt)))
+  if (to <= from) return null
+  const min = Math.round((to - from) / 60)
+  const len =
+    min % 60 === 0
+      ? `${min / 60}時間`
+      : min > 60
+        ? `${Math.floor(min / 60)}時間${min % 60}分`
+        : `${min}分`
+  return `${hhmm(from)} – ${hhmm(to)} の${len}`
+}
+
+/** 重なりの帯（見本 02 の右）：家族の予約と、この予定の車を同じ時間の軸に並べる */
+function CarTimeline({
+  mine,
+  others,
+  nameOf,
+}: {
+  mine: { startAt: number; endAt: number } | null
+  others: CarView[]
+  nameOf: (memberId: string | null) => string
+}) {
+  const rows = [
+    ...others.map((o) => ({ key: o.id, who: nameOf(o.reservedBy) || '家族', at: o, mine: false })),
+    ...(mine ? [{ key: 'mine', who: 'この予定', at: mine, mine: true }] : []),
+  ]
+  if (rows.length === 0) return null
+  const from = Math.min(...rows.map((r) => r.at.startAt))
+  const to = Math.max(...rows.map((r) => r.at.endAt))
+  const span = Math.max(to - from, 1)
+  return (
+    <ul className="ui-card flex flex-col gap-3 p-4">
+      {rows.map((r) => (
+        <li key={r.key} className="flex flex-col gap-1.5">
+          <span>
+            <b className="mr-3">{r.who}</b>
+            {hhmm(r.at.startAt)} – {hhmm(r.at.endAt)}
+          </span>
+          <span aria-hidden className="relative h-3.5 rounded-md bg-[#edece7]">
+            <span
+              className={`absolute inset-y-0 rounded-md ${r.mine ? 'bg-[#d9a05b]' : 'bg-[#80b39a]'}`}
+              style={{
+                left: `${((r.at.startAt - from) / span) * 100}%`,
+                width: `${((r.at.endAt - r.at.startAt) / span) * 100}%`,
+              }}
+            />
+          </span>
+        </li>
+      ))}
+    </ul>
   )
 }

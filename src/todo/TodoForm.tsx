@@ -105,7 +105,7 @@ function toBody(d: Draft, original?: Todo): Record<string, unknown> | string {
   }
 }
 
-const field = 'min-h-11 w-full rounded-xl border border-ink/20 bg-white px-3'
+const field = 'ui-field'
 
 export function TodoForm({
   todo,

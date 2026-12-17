@@ -2,6 +2,7 @@
  * 画面のスクリーンショット（段階U の見本との比べ用）。
  *
  *   pnpm build && node scripts/shots.mjs <出力先のフォルダー> [パス ...]
+ *   パスの後ろに「#押すボタンの名前」を付けると、開いた後にそのボタンを押してから撮る（例：/schedule#予定を追加）
  *
  * - dist/ を手元で配り、API（/api/*）は下の見本のデータで差し替える（本番・仮公開の D1 には触らない）
  * - 家と車の画像は使わない（無地の画像に差し替える。自宅の絵を外に出さないため）
@@ -232,11 +233,18 @@ await context.route('**/api/**', (route) => {
 })
 const page = await context.newPage()
 await page.clock.setFixedTime(new Date(NOW))
-for (const p of pages) {
+for (const spec of pages) {
+  const [p, ...clicks] = spec.split('#')
   await page.goto(`http://localhost:${port}${p}`)
   await page.waitForLoadState('networkidle')
+  for (const name of clicks) {
+    await page.getByRole('button', { name }).first().click()
+    await page.waitForLoadState('networkidle')
+  }
   await page.waitForTimeout(300)
-  const name = p === '/' ? 'home' : p.replace(/\W+/g, '-').replace(/^-|-$/g, '')
+  const name =
+    (p === '/' ? 'home' : p.replace(/\W+/g, '-').replace(/^-|-$/g, '')) +
+    clicks.map((c, i) => `-click${i + 1}`).join('')
   await page.screenshot({ path: path.join(outDir, `${name}.png`), fullPage: true })
   console.log(`撮った：${name}.png`)
 }
