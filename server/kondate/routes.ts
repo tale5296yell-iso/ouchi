@@ -8,6 +8,7 @@ import { withFavorite } from '@/kondate/lib/recipeTags'
 import { requireMember, requireUser } from '../auth/require'
 import type { AppEnv } from '../env'
 import { nowSec } from '../lib/crypto'
+import { ai } from './ai'
 import { household } from './household'
 import { plan } from './plan'
 import { bumpVersion, loadNgFoods, loadRecipe, loadRecipes, loadSettings, withNg } from './repo'
@@ -58,6 +59,7 @@ kondate.use('*', requireOpen)
 kondate.route('/', plan)
 kondate.route('/', household)
 kondate.route('/', shopping)
+kondate.route('/', ai)
 
 const MAX_RECIPES = 2000
 
