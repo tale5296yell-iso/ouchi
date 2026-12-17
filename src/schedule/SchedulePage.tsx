@@ -410,11 +410,8 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
       {data.status === 'ok' && data.savedAt === undefined && (
         <CarConflicts key={reload} onChanged={() => setReload((n) => n + 1)} />
       )}
-      <div
-        role="group"
-        aria-label="表示の形"
-        className="grid grid-cols-3 gap-1 rounded-xl bg-white p-1 shadow-sm"
-      >
+      <fieldset className="grid grid-cols-3 gap-1 rounded-xl bg-white p-1 shadow-sm">
+        <legend className="sr-only">表示の形</legend>
         {(['month', 'week', 'list'] as const).map((m) => (
           <button
             key={m}
@@ -428,7 +425,7 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
             {MODE_LABELS[m]}
           </button>
         ))}
-      </div>
+      </fieldset>
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"
