@@ -144,3 +144,60 @@ describe('予定のタブ', () => {
     expect(await screen.findByText('この日の予定はありません。')).toBeInTheDocument()
   })
 })
+
+describe('週・リストの表示（3-5）', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('週：選んだ日の週（日曜〜土曜）の7日を、予定の無い日も並べて出す', async () => {
+    const user = userEvent.setup()
+    const calls = serve([full()])
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await screen.findByText('スイミング')
+    await user.click(screen.getByRole('button', { name: '週' }))
+    // 12/19（土）の週は 12/13（日）〜12/19（土）
+    expect(await screen.findByRole('heading', { name: '12月13日〜19日' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '12月13日（日）' })).toHaveTextContent('予定なし')
+    expect(screen.getByRole('region', { name: '12月19日（土）' })).toHaveTextContent('スイミング')
+    const from = startOfDay({ y: 2026, m: 12, d: 13 })
+    expect(calls.some((c) => c.key === `GET /api/events?from=${from}&to=${from + 7 * 86400}`)).toBe(
+      true,
+    )
+    // 次の週へ（月をまたぐ）
+    await user.click(screen.getByRole('button', { name: '次の週' }))
+    expect(await screen.findByRole('heading', { name: '12月20日〜26日' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '次の週' }))
+    expect(await screen.findByRole('heading', { name: '12月27日〜1月2日' })).toBeInTheDocument()
+  })
+
+  it('リスト：選んだ日から30日間の、予定のある日だけを日付ごとに出す', async () => {
+    const user = userEvent.setup()
+    serve([
+      full(),
+      full({
+        id: 'e2',
+        title: '参観日',
+        startAt: S + 5 * 86400 + 10 * 3600,
+        endAt: S + 5 * 86400 + 11 * 3600,
+      }),
+    ])
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await screen.findByText('スイミング')
+    await user.click(screen.getByRole('button', { name: 'リスト' }))
+    expect(
+      await screen.findByRole('heading', { name: '12月19日（土）から30日間' }),
+    ).toBeInTheDocument()
+    const days = screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))
+    expect(days).toContain('12月19日（土）')
+    expect(days).toContain('12月24日（木）')
+    expect(days).not.toContain('12月20日（日）')
+  })
+
+  it('期間に予定が無ければその旨。予定を押すと月と同じく開く', async () => {
+    const user = userEvent.setup()
+    serve([])
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await screen.findByText('この日の予定はありません。')
+    await user.click(screen.getByRole('button', { name: 'リスト' }))
+    expect(await screen.findByText('この期間の予定はありません。')).toBeInTheDocument()
+  })
+})
