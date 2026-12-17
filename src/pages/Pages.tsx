@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { logout, type Me } from '@/auth/useMe'
 import { FamilySection } from '@/family/FamilySection'
 import { HomeDiorama } from '@/home/HomeDiorama'
+import { HomeToday, KONDATE_URL } from '@/home/HomeToday'
 import { InstallHintCard, InstallSection } from '@/pwa/InstallSection'
 import { CarConflictNotice } from '@/schedule/CarConflicts'
 import { TextSizeSetting } from '@/settings/TextSizeSetting'
@@ -32,6 +33,7 @@ export function HomePage({ me, onNavigate }: { me: Me; onNavigate?: (path: strin
       </Card>
       <HomeDiorama />
       {onNavigate && <CarConflictNotice onOpen={() => onNavigate('/schedule')} />}
+      <HomeToday onNavigate={onNavigate} />
       <InstallHintCard />
     </>
   )
@@ -101,5 +103,23 @@ export function LifePage({
         <AccountSection me={me} onSignedOut={onSignedOut} />
       </Card>
     </>
+  )
+}
+
+/** こんだてのタブ：今は別のアプリへの入口だけ（kondate-integration.md の段階①） */
+export function KondatePage() {
+  return (
+    <Card>
+      <p>献立と食材の買い物は、こんだてのアプリで扱います。</p>
+      <a
+        href={KONDATE_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="min-h-11 self-start rounded-xl bg-kondate-strong px-4 py-2 font-bold text-white"
+      >
+        こんだてを開く
+        <span className="sr-only">（別のアプリが開きます）</span>
+      </a>
+    </Card>
   )
 }
