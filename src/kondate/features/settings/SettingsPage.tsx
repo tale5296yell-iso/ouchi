@@ -60,6 +60,8 @@ const budgets: Array<[Budget, string]> = [
   ['treat', 'ちょっと贅沢'],
 ]
 
+const AGES = Array.from({ length: 18 }, (_, i) => i)
+
 type Draft = {
   ngFoods: NgFood[]
   noNgFoodsConfirmed: boolean
@@ -231,7 +233,7 @@ function AgeField({
         className="h-12 rounded-md border border-input bg-card px-3"
       >
         <option value="">未登録</option>
-        {Array.from({ length: 18 }, (_, i) => (
+        {AGES.map((i) => (
           <option key={i} value={i}>
             {i}歳
           </option>
