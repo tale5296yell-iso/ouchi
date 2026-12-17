@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { api } from '@/lib/api'
+import { Card, Row, Section } from '@/ui/ui'
 import { addDays, type GarbageData, todayYmd } from './types'
 
 /** ホームの「ゴミ出し」：今日と明日に出すゴミ。決まりが無ければ出さない */
@@ -20,21 +21,19 @@ export function HomeGarbage({ now = Date.now() }: { now?: number }) {
   const tomorrow = addDays(today, 1)
   const on = (d: string) => data.days.find((x) => x.date === d)?.names ?? []
   return (
-    <section aria-labelledby="home-garbage" className="flex flex-col gap-1 ui-card p-4">
-      <h2 id="home-garbage" className="text-lg">
-        ゴミ出し
-      </h2>
-      {(
-        [
-          ['今日', on(today)],
-          ['明日', on(tomorrow)],
-        ] as const
-      ).map(([label, names]) => (
-        <p key={label}>
-          <span className="font-bold">{label}：</span>
-          {names.length > 0 ? names.join('、') : 'なし'}
-        </p>
-      ))}
-    </section>
+    <Section id="home-garbage" title="ゴミ出し">
+      <Card>
+        {(
+          [
+            ['今日', on(today)],
+            ['明日', on(tomorrow)],
+          ] as const
+        ).map(([label, names]) => (
+          <Row key={label} aside={names.length > 0 ? names.join('、') : 'なし'}>
+            {label}
+          </Row>
+        ))}
+      </Card>
+    </Section>
   )
 }

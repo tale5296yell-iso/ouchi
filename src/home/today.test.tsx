@@ -105,10 +105,11 @@ describe('ホームの「今日」', () => {
   it('今日のやること：期限切れ・今日まで・毎日の物だけ。来週の物と完了した物は出さない', async () => {
     serve()
     render(<HomeToday />)
-    const box = await screen.findByRole('region', { name: '今日のやること' })
+    const box = await screen.findByRole('region', { name: 'やること' })
     await within(box).findByText(/給食費/)
     expect(box).toHaveTextContent('緊急給食費')
-    expect(box).toHaveTextContent('宿題（こたろう）')
+    expect(box).toHaveTextContent('宿題')
+    expect(box).toHaveTextContent('こたろう')
     expect(box).toHaveTextContent('歯みがき')
     expect(box).not.toHaveTextContent('来週の物')
     expect(box).not.toHaveTextContent('済んだ物')
@@ -182,12 +183,37 @@ describe('ホームの「今日」', () => {
     expect(screen.queryByRole('link', { name: /こんだてを開く/ })).not.toBeInTheDocument()
   })
 
-  it('予定・Todo のタブへ移れる', async () => {
+  it('見出しの「追加」で予定・Todo のタブへ移れる', async () => {
     const user = userEvent.setup()
     serve()
     const nav = vi.fn()
     render(<HomeToday onNavigate={nav} />)
-    await user.click(screen.getByRole('button', { name: 'Todo のタブへ' }))
+    const todos = await screen.findByRole('region', { name: 'やること' })
+    await user.click(within(todos).getByRole('button', { name: '追加' }))
     expect(nav).toHaveBeenCalledWith('/todo')
+    const events = screen.getByRole('region', { name: '今日の予定' })
+    await user.click(within(events).getByRole('button', { name: '追加' }))
+    expect(nav).toHaveBeenCalledWith('/schedule')
+  })
+
+  it('ホームでやることを完了にでき、失敗したら戻して知らせる', async () => {
+    const user = userEvent.setup()
+    let ok = true
+    const calls = serve({
+      'POST /api/todos/a/complete': () =>
+        ok
+          ? Response.json({ ok: true })
+          : Response.json({ error: { message: 'だめ' } }, { status: 500 }),
+    })
+    render(<HomeToday />)
+    const box = await screen.findByRole('checkbox', { name: /給食費/ })
+    await user.click(box)
+    expect(box).toBeChecked()
+    expect(calls.find((c) => c.key === 'POST /api/todos/a/complete')).toBeTruthy()
+    ok = false
+    const other = screen.getByRole('checkbox', { name: /歯みがき/ })
+    await user.click(other)
+    expect(await screen.findByRole('alert')).toHaveTextContent('完了にできませんでした')
+    expect(other).not.toBeChecked()
   })
 })

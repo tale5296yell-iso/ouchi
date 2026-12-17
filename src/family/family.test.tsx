@@ -38,7 +38,7 @@ describe('家族の画面', () => {
     await user.type(screen.getByLabelText('名前'), 'いそ')
     await user.type(screen.getByLabelText('1文字'), 'い')
     await user.click(screen.getByRole('button', { name: '作る' }))
-    expect(await screen.findByText('いその家')).toBeInTheDocument()
+    expect(await screen.findByText(/いその家/)).toBeInTheDocument()
     expect(calls.find((c) => c.key === 'POST /api/auth/setup')?.body).toMatchObject({
       familyName: 'いその家',
       loginId: 'iso',

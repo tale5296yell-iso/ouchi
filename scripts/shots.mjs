@@ -115,7 +115,7 @@ const API = {
         id: 'c1',
         mine: false,
         label: '車の予約あり',
-        reservedBy: 'ママ',
+        reservedBy: 'm2',
         startAt: at(13, 30),
         endAt: at(15, 30),
       },

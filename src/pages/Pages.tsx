@@ -29,15 +29,14 @@ export function HomePage({ me, onNavigate }: { me: Me; onNavigate?: (path: strin
   }
   return (
     <>
-      <Card>
-        <h2 className="text-lg">{me.member.displayName}さん、おかえりなさい</h2>
-        <p>{me.member.family.name}</p>
-      </Card>
+      <h2 className="sr-only">
+        {me.member.displayName}さん、おかえりなさい（{me.member.family.name}）
+      </h2>
       <HomeDiorama />
       {onNavigate && <CarConflictNotice onOpen={() => onNavigate('/schedule')} />}
-      {onNavigate && <HomePrep onOpen={() => onNavigate('/prep')} />}
       <HomeToday onNavigate={onNavigate} />
       <HomeGarbage />
+      {onNavigate && <HomePrep onOpen={() => onNavigate('/prep')} />}
       <InstallHintCard />
     </>
   )

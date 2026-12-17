@@ -5,6 +5,7 @@ import type { HomeData } from '@/kondate/api/schema'
 import { hasAllergy } from '@/kondate/lib/allergen'
 import { today } from '@/kondate/lib/date'
 import { api } from '@/lib/api'
+import { Card, Section } from '@/ui/ui'
 
 /*
  * ホームの「こんだて」（K-2、docs/plans/kondate-merge.md の 4.1）。
@@ -20,7 +21,7 @@ const SLOT_LABELS = { lunch: '昼', dinner: '夜' } as const
 
 type State = { status: 'loading' } | { status: 'closed' } | { status: 'ok'; home: HomeData }
 
-export function HomeKondate({ onNavigate }: { onNavigate?: (path: string) => void }) {
+function HomeKondateBody({ onNavigate }: { onNavigate?: (path: string) => void }) {
   const [state, setState] = useState<State>({ status: 'loading' })
   useEffect(() => {
     let alive = true
@@ -105,5 +106,16 @@ export function HomeKondate({ onNavigate }: { onNavigate?: (path: string) => voi
         </button>
       )}
     </>
+  )
+}
+
+/** ホームの「今日のこんだて」（見出しはカードの外。段階U の U-2） */
+export function HomeKondate({ onNavigate }: { onNavigate?: (path: string) => void }) {
+  return (
+    <Section id="home-kondate" title="今日のこんだて">
+      <Card padded className="flex flex-col gap-2">
+        <HomeKondateBody onNavigate={onNavigate} />
+      </Card>
+    </Section>
   )
 }
