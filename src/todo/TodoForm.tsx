@@ -370,7 +370,11 @@ export function TodoForm({
         />
       </label>
 
-      {todo ? (
+      {todo && draft.kind !== todo.kind ? (
+        <p className="text-ink/70 text-sm">
+          共有範囲を変えました。写真は、保存した後に開き直すと足せます。
+        </p>
+      ) : todo ? (
         <Photos parentType="todo" parentId={todo.id} />
       ) : (
         <p className="text-ink/70 text-sm">写真は、保存した後に開き直すと足せます。</p>
