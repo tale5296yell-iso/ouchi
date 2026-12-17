@@ -4,6 +4,7 @@ import { requireUser } from '../auth/require'
 import type { AppEnv, Bindings } from '../env'
 import { nowSec, randomToken } from '../lib/crypto'
 import { text } from '../lib/validate'
+import { eventJobStillDue } from '../notify/events'
 import { parseVapidKey, sendPush } from './webpush'
 
 /*
@@ -126,6 +127,22 @@ push.get('/jobs', async (c) => {
 /** 通知の文。決まった文だけを使う */
 const MESSAGES: Record<string, { title: string; body: string; url: string }> = {
   test: { title: 'おうち', body: 'テストの通知です', url: '/life' },
+  event: { title: 'おうち', body: '予定の通知があります', url: '/schedule' },
+}
+
+/** 送り損ねてから、これより経った物は送らない（Cron が止まっていたときに、古い通知をまとめて送らない） */
+const STALE_SEC = 15 * 60
+
+/** 送る直前の読み直し。元の物が消えた・動いた・見られなくなった・通知を切ったなら送らない */
+async function stillDue(
+  db: D1Database,
+  job: { kind: string; user_id: string; ref_id: string | null; fire_at: number },
+  now: number,
+): Promise<boolean> {
+  if (job.kind === 'test') return true
+  if (now - job.fire_at > STALE_SEC) return false
+  if (job.kind === 'event') return eventJobStillDue(db, job)
+  return false
 }
 
 /**
@@ -140,15 +157,23 @@ export async function dispatchDue(
   const key = vapid(env)
   if (!key) return 0
   const due = await env.DB.prepare(
-    `SELECT id, user_id, kind FROM notification_jobs
+    `SELECT id, user_id, kind, ref_id, fire_at FROM notification_jobs
       WHERE status = 'pending' AND fire_at <= ? ${onlyId ? 'AND id = ?' : ''}
       ORDER BY fire_at LIMIT 20`,
   )
     .bind(...(onlyId ? [now, onlyId] : [now]))
-    .all<{ id: string; user_id: string; kind: string }>()
+    .all<{ id: string; user_id: string; kind: string; ref_id: string | null; fire_at: number }>()
 
   let sent = 0
   for (const job of due.results) {
+    if (!(await stillDue(env.DB, job, now))) {
+      await env.DB.prepare(
+        `UPDATE notification_jobs SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'pending'`,
+      )
+        .bind(now, job.id)
+        .run()
+      continue
+    }
     const claim = await env.DB.prepare(
       `UPDATE notification_jobs SET status = 'sent', sent_at = ?, updated_at = ? WHERE id = ? AND status = 'pending'`,
     )

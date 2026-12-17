@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import { api } from '@/lib/api'
-import { detectPlatform, isStandalone } from '@/pwa/install'
+import { registerThisDevice, supportText } from '@/notify/device'
 
 /*
  * 通知の試し（PR 1-1。roadmap.md の段階1）。暮らしのタブの「試す」に置く。
@@ -19,33 +19,6 @@ const STATUS: Record<string, string> = {
 const button = 'min-h-11 rounded-xl border border-ink/20 px-4 font-bold disabled:opacity-50'
 const primary =
   'min-h-11 rounded-xl bg-(--tab-strong) px-4 font-bold text-white disabled:opacity-50'
-
-function supportText(): string | null {
-  if (
-    !('serviceWorker' in navigator) ||
-    !('PushManager' in window) ||
-    !('Notification' in window)
-  ) {
-    return detectPlatform() === 'ios' && !isStandalone()
-      ? 'iPhone では、ホーム画面に追加したアイコンから開いたときだけ通知を使えます。'
-      : 'このブラウザーは通知に対応していません。'
-  }
-  return null
-}
-
-function deviceLabel(): string {
-  const p = detectPlatform()
-  return p === 'ios' ? 'iPhone' : p === 'android' ? 'Android' : 'パソコン'
-}
-
-/** VAPID の公開鍵（base64url）をブラウザーに渡す形に */
-function keyBytes(b64u: string): Uint8Array<ArrayBuffer> {
-  const b64 = b64u.replace(/-/g, '+').replace(/_/g, '/')
-  const bin = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4))
-  const out = new Uint8Array(new ArrayBuffer(bin.length))
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
-  return out
-}
 
 export function PushTrial() {
   const unsupported = supportText()
@@ -88,26 +61,7 @@ export function PushTrial() {
     }
   }
 
-  const subscribe = () =>
-    run(async () => {
-      // 許可はボタンを押したときだけ求める
-      const p = await Notification.requestPermission()
-      setPermission(p)
-      if (p !== 'granted') return '通知が許可されませんでした。端末の設定から許可できます。'
-      const { key } = await api<{ key: string }>('/push/public-key')
-      const reg = await navigator.serviceWorker.ready
-      const sub =
-        (await reg.pushManager.getSubscription()) ??
-        (await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: keyBytes(key),
-        }))
-      await api('/push/devices', {
-        method: 'POST',
-        body: { ...sub.toJSON(), label: deviceLabel() },
-      })
-      return 'この端末で受け取れるようにしました。'
-    })
+  const subscribe = () => run(() => registerThisDevice(setPermission))
 
   const send = (delay: number, dedupeKey?: string) =>
     run(async () => {

@@ -4,6 +4,7 @@ import { logout, type Me } from '@/auth/useMe'
 import { FamilySection } from '@/family/FamilySection'
 import { HomeDiorama } from '@/home/HomeDiorama'
 import { HomeToday } from '@/home/HomeToday'
+import { NotifySettings } from '@/notify/NotifySettings'
 import { InstallHintCard, InstallSection } from '@/pwa/InstallSection'
 import { CarConflictNotice } from '@/schedule/CarConflicts'
 import { TextSizeSetting } from '@/settings/TextSizeSetting'
@@ -97,6 +98,11 @@ export function LifePage({
       {me.member && (
         <Card>
           <FamilySection me={me} onChanged={onChanged} />
+        </Card>
+      )}
+      {me.member && (
+        <Card>
+          <NotifySettings />
         </Card>
       )}
       <Card>
