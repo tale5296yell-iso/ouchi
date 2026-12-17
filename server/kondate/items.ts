@@ -307,8 +307,27 @@ items.post(
     const id = c.req.param('id')
     const cur = await loadItem(db, familyId, id)
     if (!cur) return notFound(c)
-    const quantity = Math.min(9999, Math.max(0, cur.quantity + c.req.valid('json').delta))
-    if (quantity !== cur.quantity) await syncOps(db, familyId, [op(id, 'update', { quantity })])
+    const { delta } = c.req.valid('json')
+    // 読んだ個数に絶対値を書くと、同時の増減が失われる。増減は SQL の中で最新の値に対して行い、
+    // 端末の同期の時計（fields_clock_ms）と並びの番号（seq）も同じ文の組で進める
+    const now = Date.now()
+    await db.batch([
+      db
+        .prepare("INSERT OR IGNORE INTO kondate_counters (family_id, k, v) VALUES (?, 'shop', 0)")
+        .bind(familyId),
+      db
+        .prepare("UPDATE kondate_counters SET v = v + 1 WHERE family_id = ? AND k = 'shop'")
+        .bind(familyId),
+      db
+        .prepare(
+          `UPDATE kondate_shopping_items
+              SET quantity = MIN(9999, MAX(0, COALESCE(quantity, 0) + ?)),
+                  fields_clock_ms = MAX(?, fields_clock_ms + 1),
+                  seq = (SELECT v FROM kondate_counters WHERE family_id = ? AND k = 'shop')
+            WHERE family_id = ? AND id = ? AND list = 'home' AND deleted_at_ms IS NULL`,
+        )
+        .bind(delta, now, familyId, familyId, id),
+    ])
     await autoAddLow(db, familyId, [id])
     return c.json({ item: await loadItem(db, familyId, id) })
   },
