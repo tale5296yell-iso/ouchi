@@ -189,8 +189,66 @@ const API = {
     devices: 1,
   },
   '/api/push/devices': { devices: [] },
-  '/api/kondate/home': { enabled: false },
-  '/api/kondate/status': { enabled: false },
+  '/api/kondate/status': { enabled: true, ngConfirmed: true },
+  '/api/kondate/household': {
+    members: [
+      { id: 'm1', name: 'パパ', kind: 'adult', age: null, color: 'blue' },
+      { id: 'm2', name: 'ママ', kind: 'adult', age: null, color: 'pink' },
+      { id: 'm3', name: 'さら', kind: 'child', age: 7, color: 'orange' },
+    ],
+    ngFoods: [],
+    noNgFoodsConfirmed: true,
+    budget: 'normal',
+    onboarded: true,
+    version: 1,
+  },
+  '/api/kondate/home': {
+    date: '2026-12-19',
+    weekPlannedCount: 5,
+    meals: [
+      { slot: 'lunch', dishes: [] },
+      {
+        slot: 'dinner',
+        dishes: [
+          {
+            position: 0,
+            entry: {
+              date: '2026-12-19',
+              slot: 'dinner',
+              position: 0,
+              recipeId: 'r1',
+              freeText: null,
+            },
+            recipe: {
+              id: 'r1',
+              name: 'チキンカレー',
+              emoji: '🍛',
+              minutes: 40,
+              servings: 4,
+              tags: [],
+              rating: 'good',
+              ingredients: [],
+            },
+            ngMatches: [],
+          },
+          {
+            position: 1,
+            entry: {
+              date: '2026-12-19',
+              slot: 'dinner',
+              position: 1,
+              recipeId: null,
+              freeText: 'サラダ',
+            },
+            recipe: null,
+            ngMatches: [],
+          },
+        ],
+      },
+    ],
+    shopping: { total: 4, checked: 1 },
+  },
+  '/api/kondate/recipes': [],
 }
 
 // 家と車の画像の代わり（無地の 1px の PNG）
