@@ -21,6 +21,6 @@
 
 ---
 <!--
-レビューは「下書き」から「レビュー待ち」にしたときに1回だけ回る（.github/workflows/ai-review.yml）。
+レビューは「下書き」から「レビュー待ち」にしたときと、その後のプッシュで前より重いレベルになったときに回る（.github/workflows/ai-review.yml）。
 ラベル review:full で両方の AI、review:skip で回さない。
 -->
