@@ -76,6 +76,8 @@ export function PrepPage({
   const wake = useJson<Wake>(`/prep/wake?date=${date}`, reload)
   const family = useJson<{ members: Member[] }>('/family', reload)
   const members = family?.ok ? family.value.members : []
+  /** 車の予約者は家族の人の ID で来るので、名前にする（ID は出さない） */
+  const nameOfMember = (id: string | null) => members.find((m) => m.id === id)?.displayName
 
   const forecast = weather?.ok ? weather.value.days?.find((d) => d.date === date) : undefined
   const garbageNames = garbage?.ok
@@ -142,7 +144,7 @@ export function PrepPage({
             {carList
               .map(
                 (c) =>
-                  `${hhmm(c.startAt)}〜${hhmm(c.endAt)}${c.reservedBy ? `（${c.reservedBy}）` : ''}`,
+                  `${hhmm(c.startAt)}〜${hhmm(c.endAt)}${nameOfMember(c.reservedBy) ? `（${nameOfMember(c.reservedBy)}）` : ''}`,
               )
               .join('、')}
           </p>

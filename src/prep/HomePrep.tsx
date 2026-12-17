@@ -1,20 +1,22 @@
-/** ホームの「明日の準備」：夕方（17時）以降だけ出す（requirements.md の 4.6） */
+import { ChevronRight } from 'lucide-react'
+
+import { Button } from '@/ui/ui'
+
+/*
+ * ホームの「明日の準備」への入口（見本 01 の下の控えめなボタン）。
+ * 夕方（17時）以降は、目立つ色にして「今夜のうちに」を添える（requirements.md の 4.6）。
+ */
 export function HomePrep({ onOpen, now = Date.now() }: { onOpen: () => void; now?: number }) {
-  const hour = new Date(now + 9 * 3600 * 1000).getUTCHours()
-  if (hour < 17) return null
+  const evening = new Date(now + 9 * 3600 * 1000).getUTCHours() >= 17
   return (
-    <section aria-labelledby="home-prep" className="flex flex-col gap-2 ui-card p-4">
-      <h2 id="home-prep" className="text-lg">
+    <div className="flex flex-col gap-1.5">
+      {evening && (
+        <p className="px-1 text-ink/70 text-sm">今夜のうちに、明日の持ち物を確かめましょう。</p>
+      )}
+      <Button variant={evening ? 'primary' : 'soft'} block onClick={onOpen} className="min-h-14">
         明日の準備
-      </h2>
-      <p className="text-ink/70 text-sm">起床の目安・傘・ゴミ・車と、持ち物を確かめましょう。</p>
-      <button
-        type="button"
-        onClick={onOpen}
-        className="min-h-11 self-start rounded-xl bg-(--tab-strong) px-4 font-bold text-white"
-      >
-        明日の準備を見る
-      </button>
-    </section>
+        <ChevronRight aria-hidden className="size-4" />
+      </Button>
+    </div>
   )
 }

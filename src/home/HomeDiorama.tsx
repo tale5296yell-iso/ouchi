@@ -1,32 +1,42 @@
 import { useEffect, useState } from 'react'
 
 import { api } from '@/lib/api'
-import { DAY, startOfDay, timeLabel, type Ymd, ymdOf } from '@/schedule/date'
+import { DAY, hhmm, startOfDay, type Ymd, ymdOf } from '@/schedule/date'
 import type { CarView, Member } from '@/schedule/types'
 
 /*
- * ホームのジオラマ（PR 2-6、requirements.md の 4.10）。
+ * ホームのジオラマ（PR 2-6、requirements.md の 4.10。見た目は段階U の U-2 で見本 01・05 に合わせた）。
+ * - 左に車の状態（今の予約の有無と、次の使用）、右に家と車の絵
  * - 家と車の画像は home（車あり）と away（予約中）の2枚だけを、比率（3:2）を保って切り替える
  * - 今の時刻にかかる確定の車の予約があれば away。1分ごとに見直す
  * - 画像はログインの後だけ API から読む（/api/assets/home-image）。読めないときは同じ比率の無地の枠
- * - 時刻は背景の色で表す（天気は2版）
+ * - 時刻は背景の色で表す
+ * - 文言は「予約」の話にとどめ、実際に車が家にあるかは書かない（requirements.md の 4.3）
  */
 
 const nowSec = () => Math.floor(Date.now() / 1000)
 
-/** 朝・昼・夕・夜の背景 */
-function skyOf(t: number): string {
+/** 朝・昼・夕・夜の背景（見本の淡い緑を昼の基準に） */
+export function skyOf(t: number): string {
   const h = new Date((t + 9 * 3600) * 1000).getUTCHours()
-  if (h >= 5 && h < 10) return 'linear-gradient(#fbe3c8, #fdf6ec)'
-  if (h >= 10 && h < 16) return 'linear-gradient(#cfe6f5, #f3f8fb)'
-  if (h >= 16 && h < 19) return 'linear-gradient(#f6c9a8, #f9e7d6)'
-  return 'linear-gradient(#2c3e57, #55688a)'
+  if (h >= 5 && h < 10)
+    return 'radial-gradient(ellipse at 80% 90%, #f3e2c6, transparent 60%), linear-gradient(120deg, #f6ead8, #f3f4ea)'
+  if (h >= 10 && h < 16)
+    return 'radial-gradient(ellipse at 80% 90%, #e0e8ce, transparent 60%), linear-gradient(120deg, #dcebe2, #f1f6eb)'
+  if (h >= 16 && h < 19)
+    return 'radial-gradient(ellipse at 80% 90%, #f1d2b4, transparent 60%), linear-gradient(120deg, #f5dccb, #f4ecdf)'
+  return 'radial-gradient(ellipse at 80% 90%, #4a5d7c, transparent 60%), linear-gradient(120deg, #2c3e57, #46597a)'
+}
+
+const isNight = (t: number) => {
+  const h = new Date((t + 9 * 3600) * 1000).getUTCHours()
+  return h >= 19 || h < 5
 }
 
 export function HomeDiorama() {
   const [members, setMembers] = useState<Member[]>([])
   const [now, setNow] = useState(nowSec)
-  const [cars, setCars] = useState<CarView[] | null>(null)
+  const [cars, setCars] = useState<CarView[] | null | undefined>(undefined)
   const [broken, setBroken] = useState<Record<string, boolean>>({})
   const today: Ymd = ymdOf(now)
   const from = startOfDay(today)
@@ -60,41 +70,74 @@ export function HomeDiorama() {
   const state = current ? 'away' : 'home'
   const name = (r: CarView) =>
     (r.reservedBy && members.find((m) => m.id === r.reservedBy)?.displayName) || ''
-  const upcoming = (cars ?? []).filter((r) => r.endAt > now)
+  const next = (cars ?? []).filter((r) => r.startAt > now).sort((a, b) => a.startAt - b.startAt)[0]
+  const night = isNight(now)
 
   return (
-    <section aria-labelledby="diorama-title" className="flex flex-col gap-2">
+    <section
+      aria-labelledby="diorama-title"
+      className={`relative isolate min-h-40 overflow-hidden rounded-[1.3rem] border px-4 py-5 ${
+        night ? 'border-[#3c4d6a] text-[#f4f1e6]' : 'border-[#dce7dc]'
+      }`}
+      style={{ background: skyOf(now) }}
+    >
       <h2 id="diorama-title" className="sr-only">
         家と車
       </h2>
       <div
-        className="relative aspect-[3/2] w-full overflow-hidden rounded-2xl"
-        style={{ background: skyOf(now) }}
+        aria-hidden={broken[state] ? true : undefined}
+        className="-right-[4%] -translate-y-1/2 absolute top-1/2 -z-10 aspect-[3/2] w-[58%]"
       >
         {!broken[state] && (
           <img
             key={state}
             src={`/api/assets/home-image?state=${state}`}
             alt={state === 'away' ? '家の絵（車は出かけています）' : '家の絵（車は家にあります）'}
-            className="absolute inset-0 size-full object-contain"
+            className="size-full object-contain drop-shadow-[0_5px_4px_#45432c26]"
             onError={() => setBroken((b) => ({ ...b, [state]: true }))}
           />
         )}
       </div>
-      <div className="ui-card p-4">
-        {cars === null ? (
-          <p className="text-ink/70">車の予約を読み込めませんでした。</p>
-        ) : upcoming.length === 0 ? (
-          <p>今日は車の予約はありません。</p>
-        ) : (
-          <ul className="flex flex-col gap-1">
-            {upcoming.map((r) => (
-              <li key={r.id} className={r === current ? 'font-bold' : ''}>
-                {r === current ? '車の予約あり（使用中）' : '車の予約あり'}：
-                {timeLabel({ ...r, allDay: false }, today)} {name(r)}
-              </li>
-            ))}
-          </ul>
+      <div className="flex max-w-[52%] flex-col gap-4">
+        <p className="flex items-center gap-1.5 font-bold text-[0.95rem]">
+          <span
+            aria-hidden
+            className={`inline-block size-2 shrink-0 rounded-full ${current ? 'bg-[#bd6d20]' : 'bg-[#208355]'}`}
+          />
+          {cars === undefined
+            ? '車の予約を読み込んでいます…'
+            : cars === null
+              ? '車の予約を読み込めませんでした。'
+              : current
+                ? `車の予約あり（使用中）${name(current) ? `　${name(current)}` : ''}`
+                : '車は空いています'}
+        </p>
+        {cars && (
+          <div className="flex flex-col gap-0.5">
+            {current ? (
+              <>
+                <span className={`text-sm ${night ? 'text-[#d6d9e0]' : 'text-ink/65'}`}>
+                  戻りの予定
+                </span>
+                <b className="text-[1.1rem] tracking-wide">
+                  {hhmm(current.startAt)} – {hhmm(current.endAt)}
+                </b>
+              </>
+            ) : next ? (
+              <>
+                <span className={`text-sm ${night ? 'text-[#d6d9e0]' : 'text-ink/65'}`}>
+                  次の使用　{name(next)}
+                </span>
+                <b className="text-[1.1rem] tracking-wide">
+                  {hhmm(next.startAt)} – {hhmm(next.endAt)}
+                </b>
+              </>
+            ) : (
+              <span className={`text-sm ${night ? 'text-[#d6d9e0]' : 'text-ink/65'}`}>
+                今日は車の予約はありません。
+              </span>
+            )}
+          </div>
         )}
       </div>
     </section>

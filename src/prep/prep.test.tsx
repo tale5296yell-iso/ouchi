@@ -48,7 +48,7 @@ function serve(over: Record<string, (init?: RequestInit) => Response> = {}) {
             id: 'c1',
             mine: false,
             label: '車の予約あり',
-            reservedBy: 'はな',
+            reservedBy: 'm2',
             startAt: START + 13 * 3600,
             endAt: START + 15 * 3600,
           },
@@ -74,7 +74,10 @@ function serve(over: Record<string, (init?: RequestInit) => Response> = {}) {
       }),
     'GET /api/prep/wake': () =>
       Response.json({ settings: null, candidates: [], chosen: null, stale: false, wakeAt: null }),
-    'GET /api/family': () => Response.json({ members: [] }),
+    'GET /api/family': () =>
+      Response.json({
+        members: [{ id: 'm2', displayName: 'はな', color: '#e0607e', shortLabel: 'は' }],
+      }),
     ...over,
   })
 }
@@ -89,6 +92,9 @@ describe('明日の準備', () => {
     expect(within(quick).getByText('13:00〜15:00')).toBeInTheDocument()
     expect(within(quick).getByText(/朝の予定と時間を設定すると出ます/)).toBeInTheDocument()
     expect(within(quick).queryByText('7:30')).not.toBeInTheDocument()
+    // 車の予約者は名前で出す（家族の人の ID は出さない）
+    expect(await screen.findByText(/13:00〜15:00（はな）/)).toBeInTheDocument()
+    expect(screen.queryByText(/m2/)).not.toBeInTheDocument()
     // 家族の時間帯のみの予定は「予定あり」だけ
     expect(screen.getByText('予定あり')).toBeInTheDocument()
   })
@@ -148,12 +154,11 @@ describe('明日の準備', () => {
 })
 
 describe('ホームの「明日の準備」', () => {
-  it('17時より前は出さず、17時からは出す', () => {
-    const { rerender, container } = render(
-      <HomePrep onOpen={() => {}} now={Date.UTC(2027, 0, 10, 7, 59) * 1} />,
-    )
-    expect(container).toBeEmptyDOMElement()
+  it('いつも入口を出し、17時からは目立たせて一言を添える', () => {
+    const { rerender } = render(<HomePrep onOpen={() => {}} now={Date.UTC(2027, 0, 10, 7, 59)} />)
+    expect(screen.getByRole('button', { name: '明日の準備' })).toBeInTheDocument()
+    expect(screen.queryByText(/今夜のうちに/)).not.toBeInTheDocument()
     rerender(<HomePrep onOpen={() => {}} now={Date.UTC(2027, 0, 10, 8, 0)} />)
-    expect(screen.getByRole('button', { name: '明日の準備を見る' })).toBeInTheDocument()
+    expect(screen.getByText(/今夜のうちに/)).toBeInTheDocument()
   })
 })

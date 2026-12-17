@@ -5,6 +5,7 @@ import { DAY, startOfDay, timeLabel, ymdOf } from '@/schedule/date'
 import { type EventView, isDetailed, type Member } from '@/schedule/types'
 import { dueLabel, groupTodos } from '@/todo/group'
 import type { Todo } from '@/todo/types'
+import { Card, Note, Row, Section, SectionAction } from '@/ui/ui'
 import { HomeKondate } from './HomeKondate'
 
 /*
@@ -51,8 +52,6 @@ function Failed({ what, onRetry }: { what: string; onRetry: () => void }) {
   )
 }
 
-const card = 'flex flex-col gap-2 ui-card p-4'
-
 export function HomeToday({ onNavigate }: { onNavigate?: (path: string) => void }) {
   const now = Math.floor(Date.now() / 1000)
   const today = ymdOf(now)
@@ -64,20 +63,55 @@ export function HomeToday({ onNavigate }: { onNavigate?: (path: string) => void 
   const family = useLoad<{ members: Member[] }>('/family', reload)
   const members = family.status === 'ok' ? family.value.members : []
   const byId = (id: string | null) => members.find((m) => m.id === id)
+  const [done, setDone] = useState<Record<string, boolean>>({})
+  const [todoError, setTodoError] = useState<string | null>(null)
+
+  const complete = async (t: Todo) => {
+    const next = !done[t.id]
+    setDone((d) => ({ ...d, [t.id]: next }))
+    setTodoError(null)
+    try {
+      // 保存の前に最新の回を確かめる（日付をまたいで、前日の回のキーで書き換えないため）
+      const latest = await api<{ todos: Todo[] }>('/todos')
+      const cur = latest.todos.find((x) => x.id === t.id)
+      if (!cur || cur.occurrenceKey !== t.occurrenceKey) {
+        setDone((d) => ({ ...d, [t.id]: !next }))
+        setReload((n) => n + 1)
+        setTodoError('やることが更新されていました。もう一度確かめてください。')
+        return
+      }
+      await api(`/todos/${t.id}/${next ? 'complete' : 'undo'}`, {
+        method: 'POST',
+        body: { key: t.occurrenceKey },
+      })
+    } catch (e) {
+      setDone((d) => ({ ...d, [t.id]: !next }))
+      setTodoError((e as Error).message)
+    }
+  }
 
   return (
     <>
-      <section aria-labelledby="home-events" className={card}>
-        <h2 id="home-events" className="text-lg">
-          今日の予定
-        </h2>
-        {events.status === 'loading' && <p className="text-ink/70">読み込んでいます…</p>}
+      <Section
+        id="home-events"
+        title="今日の予定"
+        action={
+          onNavigate && (
+            <SectionAction icon="add" onClick={() => onNavigate('/schedule')}>
+              追加
+            </SectionAction>
+          )
+        }
+      >
+        {events.status === 'loading' && <Note>読み込んでいます…</Note>}
         {events.status === 'error' && <Failed what="今日の予定" onRetry={retry} />}
         {events.status === 'ok' && events.value.events.length === 0 && (
-          <p className="text-ink/70">今日の予定はありません。</p>
+          <Card padded>
+            <p className="text-ink/70">今日の予定はありません。</p>
+          </Card>
         )}
         {events.status === 'ok' && events.value.events.length > 0 && (
-          <ul className="flex flex-col gap-2">
+          <Card as="ul">
             {[...events.value.events]
               .sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.startAt - b.startAt)
               .map((e) => {
@@ -87,39 +121,35 @@ export function HomeToday({ onNavigate }: { onNavigate?: (path: string) => void 
                       .filter((m): m is Member => Boolean(m))
                   : []
                 return (
-                  <li key={`${e.id}:${e.startAt}`} className="flex items-start gap-3">
-                    <span className="w-24 shrink-0 text-ink/70 text-sm">{timeLabel(e, today)}</span>
-                    <span className="min-w-0 flex-1">
-                      <span className="line-clamp-2 break-words">
+                  <li key={`${e.id}:${e.startAt}`}>
+                    <Row
+                      aside={who.length > 0 ? who.map((m) => m.displayName).join('・') : undefined}
+                      onClick={onNavigate ? () => onNavigate('/schedule') : undefined}
+                    >
+                      <span className="line-clamp-2 break-words font-bold">
                         {isDetailed(e) ? e.title : '予定あり'}
                       </span>
-                      {who.length > 0 && (
-                        <span className="text-ink/60 text-xs">
-                          {who.map((m) => m.displayName).join('・')}
-                        </span>
-                      )}
-                    </span>
+                      <span className="text-ink/65 text-sm">{timeLabel(e, today)}</span>
+                    </Row>
                   </li>
                 )
               })}
-          </ul>
+          </Card>
         )}
-        {onNavigate && (
-          <button
-            type="button"
-            onClick={() => onNavigate('/schedule')}
-            className="min-h-11 self-start text-schedule-strong underline"
-          >
-            予定のタブへ
-          </button>
-        )}
-      </section>
+      </Section>
 
-      <section aria-labelledby="home-todos" className={card}>
-        <h2 id="home-todos" className="text-lg">
-          今日のやること
-        </h2>
-        {todos.status === 'loading' && <p className="text-ink/70">読み込んでいます…</p>}
+      <Section
+        id="home-todos"
+        title="やること"
+        action={
+          onNavigate && (
+            <SectionAction icon="add" onClick={() => onNavigate('/todo')}>
+              追加
+            </SectionAction>
+          )
+        }
+      >
+        {todos.status === 'loading' && <Note>読み込んでいます…</Note>}
         {todos.status === 'error' && <Failed what="やること" onRetry={retry} />}
         {todos.status === 'ok' &&
           (() => {
@@ -131,58 +161,68 @@ export function HomeToday({ onNavigate }: { onNavigate?: (path: string) => void 
               ...g.repeating.filter((t) => t.repeat === 'daily'),
             ]
             if (list.length === 0)
-              return <p className="text-ink/70">今日のやることはありません。</p>
+              return (
+                <Card padded>
+                  <p className="text-ink/70">今日のやることはありません。</p>
+                </Card>
+              )
             return (
               <>
-                <ul className="flex flex-col gap-1">
-                  {list.slice(0, MAX_TODOS).map((t) => (
-                    <li key={t.id} className="flex items-baseline justify-between gap-2">
-                      <span className="line-clamp-2 min-w-0 break-words">
-                        {t.priority === 3 && (
-                          <span className="mr-1 rounded bg-todo-strong px-1.5 text-white text-xs">
-                            緊急
-                          </span>
-                        )}
-                        {t.title}
-                        {t.assigneeMemberId && byId(t.assigneeMemberId) && (
-                          <span className="text-ink/60 text-xs">
-                            （{byId(t.assigneeMemberId)?.displayName}）
-                          </span>
-                        )}
-                      </span>
-                      <span
-                        className={`shrink-0 text-xs ${
-                          t.dueAt !== null && t.dueAt < now ? 'text-todo-strong' : 'text-ink/60'
-                        }`}
-                      >
-                        {t.dueAt !== null ? dueLabel(t.dueAt) : '毎日'}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-                {list.length > MAX_TODOS && (
-                  <p className="text-ink/70 text-sm">ほか {list.length - MAX_TODOS} 件</p>
-                )}
+                <Card as="ul">
+                  {list.slice(0, MAX_TODOS).map((t) => {
+                    const checked = Boolean(done[t.id])
+                    const who = t.assigneeMemberId ? byId(t.assigneeMemberId)?.displayName : '家族'
+                    return (
+                      <li key={t.id}>
+                        <Row
+                          aside={
+                            <span
+                              className={
+                                t.dueAt !== null && t.dueAt < now ? 'text-todo-strong' : undefined
+                              }
+                            >
+                              {who ?? ''}
+                            </span>
+                          }
+                        >
+                          <label className="flex min-h-11 items-center gap-3">
+                            <input
+                              type="checkbox"
+                              className="ui-check"
+                              checked={checked}
+                              onChange={() => void complete(t)}
+                            />
+                            <span
+                              className={`line-clamp-2 min-w-0 break-words ${checked ? 'text-ink/45 line-through' : ''}`}
+                            >
+                              {t.priority === 3 && (
+                                <span className="mr-1 rounded bg-todo-strong px-1.5 text-white text-xs">
+                                  緊急
+                                </span>
+                              )}
+                              {t.title}
+                              <span className="sr-only">
+                                （{t.dueAt !== null ? dueLabel(t.dueAt) : '毎日'}）
+                              </span>
+                            </span>
+                          </label>
+                        </Row>
+                      </li>
+                    )
+                  })}
+                </Card>
+                {list.length > MAX_TODOS && <Note>ほか {list.length - MAX_TODOS} 件</Note>}
               </>
             )
           })()}
-        {onNavigate && (
-          <button
-            type="button"
-            onClick={() => onNavigate('/todo')}
-            className="min-h-11 self-start text-todo-strong underline"
-          >
-            Todo のタブへ
-          </button>
+        {todoError && (
+          <p role="alert" className="text-sm">
+            完了にできませんでした（{todoError}）
+          </p>
         )}
-      </section>
+      </Section>
 
-      <section aria-labelledby="home-kondate" className={card}>
-        <h2 id="home-kondate" className="text-lg">
-          こんだて
-        </h2>
-        <HomeKondate onNavigate={onNavigate} />
-      </section>
+      <HomeKondate onNavigate={onNavigate} />
     </>
   )
 }

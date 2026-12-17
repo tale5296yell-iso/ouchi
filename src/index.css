@@ -200,3 +200,43 @@ body {
 .ui-card > li + li > .ui-row {
   border-top: 1px solid #eeeae2;
 }
+
+/* 丸いチェック（見本のやること・持ち物）。押せる所は 44px の行で確保する */
+.ui-check {
+  appearance: none;
+  flex-shrink: 0;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: 9999px;
+  border: 1.5px solid #85988c;
+  display: inline-grid;
+  place-content: center;
+  background: #fff;
+  cursor: pointer;
+}
+.ui-check::after {
+  content: "";
+  width: 0.4rem;
+  height: 0.7rem;
+  border: solid #fff;
+  border-width: 0 2.2px 2.2px 0;
+  transform: translateY(-1px) rotate(45deg);
+  opacity: 0;
+}
+.ui-check:checked {
+  background: var(--tab-strong, var(--color-home-strong));
+  border-color: transparent;
+  animation: todo-pop 0.3s ease-out;
+}
+.ui-check:checked::after {
+  opacity: 1;
+}
+.ui-check:focus-visible {
+  outline: 2px solid var(--tab-strong, var(--color-home-strong));
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-check:checked {
+    animation: none;
+  }
+}
