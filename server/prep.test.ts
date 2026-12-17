@@ -262,6 +262,19 @@ describe('天気', () => {
     expect(await forecastOf(env.DB, '27', 1_000_000)).toBeNull()
   })
 
+  it('本番の前の版が読む行は、日ごとの配列のまま残す（仮公開と本番は同じ D1）', async () => {
+    const { env, db } = await family()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json(BODY)),
+    )
+    await forecastOf(env.DB, '13', 1_000_000)
+    const row = db.prepare("SELECT body FROM weather_cache WHERE area = '13'").get() as {
+      body: string
+    }
+    expect(Array.isArray(JSON.parse(row.body))).toBe(true)
+  })
+
   it('前の形（日ごとの配列だけ）の控えも読める', async () => {
     const { env, db } = await family()
     vi.stubGlobal(

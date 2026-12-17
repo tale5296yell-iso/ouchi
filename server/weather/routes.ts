@@ -95,7 +95,9 @@ export async function forecastOf(
     cached
       ? { days: JSON.parse(cached.body) as DayForecast[], current: readCurrent(cachedNow, now) }
       : null
-  if (cached && now - cached.at < CACHE_SEC) return fromCache()
+  // 両方の行が新しいときだけ控えを使う（前の版が配列の行だけを新しくしたとき、今の天気を古いまま使わない）
+  if (cached && now - cached.at < CACHE_SEC && cachedNow && now - cachedNow.at < CACHE_SEC)
+    return fromCache()
   try {
     const url =
       'https://api.open-meteo.com/v1/forecast' +
