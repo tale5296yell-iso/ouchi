@@ -8,6 +8,7 @@ import { withFavorite } from '@/kondate/lib/recipeTags'
 import { requireMember, requireUser } from '../auth/require'
 import type { AppEnv } from '../env'
 import { nowSec } from '../lib/crypto'
+import { plan } from './plan'
 import { bumpVersion, loadNgFoods, loadRecipe, loadRecipes, loadSettings, withNg } from './repo'
 
 /*
@@ -52,6 +53,7 @@ const requireOpen = createMiddleware<AppEnv>(async (c, next) => {
   await next()
 })
 kondate.use('*', requireOpen)
+kondate.route('/', plan)
 
 /** 家族の設定のうち、K-1 の画面で使う物（NG 食材と人数）。編集は K-3 */
 kondate.get('/household', async (c) => {

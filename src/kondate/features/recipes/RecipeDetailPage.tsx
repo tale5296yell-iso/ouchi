@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   Baby,
   CalendarDays,
+  CalendarPlus,
   CircleAlert,
   Pencil,
   Trash2,
@@ -32,6 +33,7 @@ import { formatQuantity } from '@/kondate/lib/quantity'
 import { sectionById } from '@/kondate/lib/sections'
 import { servingsLabel } from '@/kondate/lib/servings'
 import { cn } from '@/kondate/lib/utils'
+import { AddToPlanSheet } from './AddToPlanSheet'
 import { FavoriteButton } from './FavoriteButton'
 import { RatingBadge, RecipeMeta } from './RecipeMeta'
 
@@ -91,6 +93,7 @@ export function RecipeDetailPage() {
 }
 
 function RecipeDetail({ recipe }: { recipe: RecipeWithNg }) {
+  const [adding, setAdding] = useState(false)
   const openedFrom = useOpenedFrom()
   const navigate = useNavigate()
   const allergy = hasAllergy(recipe.ngMatches)
@@ -258,7 +261,13 @@ function RecipeDetail({ recipe }: { recipe: RecipeWithNg }) {
         </div>
       </div>
 
-      {/* 「献立に追加」は献立（K-2）で戻す */}
+      <div className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] -mx-4 mt-4 bg-background/95 px-4 py-3 backdrop-blur lg:bottom-0">
+        <Button size="lg" className="w-full lg:w-auto" onClick={() => setAdding(true)}>
+          <CalendarPlus aria-hidden />
+          献立に追加
+        </Button>
+      </div>
+      <AddToPlanSheet open={adding} onOpenChange={setAdding} recipe={recipe} />
     </>
   )
 }

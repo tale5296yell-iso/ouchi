@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { withFavorite } from '@/kondate/lib/recipeTags'
 import { ApiError } from './client'
-import type { NgFood, RecipeInput, RecipeWithNg } from './schema'
+import type { HomeData, MealChange, NgFood, RecipeInput, RecipeWithNg, WeekPlan } from './schema'
 
 /*
  * こんだての画面から使う API（/api/kondate/*）。ログインはおうちの Cookie。
@@ -48,6 +48,37 @@ export const queryKeys = {
   status: ['kondate', 'status'] as const,
   household: ['kondate', 'household'] as const,
   recipes: ['kondate', 'recipes'] as const,
+  home: (date: string) => ['kondate', 'home', date] as const,
+  week: (weekStart: string) => ['kondate', 'week', weekStart] as const,
+}
+
+export function useHome(date: string) {
+  return useQuery({
+    queryKey: queryKeys.home(date),
+    queryFn: () => request<HomeData>('GET', `/home?date=${encodeURIComponent(date)}`),
+  })
+}
+
+export function useWeekPlan(weekStart: string) {
+  return useQuery({
+    queryKey: queryKeys.week(weekStart),
+    queryFn: () => request<WeekPlan>('GET', `/weeks/${encodeURIComponent(weekStart)}`),
+  })
+}
+
+/** 献立の変更。成功すると取り消し用の previous を返す。断られたら ApiError の文を出す */
+export function useApplyMealChanges() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (changes: MealChange[]) =>
+      request<{ previous: MealChange[] }>('POST', '/meal-changes', { changes }),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['kondate', 'week'] })
+      qc.invalidateQueries({ queryKey: ['kondate', 'home'] })
+      // 献立に入った回数（よく作る順）が変わる
+      qc.invalidateQueries({ queryKey: queryKeys.recipes })
+    },
+  })
 }
 
 export function useKondateStatus() {
@@ -84,7 +115,8 @@ export function useUpdateRecipe() {
   return useMutation({
     mutationFn: (v: { id: string; recipe: RecipeInput }) =>
       request<RecipeWithNg>('PUT', `/recipes/${encodeURIComponent(v.id)}`, v.recipe),
-    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.recipes }),
+    // 料理名や材料が変わると、献立の表示・NG の警告も変わる
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['kondate'] }),
   })
 }
 
@@ -93,7 +125,8 @@ export function useDeleteRecipe() {
   return useMutation({
     mutationFn: (id: string) =>
       request<{ ok: true }>('DELETE', `/recipes/${encodeURIComponent(id)}`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.recipes }),
+    // 献立に入っていた分はメモに変わる
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['kondate'] }),
   })
 }
 

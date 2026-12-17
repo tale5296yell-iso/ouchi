@@ -3,7 +3,6 @@ import { TriangleAlert } from 'lucide-react'
 import type { NgMatch } from '@/kondate/api'
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -12,18 +11,19 @@ import {
 } from '@/kondate/components/ui/alert-dialog'
 
 /*
- * アレルギー食材を含む料理を、手で献立に入れるときの確認（プラン「NG食材の安全設計」）。
- * 食材名を明記し、「入れない」を先（安全側）に置く。
+ * アレルギー食材を含む料理を、手で献立に入れようとしたときの知らせ（kondate-merge.md の 4.7）。
+ * おうちでは「それでも入れる」の例外を作らない（サーバーも保存を断る）。入れたいときは NG 食材を直す。
  */
 type Props = {
   open: boolean
   recipeName: string
   matches: NgMatch[]
   onCancel: () => void
-  onConfirm: () => void
+  /** 旧 kondate-ui の「それでも入れる」。おうちでは使わない（呼ばない） */
+  onConfirm?: () => void
 }
 
-export function AllergenConfirmDialog({ open, recipeName, matches, onCancel, onConfirm }: Props) {
+export function AllergenConfirmDialog({ open, recipeName, matches, onCancel }: Props) {
   const allergens = matches.filter((m) => m.severity === 'allergy')
   const names = allergens.map((m) => m.ngName).join('・')
   return (
@@ -44,21 +44,14 @@ export function AllergenConfirmDialog({ open, recipeName, matches, onCancel, onC
               ))}
             </ul>
             <p className="text-muted-foreground">
-              食べられる人の分だけ作るなど、事情があるときだけ入れてください。
+              アレルギーの料理は、献立に入れられません。入れたいときは、NG
+              食材の設定を直してください。
             </p>
           </div>
         </AlertDialogDescription>
         <AlertDialogFooter>
-          <AlertDialogAction variant="outline" className="text-destructive" onClick={onConfirm}>
-            それでも入れる
-          </AlertDialogAction>
-          {/* 安全側の「入れない」を主ボタンの見た目にする */}
-          <AlertDialogCancel
-            autoFocus
-            onClick={onCancel}
-            className="border-transparent bg-primary text-primary-foreground hover:bg-primary/90"
-          >
-            入れない
+          <AlertDialogCancel autoFocus onClick={onCancel}>
+            閉じる
           </AlertDialogCancel>
         </AlertDialogFooter>
       </AlertDialogContent>

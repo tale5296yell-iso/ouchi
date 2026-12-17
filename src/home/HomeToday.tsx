@@ -1,4 +1,3 @@
-import { ExternalLink } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { api } from '@/lib/api'
@@ -6,6 +5,7 @@ import { DAY, startOfDay, timeLabel, ymdOf } from '@/schedule/date'
 import { type EventView, isDetailed, type Member } from '@/schedule/types'
 import { dueLabel, groupTodos } from '@/todo/group'
 import type { Todo } from '@/todo/types'
+import { HomeKondate } from './HomeKondate'
 
 /*
  * ホームの「今日」（PR 3-4、requirements.md の 4.10・6.3・6.4）。
@@ -14,8 +14,8 @@ import type { Todo } from '@/todo/types'
  * 欄ごとに読み、読めなかった欄だけ「読み込めませんでした」と「もう一度」を出す。
  */
 
-/** こんだて（別のアプリ。kondate-integration.md の段階①：リンクだけ） */
-export const KONDATE_URL = 'https://kondate.kondate-home.workers.dev'
+export { KONDATE_URL } from './HomeKondate'
+
 const MAX_TODOS = 5
 
 type Load<T> = { status: 'loading' } | { status: 'error' } | { status: 'ok'; value: T }
@@ -181,16 +181,7 @@ export function HomeToday({ onNavigate }: { onNavigate?: (path: string) => void 
         <h2 id="home-kondate" className="text-lg">
           こんだて
         </h2>
-        <a
-          href={KONDATE_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex min-h-11 items-center gap-1 self-start font-bold text-kondate-strong underline"
-        >
-          こんだてを開く
-          <ExternalLink aria-hidden className="size-4" />
-          <span className="sr-only">（別のアプリが開きます）</span>
-        </a>
+        <HomeKondate onNavigate={onNavigate} />
       </section>
     </>
   )
