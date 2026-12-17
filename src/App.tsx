@@ -40,6 +40,37 @@ export function App() {
   if (meState.status === 'signed-out') {
     return <SignedOutScreen onSignedIn={reloadMe} />
   }
+  if (meState.status === 'offline') {
+    // 圏外で開いた（最後に所属を確かめてから7日の内）：こんだての買い物だけ（kondate-merge.md の 4.8）
+    return (
+      <Layout tab={tab} onNavigate={navigate}>
+        {tab.id === 'kondate' ? (
+          <Suspense fallback={<p className="text-ink/70">読み込んでいます…</p>}>
+            <KondateApp scope={meState.scope} offline />
+          </Suspense>
+        ) : (
+          <section className="flex flex-col gap-3 rounded-2xl bg-white p-4 shadow-sm">
+            <p role="alert">圏外のため、ここは開けません。電波のある所で開き直してください。</p>
+            <p>買い物リストは、こんだてのタブから見られます。</p>
+            <button
+              type="button"
+              onClick={() => navigate('/kondate/shopping')}
+              className="min-h-11 self-start rounded-xl bg-kondate-strong px-4 font-bold text-white"
+            >
+              買い物リストを開く
+            </button>
+            <button
+              type="button"
+              onClick={reloadMe}
+              className="min-h-11 self-start rounded-xl border border-ink/20 px-4 font-bold"
+            >
+              もう一度つなぐ
+            </button>
+          </section>
+        )}
+      </Layout>
+    )
+  }
 
   const { me } = meState
   return (
@@ -56,7 +87,14 @@ export function App() {
         {tab.id === 'kondate' &&
           (me.member ? (
             <Suspense fallback={<p className="text-ink/70">読み込んでいます…</p>}>
-              <KondateApp key={me.member.id} />
+              <KondateApp
+                key={me.member.id}
+                scope={{
+                  userId: me.user.id,
+                  memberId: me.member.id,
+                  familyId: me.member.family.id,
+                }}
+              />
             </Suspense>
           ) : (
             <PlaceholderPage what="こんだて" />

@@ -52,46 +52,58 @@ export function HomeKondate({ onNavigate }: { onNavigate?: (path: string) => voi
       </a>
     )
   }
+  const shop = state.home.shopping
   return (
-    <ul className="flex flex-col gap-2">
-      {state.home.meals.map((m) => (
-        <li key={m.slot} className="flex flex-col gap-1">
-          <p className="text-sm text-ink/70">今日の{SLOT_LABELS[m.slot]}</p>
-          {m.dishes.length === 0 ? (
-            <button
-              type="button"
-              onClick={() => onNavigate('/kondate/plan')}
-              className="min-h-11 self-start text-kondate-strong underline"
-            >
-              まだ決まっていません（献立へ）
-            </button>
-          ) : (
-            <ul className="flex flex-wrap gap-2">
-              {m.dishes.map((d) => {
-                const title = d.recipe?.name ?? d.entry.freeText ?? ''
-                const allergy = hasAllergy(d.ngMatches)
-                return (
-                  <li key={`${d.position}-${title}`}>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onNavigate(d.recipe ? `/kondate/recipes/${d.recipe.id}` : '/kondate/plan')
-                      }
-                      className={`flex min-h-11 items-center gap-1 rounded-xl border px-3 font-bold ${
-                        allergy ? 'border-red-700 text-red-700' : 'border-ink/20'
-                      }`}
-                    >
-                      {allergy && <TriangleAlert aria-label="アレルギー" className="size-4" />}
-                      {d.recipe?.emoji && <span aria-hidden>{d.recipe.emoji}</span>}
-                      {title}
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="flex flex-col gap-2">
+        {state.home.meals.map((m) => (
+          <li key={m.slot} className="flex flex-col gap-1">
+            <p className="text-sm text-ink/70">今日の{SLOT_LABELS[m.slot]}</p>
+            {m.dishes.length === 0 ? (
+              <button
+                type="button"
+                onClick={() => onNavigate('/kondate/plan')}
+                className="min-h-11 self-start text-kondate-strong underline"
+              >
+                まだ決まっていません（献立へ）
+              </button>
+            ) : (
+              <ul className="flex flex-wrap gap-2">
+                {m.dishes.map((d) => {
+                  const title = d.recipe?.name ?? d.entry.freeText ?? ''
+                  const allergy = hasAllergy(d.ngMatches)
+                  return (
+                    <li key={`${d.position}-${title}`}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onNavigate(d.recipe ? `/kondate/recipes/${d.recipe.id}` : '/kondate/plan')
+                        }
+                        className={`flex min-h-11 items-center gap-1 rounded-xl border px-3 font-bold ${
+                          allergy ? 'border-red-700 text-red-700' : 'border-ink/20'
+                        }`}
+                      >
+                        {allergy && <TriangleAlert aria-label="アレルギー" className="size-4" />}
+                        {d.recipe?.emoji && <span aria-hidden>{d.recipe.emoji}</span>}
+                        {title}
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ul>
+      {shop && shop.total > 0 && (
+        <button
+          type="button"
+          onClick={() => onNavigate('/kondate/shopping')}
+          className="min-h-11 self-start text-kondate-strong underline"
+        >
+          買い物リスト：{shop.checked}/{shop.total} 買った
+        </button>
+      )}
+    </>
   )
 }

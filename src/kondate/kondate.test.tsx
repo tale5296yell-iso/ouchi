@@ -39,6 +39,8 @@ const household = {
   memberCount: 2,
 }
 
+const SCOPE = { userId: 'u1', memberId: 'm1', familyId: 'f1' }
+
 function open(path: string) {
   window.history.pushState(null, '', path)
 }
@@ -54,13 +56,13 @@ describe('こんだてのタブ', () => {
       'GET /api/kondate/status': () => Response.json({ enabled: false, ngConfirmed: false }),
     })
     open('/kondate')
-    render(<KondateApp />)
+    render(<KondateApp scope={SCOPE} />)
     expect(await screen.findByText(/今はこんだてのアプリで扱います/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /こんだてを開く/ })).toHaveAttribute('target', '_blank')
     expect(calls.map((c) => c.key)).toEqual(['GET /api/kondate/status'])
   })
 
-  it('一覧から詳細を開くと、アレルギーの材料が目立ち、買い物・AI は準備中', async () => {
+  it('一覧から詳細を開くと、アレルギーの材料が目立ち、AI は準備中', async () => {
     const user = userEvent.setup()
     route({
       'GET /api/kondate/status': () => Response.json({ enabled: true, ngConfirmed: false }),
@@ -68,7 +70,7 @@ describe('こんだてのタブ', () => {
       'GET /api/kondate/recipes': () => Response.json([oyakodon]),
     })
     open('/kondate')
-    render(<KondateApp />)
+    render(<KondateApp scope={SCOPE} />)
     // /kondate はレシピの一覧へ
     expect(await screen.findByRole('list', { name: 'レシピの一覧' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/kondate/recipes')
@@ -78,10 +80,8 @@ describe('こんだてのタブ', () => {
     expect(screen.getAllByText(/卵/).length).toBeGreaterThan(0)
 
     const nav = screen.getByRole('navigation', { name: 'こんだての中の切り替え' })
-    await user.click(within(nav).getByRole('link', { name: '買い物' }))
-    expect(
-      await screen.findByText(/買い物リストは、おうちに移している途中です/),
-    ).toBeInTheDocument()
+    await user.click(within(nav).getByRole('link', { name: 'AI' }))
+    expect(await screen.findByText(/AI に頼むは、おうちに移している途中です/)).toBeInTheDocument()
   })
 
   it('新しいレシピを登録できる（何人前は家族の人数から始まる）', async () => {
@@ -94,7 +94,7 @@ describe('こんだてのタブ', () => {
         Response.json({ ...oyakodon, id: 'r-new' }, { status: 201 }),
     })
     open('/kondate/recipes')
-    render(<KondateApp />)
+    render(<KondateApp scope={SCOPE} />)
     await user.click(await screen.findByRole('link', { name: /レシピを登録/ }))
     expect(window.location.pathname).toBe('/kondate/recipes/new')
     await user.type(await screen.findByLabelText('料理名'), '親子丼')
@@ -139,7 +139,7 @@ describe('こんだてのタブ', () => {
       [`GET /api/kondate/weeks/${monday}`]: () => Response.json({ weekStart: monday, days }),
     })
     open('/kondate/plan')
-    render(<KondateApp />)
+    render(<KondateApp scope={SCOPE} />)
     expect((await screen.findAllByText('親子丼')).length).toBeGreaterThan(0)
   })
 
@@ -153,7 +153,7 @@ describe('こんだてのタブ', () => {
       'GET /api/kondate/recipes': () => Response.json([]),
     })
     open('/kondate')
-    render(<KondateApp />)
+    render(<KondateApp scope={SCOPE} />)
     expect(await screen.findByRole('heading', { name: 'こんだてをはじめる' })).toBeInTheDocument()
     const start = screen.getByRole('button', { name: /はじめる/ })
     expect(start).toBeDisabled()

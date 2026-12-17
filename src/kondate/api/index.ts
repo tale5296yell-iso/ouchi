@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { withFavorite } from '@/kondate/lib/recipeTags'
+import { wipeKondateDevice } from '@/kondate/scope'
 import { ApiError } from './client'
 import type {
   AiUsage,
@@ -42,7 +43,11 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
   if (res.ok) return (await res.json()) as T
   const err = ((await res.json().catch(() => null)) as ErrorBody | null)?.error
-  if (res.status === 401) throw new ApiError(err?.message ?? 'ログインしてください', 'unauthorized')
+  if (res.status === 401 || err?.code === 'no_family') {
+    // ログインが切れた・家族から外れた：こんだての端末の控えを消す（4.8）
+    void wipeKondateDevice()
+    throw new ApiError(err?.message ?? 'ログインしてください', 'unauthorized')
+  }
   if (err?.code === 'kondate_closed') throw new ApiError(err.message ?? '', 'closed')
   throw new ApiError(err?.message ?? 'サーバーでエラーが起きました', 'server')
 }
