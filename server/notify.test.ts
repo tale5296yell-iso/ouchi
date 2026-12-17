@@ -199,6 +199,30 @@ describe('予定の通知', () => {
     expect(due.every((d) => d.userId === adminId)).toBe(true)
   })
 
+  it('「この回以降」で分けても、各人の通知は新しい繰り返しに引き継ぐ', async () => {
+    const { env, admin, spouse, spouseId } = await family()
+    const e = await create(env, admin, { rrule: 'FREQ=DAILY' })
+    await remind(env, spouse, e.id, 5)
+    const r = await api(env, admin, `/events/${e.id}/split`, 'POST', {
+      version: e.version,
+      key: T + 2 * DAY,
+      title: '歯医者（新）',
+      startAt: T + 2 * DAY + H,
+      endAt: T + 2 * DAY + 2 * H,
+      visibility: 'full',
+      rrule: 'FREQ=DAILY',
+    })
+    expect(r.status).toBe(201)
+    const due = await dueReminders(env.DB, T - DAY, T + 4 * DAY)
+    expect(due.every((d) => d.userId === spouseId)).toBe(true)
+    expect(due.map((d) => d.fireAt)).toEqual([
+      T - 5 * MIN,
+      T + DAY - 5 * MIN,
+      T + 2 * DAY + H - 5 * MIN,
+      T + 3 * DAY + H - 5 * MIN,
+    ])
+  })
+
   it('家族から外れた人には届かない', async () => {
     const { env, db, admin, spouse, spouseId } = await family()
     const e = await create(env, admin)
