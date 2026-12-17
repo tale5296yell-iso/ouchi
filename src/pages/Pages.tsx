@@ -2,6 +2,8 @@ import { useState } from 'react'
 
 import { logout, type Me } from '@/auth/useMe'
 import { FamilySection } from '@/family/FamilySection'
+import { GarbageSection } from '@/garbage/GarbageSection'
+import { HomeGarbage } from '@/garbage/HomeGarbage'
 import { HomeDiorama } from '@/home/HomeDiorama'
 import { HomeToday } from '@/home/HomeToday'
 import { NotifySettings } from '@/notify/NotifySettings'
@@ -35,6 +37,7 @@ export function HomePage({ me, onNavigate }: { me: Me; onNavigate?: (path: strin
       <HomeDiorama />
       {onNavigate && <CarConflictNotice onOpen={() => onNavigate('/schedule')} />}
       <HomeToday onNavigate={onNavigate} />
+      <HomeGarbage />
       <InstallHintCard />
     </>
   )
@@ -98,6 +101,11 @@ export function LifePage({
       {me.member && (
         <Card>
           <FamilySection me={me} onChanged={onChanged} />
+        </Card>
+      )}
+      {me.member && (
+        <Card>
+          <GarbageSection />
         </Card>
       )}
       {me.member && (

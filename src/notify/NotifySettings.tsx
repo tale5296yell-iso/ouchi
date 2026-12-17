@@ -11,6 +11,8 @@ type Setting = { kind: string; enabled: boolean; time: string | null }
 
 const LABELS: Record<string, { label: string; note: string }> = {
   event: { label: '予定の通知', note: '予定ごとに決めた時間に届きます（予定を開いて決めます）' },
+  garbage_evening: { label: 'ゴミ出し（前の晩）', note: '次の日がゴミの日のときだけ届きます' },
+  garbage_morning: { label: 'ゴミ出し（当日の朝）', note: 'その日がゴミの日のときだけ届きます' },
 }
 
 export function NotifySettings() {
@@ -72,28 +74,40 @@ export function NotifySettings() {
       {settings?.map((s) => {
         const l = LABELS[s.kind]
         if (!l) return null
+        const save = (enabled: boolean, time: string | null) =>
+          run(async () => {
+            await api(`/notify/settings/${s.kind}`, {
+              method: 'PUT',
+              body: { enabled, time: time ?? undefined },
+            })
+            return undefined
+          })
         return (
-          <label key={s.kind} className="flex min-h-11 items-start gap-2">
-            <input
-              type="checkbox"
-              className="mt-1 size-5"
-              checked={s.enabled}
-              disabled={busy}
-              onChange={(e) =>
-                run(async () => {
-                  await api(`/notify/settings/${s.kind}`, {
-                    method: 'PUT',
-                    body: { enabled: e.target.checked, time: s.time ?? undefined },
-                  })
-                  return undefined
-                })
-              }
-            />
-            <span>
-              <span className="font-bold">{l.label}</span>
-              <span className="block text-ink/70 text-sm">{l.note}</span>
-            </span>
-          </label>
+          <div key={s.kind} className="flex flex-wrap items-start gap-2">
+            <label className="flex min-h-11 flex-1 items-start gap-2">
+              <input
+                type="checkbox"
+                className="mt-1 size-5"
+                checked={s.enabled}
+                disabled={busy}
+                onChange={(e) => save(e.target.checked, s.time)}
+              />
+              <span>
+                <span className="font-bold">{l.label}</span>
+                <span className="block text-ink/70 text-sm">{l.note}</span>
+              </span>
+            </label>
+            {s.time !== null && (
+              <input
+                type="time"
+                aria-label={`${l.label}の時刻`}
+                className="min-h-11 rounded-xl border border-ink/20 bg-white px-2"
+                value={s.time}
+                disabled={busy || !s.enabled}
+                onChange={(e) => e.target.value && save(s.enabled, e.target.value)}
+              />
+            )}
+          </div>
         )
       })}
       {message && (

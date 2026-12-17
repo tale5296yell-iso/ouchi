@@ -61,6 +61,8 @@ describe('移行', () => {
       'event_reminders',
       'events',
       'families',
+      'garbage_exceptions',
+      'garbage_rules',
       'invitations',
       'kondate_ai_calls',
       'kondate_counters',

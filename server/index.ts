@@ -9,6 +9,8 @@ import { car } from './car/routes'
 import type { AppEnv } from './env'
 import { events } from './events/routes'
 import { family } from './family/routes'
+import { planGarbage } from './garbage/notify'
+import { garbage } from './garbage/routes'
 import { kondate } from './kondate/routes'
 import { nowSec } from './lib/crypto'
 import { me } from './me'
@@ -39,6 +41,7 @@ app.route('/todos', todos)
 app.route('/kondate', kondate)
 app.route('/push', push)
 app.route('/notify', notify)
+app.route('/garbage', garbage)
 
 app.notFound((c) => c.json({ error: { code: 'not_found', message: '見つかりません' } }, 404))
 app.onError((err, c) => {
@@ -53,12 +56,17 @@ app.onError((err, c) => {
   return c.json({ error: { code: 'server_error', message: 'サーバーでエラーが起きました' } }, 500)
 })
 
-/** 毎分：予定の通知を送信箱に入れてから、送る時刻を過ぎた物を送る */
+/** 毎分：予定・ゴミ出しの通知を送信箱に入れてから、送る時刻を過ぎた物を送る */
 async function everyMinute(env: AppEnv['Bindings'], now: number) {
-  try {
-    await planEventReminders(env.DB, now)
-  } catch (e) {
-    console.error('予定の通知の準備が失敗', e)
+  for (const [name, plan] of [
+    ['予定', planEventReminders],
+    ['ゴミ出し', planGarbage],
+  ] as const) {
+    try {
+      await plan(env.DB, now)
+    } catch (e) {
+      console.error(`${name}の通知の準備が失敗`, e)
+    }
   }
   await dispatchDue(env, now)
 }

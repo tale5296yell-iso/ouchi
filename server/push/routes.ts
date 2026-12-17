@@ -2,6 +2,7 @@ import { type Context, Hono } from 'hono'
 
 import { requireUser } from '../auth/require'
 import type { AppEnv, Bindings } from '../env'
+import { garbageJobStillDue } from '../garbage/notify'
 import { nowSec, randomToken } from '../lib/crypto'
 import { text } from '../lib/validate'
 import { eventJobStillDue } from '../notify/events'
@@ -128,6 +129,8 @@ push.get('/jobs', async (c) => {
 const MESSAGES: Record<string, { title: string; body: string; url: string }> = {
   test: { title: 'おうち', body: 'テストの通知です', url: '/life' },
   event: { title: 'おうち', body: '予定の通知があります', url: '/schedule' },
+  garbage_evening: { title: 'おうち', body: '明日はゴミの日です', url: '/' },
+  garbage_morning: { title: 'おうち', body: '今日はゴミの日です', url: '/' },
 }
 
 /** 送り損ねてから、これより経った物は送らない（Cron が止まっていたときに、古い通知をまとめて送らない） */
@@ -142,6 +145,8 @@ async function stillDue(
   if (job.kind === 'test') return true
   if (now - job.fire_at > STALE_SEC) return false
   if (job.kind === 'event') return eventJobStillDue(db, job)
+  if (job.kind === 'garbage_evening' || job.kind === 'garbage_morning')
+    return garbageJobStillDue(db, job)
   return false
 }
 
