@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { api } from '@/lib/api'
 import { DAY, startOfDay, timeLabel, ymdOf } from '@/schedule/date'
@@ -17,25 +17,39 @@ import { HomeKondate } from './HomeKondate'
 
 export { KONDATE_URL } from './HomeKondate'
 
+import { useRefreshTick } from './useHomeData'
+
 const MAX_TODOS = 5
 
 type Load<T> = { status: 'loading' } | { status: 'error' } | { status: 'ok'; value: T }
 
 function useLoad<T>(path: string, reload: number): Load<T> {
   const [s, setS] = useState<Load<T>>({ status: 'loading' })
+  const generation = useRef(0)
+  const shown = useRef<string | null>(null)
   useEffect(() => {
     void reload
-    let alive = true
-    setS({ status: 'loading' })
+    const mine = ++generation.current
+    // 同じ道筋の取り直し（3分ごと・画面に戻ったとき）は、読めている中身を出したまま裏で取り直す。
+    // 道筋が変わったとき（日付が変わった）は読み込み中にする
+    if (shown.current !== path) setS({ status: 'loading' })
     api<T>(path)
-      .then((v) => alive && setS({ status: 'ok', value: v }))
-      .catch(() => alive && setS({ status: 'error' }))
-    return () => {
-      alive = false
-    }
+      .then((v) => {
+        if (mine !== generation.current) return
+        shown.current = path
+        setS({ status: 'ok', value: v })
+      })
+      .catch(() => {
+        if (mine !== generation.current) return
+        shown.current = null
+        setS({ status: 'error' })
+      })
   }, [path, reload])
   return s
 }
+
+// 完了の表示は「回」ごとに持つ（翌日の回に前日のチェックを引き継がない）
+const doneKey = (t: Todo) => `${t.id}:${t.occurrenceKey}`
 
 function Failed({ what, onRetry }: { what: string; onRetry: () => void }) {
   return (
@@ -58,8 +72,13 @@ export function HomeToday({ onNavigate }: { onNavigate?: (path: string) => void 
   const from = startOfDay(today)
   const [reload, setReload] = useState(0)
   const retry = () => setReload((n) => n + 1)
-  const events = useLoad<{ events: EventView[] }>(`/events?from=${from}&to=${from + DAY}`, reload)
-  const todos = useLoad<{ todos: Todo[] }>('/todos', reload)
+  // 画面に戻ったとき・通信が戻ったとき・日付が変わったとき・3分ごとに取り直す（U2-0）
+  const { tick } = useRefreshTick(String(from))
+  const events = useLoad<{ events: EventView[] }>(
+    `/events?from=${from}&to=${from + DAY}`,
+    reload + tick,
+  )
+  const todos = useLoad<{ todos: Todo[] }>('/todos', reload + tick)
   const family = useLoad<{ members: Member[] }>('/family', reload)
   const members = family.status === 'ok' ? family.value.members : []
   const byId = (id: string | null) => members.find((m) => m.id === id)
@@ -67,15 +86,16 @@ export function HomeToday({ onNavigate }: { onNavigate?: (path: string) => void 
   const [todoError, setTodoError] = useState<string | null>(null)
 
   const complete = async (t: Todo) => {
-    const next = !done[t.id]
-    setDone((d) => ({ ...d, [t.id]: next }))
+    const k = doneKey(t)
+    const next = !done[k]
+    setDone((d) => ({ ...d, [k]: next }))
     setTodoError(null)
     try {
       // 保存の前に最新の回を確かめる（日付をまたいで、前日の回のキーで書き換えないため）
       const latest = await api<{ todos: Todo[] }>('/todos')
       const cur = latest.todos.find((x) => x.id === t.id)
       if (!cur || cur.occurrenceKey !== t.occurrenceKey) {
-        setDone((d) => ({ ...d, [t.id]: !next }))
+        setDone((d) => ({ ...d, [k]: !next }))
         setReload((n) => n + 1)
         setTodoError('やることが更新されていました。もう一度確かめてください。')
         return
@@ -85,7 +105,7 @@ export function HomeToday({ onNavigate }: { onNavigate?: (path: string) => void 
         body: { key: t.occurrenceKey },
       })
     } catch (e) {
-      setDone((d) => ({ ...d, [t.id]: !next }))
+      setDone((d) => ({ ...d, [k]: !next }))
       setTodoError((e as Error).message)
     }
   }
@@ -170,7 +190,7 @@ export function HomeToday({ onNavigate }: { onNavigate?: (path: string) => void 
               <>
                 <Card as="ul">
                   {list.slice(0, MAX_TODOS).map((t) => {
-                    const checked = Boolean(done[t.id])
+                    const checked = Boolean(done[doneKey(t)])
                     const who = t.assigneeMemberId ? byId(t.assigneeMemberId)?.displayName : '家族'
                     return (
                       <li key={t.id}>
