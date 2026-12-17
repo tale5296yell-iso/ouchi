@@ -8,7 +8,7 @@ import { Card, Row, Section, SectionAction } from '@/ui/ui'
 /*
  * 暮らしのタブの入口（段階U の U-3。見本 01 の右の画面）。
  * 上に「明日の準備」の大きな入口（持ち物の残り・進み具合・リュックの絵）、
- * その下に「家族のこと」「買い物と在庫」の行、最後に「設定」への入口。
+ * その下に「家族のこと」「買い物と在庫」（買い物リスト・日用品）の行、最後に「設定」への入口。
  */
 
 type Item = { checked: boolean }
@@ -25,6 +25,7 @@ export function LifeMenu({
 }) {
   const [items, setItems] = useState<Item[] | null>(null)
   const [garbage, setGarbage] = useState<GarbageData | null>(null)
+  const [lowItems, setLowItems] = useState<number | null>(null)
   useEffect(() => {
     let live = true
     api<{ items: Item[] }>(`/prep/items?date=${tomorrow}`)
@@ -32,6 +33,10 @@ export function LifeMenu({
       .catch(() => {})
     api<GarbageData>('/garbage?days=2')
       .then((r) => live && setGarbage(r))
+      .catch(() => {})
+    // こんだてを使い始める前の家族では断られる（そのときは何も出さない）
+    api<{ items: { low: boolean }[] }>('/kondate/items')
+      .then((r) => live && setLowItems(r.items.filter((i) => i.low).length))
       .catch(() => {})
     return () => {
       live = false
@@ -99,6 +104,12 @@ export function LifeMenu({
       <Section id="life-shopping" title="買い物と在庫">
         <Card>
           <Row onClick={() => onNavigate('/kondate/shopping')}>買い物リスト</Row>
+          <Row
+            aside={lowItems ? `残り少ない${lowItems}つ` : undefined}
+            onClick={() => onNavigate('/life/items')}
+          >
+            日用品
+          </Row>
         </Card>
       </Section>
 

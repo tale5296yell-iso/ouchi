@@ -4,7 +4,7 @@ import { api } from '@/lib/api'
 import { prepareImage } from './image'
 
 /*
- * 写真の欄（4-0 の共通の部品。今は Todo の写真〈4-7〉で使う）。
+ * 写真の欄（4-0 の共通の部品。Todo の写真〈4-7〉と日用品の商品の写真〈5-1〉で使う）。
  * 見える範囲・変えられる人はサーバーが親に合わせて決める（canEdit もサーバーの答え）。
  * 画像は API から読み、端末の控え（ブラウザーのキャッシュ）に残さない。
  */
@@ -27,7 +27,13 @@ async function upload(parentType: string, parentId: string, picked: File) {
   }
 }
 
-export function Photos({ parentType, parentId }: { parentType: 'todo'; parentId: string }) {
+export function Photos({
+  parentType,
+  parentId,
+}: {
+  parentType: 'todo' | 'item'
+  parentId: string
+}) {
   const [list, setList] = useState<Attachment[] | null>(null)
   const [canEdit, setCanEdit] = useState(false)
   const [open, setOpen] = useState<string | null>(null)

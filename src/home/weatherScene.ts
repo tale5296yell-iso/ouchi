@@ -84,3 +84,42 @@ export function sceneLabel(scene: Scene): string {
     thunder: '雷雨',
   }[scene.kind]
 }
+
+/** 天気のアイコン（Codex が見本の質感に合わせて描いた8点。R2 の art/weather-<名前>.png） */
+export type WeatherIcon =
+  | 'sunny'
+  | 'partly-cloudy'
+  | 'cloudy'
+  | 'rain'
+  | 'snow'
+  | 'thunder'
+  | 'night-clear'
+  | 'night-cloudy'
+
+export const WEATHER_ICONS: readonly WeatherIcon[] = [
+  'sunny',
+  'partly-cloudy',
+  'cloudy',
+  'rain',
+  'snow',
+  'thunder',
+  'night-clear',
+  'night-cloudy',
+]
+
+/** 演出からアイコンへ。霧はくもり。夜の雨・雪・雷は昼と同じ絵 */
+export function iconOf(scene: Scene): WeatherIcon {
+  switch (scene.kind) {
+    case 'clear':
+      return scene.night ? 'night-clear' : 'sunny'
+    case 'partly':
+      return scene.night ? 'night-cloudy' : 'partly-cloudy'
+    case 'cloudy':
+    case 'fog':
+      return scene.night ? 'night-cloudy' : 'cloudy'
+    default:
+      return scene.kind
+  }
+}
+
+export const iconSrc = (icon: WeatherIcon) => `/api/assets/art/weather-${icon}.png`

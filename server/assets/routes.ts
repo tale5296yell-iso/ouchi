@@ -39,11 +39,25 @@ assets.get('/home-image', async (c) => {
 })
 
 /**
- * 見本の飾りの絵（段階U。docs/design/assets/details.png から切り出した天気・リュック・クリップボードの3点）。
+ * 見本の飾りの絵（段階U。docs/design/assets/details.png から切り出した天気・リュック・クリップボードの3点と、
+ * 天気のアイコン8点〈docs/design/assets/weather/〉）。
  * 自宅の絵ではないが、資料一式を外に出さない決まり（docs/design/README.md）に合わせ、静的なファイルにせず
  * ログインの後だけ R2（art/*.png）から返す。変わらない絵なので、本人の端末にだけ1週間控えてよい
  */
-const ART = ['weather', 'backpack', 'clipboard'] as const
+const ART = [
+  'weather',
+  'backpack',
+  'clipboard',
+  // 天気のアイコン（docs/design/assets/weather/ の8点を縮めた物。src/home/weatherScene.ts の WEATHER_ICONS）
+  'weather-sunny',
+  'weather-partly-cloudy',
+  'weather-cloudy',
+  'weather-rain',
+  'weather-snow',
+  'weather-thunder',
+  'weather-night-clear',
+  'weather-night-cloudy',
+] as const
 
 assets.get('/art/:name', async (c) => {
   const name = c.req.param('name').replace(/\.png$/, '')

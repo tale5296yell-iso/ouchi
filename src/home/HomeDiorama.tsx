@@ -4,7 +4,7 @@ import { api } from '@/lib/api'
 import { DAY, hhmm, startOfDay, type Ymd, ymdOf } from '@/schedule/date'
 import type { CarView, Member } from '@/schedule/types'
 import { WeatherCanvas } from './WeatherCanvas'
-import { isNightHour, jstHour, sceneLabel, sceneOf, skyOf } from './weatherScene'
+import { iconOf, iconSrc, isNightHour, jstHour, sceneLabel, sceneOf, skyOf } from './weatherScene'
 
 /*
  * ホームのジオラマ（PR 2-6、requirements.md の 4.10。見た目は段階U の U-2 で見本 01・05 に合わせた）。
@@ -99,6 +99,24 @@ export function HomeDiorama() {
         )}
       </div>
       <div className="relative z-10 flex max-w-[52%] flex-col gap-4">
+        {weather && (
+          <p
+            aria-hidden
+            className={`-my-1 flex items-center gap-1 font-semibold text-sm ${
+              night ? 'text-[#e6e3d8]' : 'text-ink/70'
+            }`}
+          >
+            <img
+              src={iconSrc(iconOf(scene))}
+              alt=""
+              className="ui-art size-9"
+              onError={(e) => {
+                e.currentTarget.style.display = 'none'
+              }}
+            />
+            {sceneLabel(scene)}
+          </p>
+        )}
         <p className="flex items-center gap-1.5 font-bold text-[0.95rem]">
           <span
             aria-hidden

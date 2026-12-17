@@ -2,6 +2,7 @@ import { Plus, TriangleAlert, X } from 'lucide-react'
 import { useCallback, useEffect, useId, useState } from 'react'
 
 import type { GarbageData } from '@/garbage/types'
+import { iconOf, iconSrc, sceneOf } from '@/home/weatherScene'
 import type { HomeData } from '@/kondate/api/schema'
 import { hasAllergy } from '@/kondate/lib/allergen'
 import { api } from '@/lib/api'
@@ -91,7 +92,6 @@ export function PrepPage({
 
   const list = items?.ok ? items.value.items : []
   const done = list.filter((i) => i.checked).length
-  const rainy = forecast ? forecast.code >= 51 && forecast.code <= 99 : false
 
   return (
     <div className="flex flex-col gap-5">
@@ -141,7 +141,7 @@ export function PrepPage({
               ? `${weatherText(forecast.code)}${forecast.max !== null ? `　${Math.round(forecast.max)}℃` : ''}`
               : '天気'
           }
-          className="relative pb-3 pl-3"
+          className="relative pr-11 pb-3 pl-3"
         >
           {!weather ? (
             '…'
@@ -161,18 +161,16 @@ export function PrepPage({
                   降水確率 {forecast.pop}%
                 </span>
               )}
-              {/* 天気の絵は「くもり時々雨」の1枚だけ。予報が雨・雪のときだけ出し、合わなければ隠す（README） */}
-              {rainy && (
-                <img
-                  src="/api/assets/art/weather.png"
-                  alt=""
-                  aria-hidden
-                  className="ui-art absolute top-0 right-0 w-14"
-                  onError={(e) => {
-                    e.currentTarget.style.display = 'none'
-                  }}
-                />
-              )}
+              {/* 天気のアイコン（予報の天気の絵。昼の絵を使う） */}
+              <img
+                src={iconSrc(iconOf(sceneOf(forecast.code, false)))}
+                alt=""
+                aria-hidden
+                className="ui-art absolute -top-1 -right-1 w-12"
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none'
+                }}
+              />
             </>
           )}
         </Quick>

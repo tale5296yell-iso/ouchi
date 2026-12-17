@@ -33,9 +33,12 @@ const TITLES: Record<string, string> = {
   '/todo': 'やること',
   '/prep': '明日の準備',
   '/life/garbage': 'ゴミ出し',
+  '/life/items': '日用品',
   '/life/settings': '設定',
 }
 
 export function titleOfPath(pathname: string): string | undefined {
-  return TITLES[pathname.replace(/\/$/, '')]
+  const p = pathname.replace(/\/$/, '')
+  // 日用品の詳細（/life/items/<id>）も「日用品」
+  return TITLES[p] ?? (p.startsWith('/life/items/') ? TITLES['/life/items'] : undefined)
 }
