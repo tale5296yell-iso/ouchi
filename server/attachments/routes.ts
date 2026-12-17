@@ -5,7 +5,7 @@ import type { AppEnv, Bindings } from '../env'
 import { nowSec, randomToken } from '../lib/crypto'
 
 /*
- * 非公開のファイル（写真）の共通の仕組み（4-0）。今は Todo の写真（4-7）だけが使う。
+ * 非公開のファイル（写真）の共通の仕組み（4-0）。Todo の写真（4-7）と日用品の商品の写真（5-1）が使う。
  * - 中身は非公開の R2（PRIVATE_ASSETS）に、推測されにくいキーで置く。ログインの後だけ、この API から渡す
  * - 見える範囲・変えられる人は付けた先（親）に従う（個人用の Todo の写真は本人だけ）
  * - 縮める・位置などの情報（EXIF）を消す・サムネイルを作るのは端末（src/attach/image.ts）。
@@ -34,8 +34,18 @@ export const MAX_BYTES = 5 * 1024 * 1024
 const MAX_THUMB_BYTES = 300 * 1024
 const MAX_PER_PARENT = 10
 
-/** 親が見えるか・変えられるか。今は Todo だけ */
+/** 親が見えるか・変えられるか。Todo と日用品（5-1） */
 async function parentAccess(c: C, type: string, id: string) {
+  if (type === 'item') {
+    // 日用品は家族の共有の物（こんだての「家にあるもの」の行）。家族のだれでも見て変えられる
+    const item = await c.env.DB.prepare(
+      `SELECT 1 FROM kondate_shopping_items
+        WHERE family_id = ? AND id = ? AND list = 'home' AND deleted_at_ms IS NULL`,
+    )
+      .bind(c.get('me').familyId, id)
+      .first()
+    return item ? { canEdit: true } : null
+  }
   if (type !== 'todo') return null
   const t = await c.env.DB.prepare(
     `SELECT kind, owner_user_id AS owner FROM todos
@@ -191,6 +201,15 @@ export async function purgeAttachments(
     `UPDATE attachments SET deleted_at = ?
       WHERE deleted_at IS NULL AND parent_type = 'todo'
         AND NOT EXISTS (SELECT 1 FROM todos t WHERE t.id = attachments.parent_id AND t.deleted_at IS NULL)`,
+  )
+    .bind(now)
+    .run()
+  await env.DB.prepare(
+    `UPDATE attachments SET deleted_at = ?
+      WHERE deleted_at IS NULL AND parent_type = 'item'
+        AND NOT EXISTS (SELECT 1 FROM kondate_shopping_items h
+                         WHERE h.family_id = attachments.family_id AND h.id = attachments.parent_id
+                           AND h.deleted_at_ms IS NULL)`,
   )
     .bind(now)
     .run()

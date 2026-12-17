@@ -6,6 +6,7 @@ import { GarbageSection } from '@/garbage/GarbageSection'
 import { HomeGarbage } from '@/garbage/HomeGarbage'
 import { HomeDiorama } from '@/home/HomeDiorama'
 import { HomeToday } from '@/home/HomeToday'
+import { ItemsPage } from '@/items/ItemsPage'
 import { BackToLife, LifeMenu } from '@/life/LifeMenu'
 import { NotifySettings } from '@/notify/NotifySettings'
 import { HomePrep } from '@/prep/HomePrep'
@@ -109,6 +110,14 @@ export function LifePage({
         <Card>
           <GarbageSection />
         </Card>
+      </>
+    )
+  }
+  if (me.member && onNavigate && (sub === '/life/items' || sub.startsWith('/life/items/'))) {
+    return (
+      <>
+        {sub === '/life/items' && <BackToLife onNavigate={onNavigate} />}
+        <ItemsPage path={sub} onNavigate={onNavigate} />
       </>
     )
   }

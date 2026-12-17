@@ -65,6 +65,80 @@ const DAY0 = Math.floor(NOW / 1000) - 10 * 3600 // 12/19 0:00 JST
 const at = (h, m = 0, d = 0) => DAY0 + d * 86400 + h * 3600 + m * 60
 void T
 
+// 日用品の見本（5-1）
+const SAMPLE_ITEMS = [
+  {
+    id: 'i1',
+    name: 'トイレットペーパー',
+    quantity: 1,
+    unit: '袋',
+    mode: 'count',
+    level: null,
+    reorderPoint: 1,
+    location: '納戸',
+    shopUrl: 'https://example.com/',
+    version: 1,
+    inList: true,
+    low: true,
+  },
+  {
+    id: 'i2',
+    name: '食器用洗剤',
+    quantity: 0,
+    unit: '個',
+    mode: 'level',
+    level: 'low',
+    reorderPoint: null,
+    location: '台所の下',
+    shopUrl: null,
+    version: 1,
+    inList: true,
+    low: true,
+  },
+  {
+    id: 'i3',
+    name: 'ティッシュ',
+    quantity: 4,
+    unit: '箱',
+    mode: 'count',
+    level: null,
+    reorderPoint: 1,
+    location: 'リビング',
+    shopUrl: null,
+    version: 1,
+    inList: false,
+    low: false,
+  },
+  {
+    id: 'i4',
+    name: 'シャンプー',
+    quantity: 0,
+    unit: '個',
+    mode: 'level',
+    level: 'enough',
+    reorderPoint: null,
+    location: '浴室',
+    shopUrl: null,
+    version: 1,
+    inList: false,
+    low: false,
+  },
+  {
+    id: 'i5',
+    name: '単3電池',
+    quantity: 6,
+    unit: '本',
+    mode: 'count',
+    level: null,
+    reorderPoint: 2,
+    location: null,
+    shopUrl: null,
+    version: 1,
+    inList: false,
+    low: false,
+  },
+]
+
 const API = {
   '/api/me': {
     user: { id: 'u1', loginId: 'papa', displayName: 'パパ' },
@@ -251,6 +325,9 @@ const API = {
     shopping: { total: 4, checked: 1 },
   },
   '/api/kondate/recipes': [],
+  '/api/kondate/items': { items: SAMPLE_ITEMS },
+  '/api/kondate/items/i1': { item: SAMPLE_ITEMS[0] },
+  '/api/attachments': { attachments: [], canEdit: true },
 }
 
 // 家と車の画像の代わり（透明な 1px の PNG。背景と天気の演出が見えるように）

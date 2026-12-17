@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { SectionIdSchema, type ShoppingOp } from '@/kondate/api/schema'
 import { applyShoppingOp, type SyncedShoppingItem } from '@/kondate/lib/shoppingMerge'
 import type { AppEnv } from '../env'
+import { autoAddLow } from './items'
 
 /*
  * 買い物リストの同期（K-3。旧 kondate-ui の server/routes/shopping.ts。kondate-merge.md の 4.7・4.8・4.11・4.13）。
@@ -15,7 +16,7 @@ import type { AppEnv } from '../env'
  *   （rejectedOpIds。端末は捨てる）。宛先の家族はサーバーが決める
  * - チェックした人は、認証済みの本人（おうちの members の ID）。端末の値は使わない
  * - 保存は、読んだ行の時刻を条件にした条件付きの書き込み。ほかの書き込みと競合したら読み直して当て直す
- * - 在庫を自動で増やさない（4.11。段階5で）
+ * - 在庫を自動で増やさない（4.11。段階5で）。日用品の個数が減って残り少なくなったら、買い物リストに足す（5-1）
  */
 export const shopping = new Hono<AppEnv>()
 
@@ -90,7 +91,7 @@ function toItem(r: Row): ShoppingRow {
   }
 }
 
-async function loadRows(db: D1Database, familyId: string, ids: string[]) {
+export async function loadRows(db: D1Database, familyId: string, ids: string[]) {
   const out = new Map<string, ShoppingRow>()
   // D1 は1文の値が100個までなので分ける
   for (let i = 0; i < ids.length; i += 90) {
@@ -183,6 +184,27 @@ async function write(
   return items.filter((_, i) => !results[2 + i * 2]?.meta.changes).map((item) => item.id)
 }
 
+/**
+ * 変更を品目ごとに当てて書く（端末の送信待ちと、サーバーの日用品の操作の両方が使う）。
+ * ほかの書き込みと競合した品目だけ、読み直して当て直す。触った品目の今の行を返す
+ */
+export async function syncOps(db: D1Database, familyId: string, sorted: ShoppingOp[]) {
+  const ids = [...new Set(sorted.map((o) => o.itemId))]
+  let pending = ids
+  for (let attempt = 0; attempt < MAX_RETRY && pending.length > 0; attempt++) {
+    const current = await loadRows(db, familyId, pending)
+    const now = Date.now()
+    const changed = new Map<string, SyncedShoppingItem>()
+    for (const op of sorted.filter((o) => pending.includes(o.itemId))) {
+      const prev = changed.get(op.itemId) ?? current.get(op.itemId) ?? null
+      const next = applyShoppingOp(prev, op, now)
+      if (next && next !== prev) changed.set(op.itemId, next)
+    }
+    pending = await write(db, familyId, changed, current)
+  }
+  return loadRows(db, familyId, ids)
+}
+
 shopping.post(
   '/shopping/ops',
   zValidator('json', z.object({ ops: z.array(OpSchema).max(500) }), (r, c) => {
@@ -210,23 +232,13 @@ shopping.post(
             o.kind === 'check' || (o.kind === 'add' && o.payload.checked) ? me.memberId : null,
         },
       }))
-    const ids = [...new Set(sorted.map((o) => o.itemId))]
-
-    let pending = ids
-    for (let attempt = 0; attempt < MAX_RETRY && pending.length > 0; attempt++) {
-      const current = await loadRows(db, me.familyId, pending)
-      const now = Date.now()
-      const changed = new Map<string, SyncedShoppingItem>()
-      for (const op of sorted.filter((o) => pending.includes(o.itemId))) {
-        const prev = changed.get(op.itemId) ?? current.get(op.itemId) ?? null
-        const next = applyShoppingOp(prev, op, now)
-        if (next && next !== prev) changed.set(op.itemId, next)
-      }
-      // 競合した品目（ほかの書き込みが先に入った）だけ、読み直して当て直す
-      pending = await write(db, me.familyId, changed, current)
-    }
-
-    const after = await loadRows(db, me.familyId, ids)
+    const after = await syncOps(db, me.familyId, sorted)
+    // 個数を減らした日用品は、残り少なければ買い物リストへ（5-1）
+    await autoAddLow(
+      db,
+      me.familyId,
+      [...after.values()].filter((r) => r.list === 'home').map((r) => r.id),
+    )
     return c.json({
       acceptedOpIds: own.map((o) => o.opId),
       rejectedOpIds,
