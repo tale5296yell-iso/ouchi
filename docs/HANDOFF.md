@@ -5,7 +5,7 @@
 ## 1. いまの段階
 
 - 段階は**実装（M0）**。設計は承認済み（2026-12-16、[plans/](plans/)）。[ロードマップ](plans/roadmap.md) の順に進める。
-- 済み：0-1a 骨組みと仮公開（PR #6）、0-2 PWA の枠（PR #7）、0-1b D1 と移行（PR #8）、0-3 ログイン（PR #9。後で ID とパスワードに変えた）、0-4 家族の作成と招待（PR #10）。M0 の実装はここまで。段階1（実機の試し）は、通知（PR #14・#17）とバーコード（PR #15）を作り、Android で確かめて一旦終えた（下の「段階1の試しの結果」）。段階2（予定と車）は PR #21〜#28 で作り、2026-12-17 に本番に公開した（移行 0006〜0009 と、毎日 3:17 の Cron も本番に入った）。次は段階3（Todo とホーム → 初版）。
+- 済み：0-1a 骨組みと仮公開（PR #6）、0-2 PWA の枠（PR #7）、0-1b D1 と移行（PR #8）、0-3 ログイン（PR #9。後で ID とパスワードに変えた）、0-4 家族の作成と招待（PR #10）。M0 の実装はここまで。段階1（実機の試し）は、通知（PR #14・#17）とバーコード（PR #15）を作り、Android で確かめて一旦終えた（下の「段階1の試しの結果」）。段階2（予定と車）は PR #21〜#28 で作り、2026-12-17 に本番に公開した（移行 0006〜0009 と、毎日 3:17 の Cron も本番に入った）。段階3（Todo とホーム → 初版）を進めている（下の「段階3」）。
 - 以下は設計の段階の記録。
 - 企画・機能要件・デザインは、いそ が Codex と検討済み。資料は [design/](design/) にある（ZIP「Ouchi-v3.1」の中身をそのまま入れた）。
   - まず [design/README.md](design/README.md)（Claude Code への申し送り）と [design/Ouchi-Brief-v8.md](design/Ouchi-Brief-v8.md)（企画書）を読む
@@ -129,6 +129,17 @@
 - 画像はログインの後だけ `GET /api/assets/home-image?state=home|away`（`server/assets/routes.ts`）。非公開の R2（バインディング `PRIVATE_ASSETS`、キー `home.png`・`away.png`）から返す。`private, no-store`。
 - R2（2026-12-16 にいそが有効にした）：バケット `ouchi-private`（場所はアジア太平洋、公開の URL は無効）に `home.png`・`away.png` を API で入れ、読み戻して `checksums.txt` と一致を確かめた。`wrangler.jsonc` の `r2_buckets` で `PRIVATE_ASSETS` につないでいる。仮公開も同じバケットを使う。
 - ホーム（`src/home/HomeDiorama.tsx`）：今の時刻にかかる確定の車の予約があれば `away`。1分ごとに見直す。今日の車の予約を「車の予約あり」で並べ、無ければ「今日は車の予約はありません」。背景の色で朝・昼・夕・夜。
+
+## 段階3（Todo とホーム、2026-12-17〜）
+
+計画（いそに伝えてから始めた）：3-1 Todo の表と API → 3-2 Todo のタブ（一覧・フォーム・完了のアニメーション・履歴）→ 3-3 予定への紐づけとカレンダーへの表示 → 3-4 ホームの仕上げ（今日の予定・やること・車・こんだてへのリンク）→ 3-5 週・リストの表示（初版の後すぐ。決定 5-A）。PR は前の PR の上に重ねる。
+
+- 3-1：表は `todos`・`todo_items`・`todo_completions`（`migrations/0010_todos.sql`）。API は `server/todos/routes.ts`（`/api/todos`）、削る関数は `server/todos/share.ts` の `projectTodoFor`。
+  - 個人用は本人だけ（SQL と削る関数の二重）。件数（`/api/todos/summary`）も、削った後に数える。
+  - 家族共通・担当者指定は家族の大人が変え・完了できる。種類を変えられるのは作った本人だけ。
+  - 完了は (todo, 回) の主キーで1回だけ。回は日本時間で `D2026-12-16`（毎日）・`W2026-12-14`（毎週、その週の月曜）・`M2026-12`（毎月）・`once`。取り消し（`undone_at`）ともう一度ができる。
+  - 履歴は `/api/todos/history?q=&from=&to=`（件名と完了の日時で探す）。
+- こんだての URL：`https://kondate.kondate-home.workers.dev`（Worker `kondate` の workers.dev。2026-12-17 に Cloudflare の API で確かめた）。
 
 ## 6. 守ること
 
