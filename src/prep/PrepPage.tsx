@@ -1,8 +1,10 @@
-import { Plus, X } from 'lucide-react'
+import { Plus, TriangleAlert, X } from 'lucide-react'
 import { useCallback, useEffect, useId, useState } from 'react'
 
 import type { GarbageData } from '@/garbage/types'
 import { iconOf, iconSrc, sceneOf } from '@/home/weatherScene'
+import type { HomeData } from '@/kondate/api/schema'
+import { hasAllergy } from '@/kondate/lib/allergen'
 import { api } from '@/lib/api'
 import { DAY, dayLabel, hhmm, startOfDay, timeLabel, ymdOf } from '@/schedule/date'
 import { type CarView, type EventView, isDetailed, type Member } from '@/schedule/types'
@@ -23,13 +25,6 @@ type Item = {
   kind: 'item' | 'submit' | 'lunch'
   title: string
   checked: boolean
-}
-type Wake = {
-  settings: { travelMin: number; prepMin: number; bufferMin: number } | null
-  candidates: { eventId: string; occurrenceKey: number; title: string; startAt: number }[]
-  chosen: { eventId: string; occurrenceKey: number; title: string; startAt: number } | null
-  stale: boolean
-  wakeAt: number | null
 }
 type Weather = { area: string | null; areaName?: string; days: DayForecast[] | null }
 
@@ -77,7 +72,7 @@ export function PrepPage({
   const garbage = useJson<GarbageData>('/garbage?days=2', reload)
   const weather = useJson<Weather>('/weather', reload)
   const items = useJson<{ items: Item[] }>(`/prep/items?date=${date}`, reload)
-  const wake = useJson<Wake>(`/prep/wake?date=${date}`, reload)
+  const meals = useJson<HomeData>(`/kondate/home?date=${date}`, reload)
   const family = useJson<{ members: Member[] }>('/family', reload)
   const members = family?.ok ? family.value.members : []
   /** 車の予約者は家族の人の ID で来るので、名前にする（ID は出さない） */
@@ -137,18 +132,8 @@ export function PrepPage({
         aria-label="早く見たい4項目"
         className="grid grid-cols-2 rounded-[1.3rem] bg-linear-125 from-[#e9e4f1] via-[#efecf3] to-[#f4f1ea] p-4 shadow-[inset_0_1px_1px_#ffffff91,0_5px_10px_#514d2307]"
       >
-        <Quick title="起床の目安" className="border-[#d8d0e4] border-r pr-3 pb-3">
-          {!wake ? (
-            '…'
-          ) : !wake.ok ? (
-            '読めませんでした'
-          ) : wake.value.wakeAt !== null ? (
-            <span className="font-semibold text-[2.3rem] text-(--tab-strong) leading-tight tracking-tight">
-              {hhmm(wake.value.wakeAt)}
-            </span>
-          ) : (
-            <span className="font-normal text-sm">{wakeText(wake.value)}</span>
-          )}
+        <Quick title="明日のごはん" className="border-[#d8d0e4] border-r pr-3 pb-3">
+          <MealsQuick meals={meals} onNavigate={onNavigate} />
         </Quick>
         <Quick
           title={
@@ -271,13 +256,12 @@ export function PrepPage({
 
       <details className="ui-card group p-4">
         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between font-bold">
-          起床の目安と天気の設定
+          天気の設定
           <span aria-hidden className="text-ink/50 transition group-open:rotate-90">
             ›
           </span>
         </summary>
         <div className="mt-3 flex flex-col gap-4">
-          {wake?.ok && <WakeCard date={date} wake={wake.value} onChanged={again} />}
           <WeatherCard
             weather={weather?.ok ? weather.value : null}
             forecast={forecast}
@@ -290,11 +274,48 @@ export function PrepPage({
   )
 }
 
-function wakeText(w: Wake): string {
-  if (w.wakeAt !== null) return hhmm(w.wakeAt)
-  if (w.stale) return '基準の予定を選び直してください'
-  return '下の設定で、朝の予定と時間を決めると出ます'
+/** 明日のごはん（こんだての献立。昼・夜）。献立が無い日は献立へ誘う。アレルギーは目立たせる */
+function MealsQuick({
+  meals,
+  onNavigate,
+}: {
+  meals: { ok: true; value: HomeData } | { ok: false } | null
+  onNavigate?: (path: string) => void
+}) {
+  if (!meals) return '…'
+  if (!meals.ok) return <span className="font-normal text-sm">こんだてを使い始めると出ます</span>
+  const slots = meals.value.meals.filter((m) => m.dishes.length > 0)
+  const allergy = meals.value.meals.some((m) => m.dishes.some((d) => hasAllergy(d.ngMatches)))
+  return (
+    <button
+      type="button"
+      onClick={() => onNavigate?.('/kondate/plan')}
+      className="flex min-h-11 w-full flex-col gap-1 text-left"
+    >
+      {slots.length === 0 ? (
+        <span className="font-normal text-sm">献立はまだです（献立へ）</span>
+      ) : (
+        slots.map((m) => (
+          <span key={m.slot} className="block">
+            <span className="mr-1 font-normal text-ink/60 text-sm">{SLOT_NAMES[m.slot]}</span>
+            {m.dishes
+              .map((d) => d.recipe?.name ?? d.entry.freeText ?? '')
+              .filter(Boolean)
+              .join('・')}
+          </span>
+        ))
+      )}
+      {allergy && (
+        <span className="flex items-center gap-1 font-bold text-red-700 text-sm">
+          <TriangleAlert aria-hidden className="size-4" />
+          アレルギーに注意
+        </span>
+      )}
+    </button>
+  )
 }
+
+const SLOT_NAMES: Record<string, string> = { lunch: '昼', dinner: '夜' }
 
 function Quick({
   title,
@@ -567,107 +588,6 @@ function WeatherCard({
         </a>
         （CC BY 4.0）
       </p>
-    </section>
-  )
-}
-
-function WakeCard({ date, wake, onChanged }: { date: string; wake: Wake; onChanged: () => void }) {
-  const s = wake.settings
-  const [travel, setTravel] = useState(String(s?.travelMin ?? ''))
-  const [prepMin, setPrepMin] = useState(String(s?.prepMin ?? ''))
-  const [buffer, setBuffer] = useState(String(s?.bufferMin ?? ''))
-  const [message, setMessage] = useState<string | null>(null)
-  const id = useId()
-  const save = async (f: () => Promise<unknown>) => {
-    setMessage(null)
-    try {
-      await f()
-      onChanged()
-    } catch (e) {
-      setMessage((e as Error).message)
-    }
-  }
-  const chosenKey = wake.chosen ? `${wake.chosen.eventId}:${wake.chosen.occurrenceKey}` : ''
-  return (
-    <section aria-labelledby={`${id}-wake`} className="flex flex-col gap-2">
-      <h2 id={`${id}-wake`} className="text-lg">
-        起床の目安（自分だけに出ます）
-      </h2>
-      {wake.stale && (
-        <p role="alert">選んでいた予定が無くなったか、時刻が変わりました。選び直してください。</p>
-      )}
-      <label className="flex flex-col gap-1">
-        <span className="font-bold">基準にする朝の予定</span>
-        <select
-          className={field}
-          value={chosenKey}
-          onChange={(e) => {
-            const v = e.target.value
-            if (!v) {
-              void save(() => api(`/prep/wake/choice?date=${date}`, { method: 'DELETE' }))
-              return
-            }
-            const [eventId, key] = v.split(':')
-            void save(() =>
-              api('/prep/wake/choice', {
-                method: 'PUT',
-                body: { date, eventId, occurrenceKey: Number(key) },
-              }),
-            )
-          }}
-        >
-          <option value="">選ばない</option>
-          {wake.candidates.map((c) => (
-            <option
-              key={`${c.eventId}:${c.occurrenceKey}`}
-              value={`${c.eventId}:${c.occurrenceKey}`}
-            >
-              {hhmm(c.startAt)} {c.title}
-            </option>
-          ))}
-        </select>
-      </label>
-      <form
-        className="flex flex-wrap items-end gap-2"
-        onSubmit={(e) => {
-          e.preventDefault()
-          void save(() =>
-            api('/prep/wake/settings', {
-              method: 'PUT',
-              body: {
-                travelMin: Number(travel || 0),
-                prepMin: Number(prepMin || 0),
-                bufferMin: Number(buffer || 0),
-              },
-            }),
-          )
-        }}
-      >
-        {(
-          [
-            ['移動（分）', travel, setTravel],
-            ['身支度（分）', prepMin, setPrepMin],
-            ['余裕（分）', buffer, setBuffer],
-          ] as const
-        ).map(([label, value, set]) => (
-          <label key={label} className="flex w-24 flex-col gap-1">
-            <span className="text-sm">{label}</span>
-            <input
-              type="number"
-              inputMode="numeric"
-              min={0}
-              max={600}
-              className={field}
-              value={value}
-              onChange={(e) => set(e.target.value)}
-            />
-          </label>
-        ))}
-        <button type="submit" className={button}>
-          時間を保存
-        </button>
-      </form>
-      {message && <p className="text-sm">{message}</p>}
     </section>
   )
 }

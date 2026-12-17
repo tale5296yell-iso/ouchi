@@ -72,8 +72,26 @@ function serve(over: Record<string, (init?: RequestInit) => Response> = {}) {
       Response.json({
         items: [{ id: 'p1', memberId: null, kind: 'item', title: '体操服', checked: false }],
       }),
-    'GET /api/prep/wake': () =>
-      Response.json({ settings: null, candidates: [], chosen: null, stale: false, wakeAt: null }),
+    'GET /api/kondate/home': () =>
+      Response.json({
+        date: DATE,
+        meals: [
+          { slot: 'lunch', dishes: [] },
+          {
+            slot: 'dinner',
+            dishes: [
+              {
+                position: 0,
+                entry: { freeText: null },
+                recipe: { id: 'r1', name: '肉じゃが' },
+                ngMatches: [],
+              },
+              { position: 1, entry: { freeText: 'みそ汁' }, recipe: null, ngMatches: [] },
+            ],
+          },
+        ],
+        weekPlannedCount: 2,
+      }),
     'GET /api/family': () =>
       Response.json({
         members: [{ id: 'm2', displayName: 'はな', color: '#e0607e', shortLabel: 'は' }],
@@ -83,14 +101,15 @@ function serve(over: Record<string, (init?: RequestInit) => Response> = {}) {
 }
 
 describe('明日の準備', () => {
-  it('早く見たい4項目：起床は未設定なら例を出さず促す・傘・ゴミ・車', async () => {
+  it('早く見たい4項目：明日のごはん・傘・ゴミ・車', async () => {
     serve()
     render(<PrepPage canEdit now={NOW} />)
     const quick = screen.getByRole('region', { name: '早く見たい4項目' })
     expect(await within(quick).findByText('折りたたみ傘')).toBeInTheDocument()
     expect(within(quick).getByText('燃えるゴミ')).toBeInTheDocument()
-    expect(within(quick).getByText(/朝の予定と時間を決めると出ます/)).toBeInTheDocument()
-    expect(within(quick).queryByText('7:30')).not.toBeInTheDocument()
+    // 明日のごはん（献立のある枠だけ。昼は空なので出さない）
+    expect(within(quick).getByText('肉じゃが・みそ汁')).toBeInTheDocument()
+    expect(within(quick).queryByText('昼')).not.toBeInTheDocument()
     // 車の予約者は名前で出す（家族の人の ID は出さない）
     expect(await within(quick).findByText('はな')).toBeInTheDocument()
     expect(within(quick).getByText(/13:00–15:00/)).toBeInTheDocument()
@@ -121,19 +140,36 @@ describe('明日の準備', () => {
     expect(calls.find((c) => c.key === 'PATCH /api/prep/items/p1')?.body).toEqual({ checked: true })
   })
 
-  it('目安が出るのは本人の計算の結果だけ。予定が無くなったら選び直しを求める', async () => {
+  it('明日のごはん：こんだてを使う前は案内、アレルギーは目立たせる', async () => {
     serve({
-      'GET /api/prep/wake': () =>
+      'GET /api/kondate/home': () =>
+        Response.json({ error: { code: 'kondate_closed', message: 'x' } }, { status: 403 }),
+    })
+    const { unmount } = render(<PrepPage canEdit now={NOW} />)
+    expect(await screen.findByText('こんだてを使い始めると出ます')).toBeInTheDocument()
+    unmount()
+    serve({
+      'GET /api/kondate/home': () =>
         Response.json({
-          settings: { travelMin: 0, prepMin: 30, bufferMin: 0 },
-          candidates: [],
-          chosen: null,
-          stale: true,
-          wakeAt: null,
+          date: DATE,
+          meals: [
+            {
+              slot: 'dinner',
+              dishes: [
+                {
+                  position: 0,
+                  entry: { freeText: 'えびフライ' },
+                  recipe: null,
+                  ngMatches: [{ name: 'えび', severity: 'allergy' }],
+                },
+              ],
+            },
+          ],
+          weekPlannedCount: 1,
         }),
     })
     render(<PrepPage canEdit now={NOW} />)
-    expect(await screen.findByText('基準の予定を選び直してください')).toBeInTheDocument()
+    expect(await screen.findByText('アレルギーに注意')).toBeInTheDocument()
   })
 
   it('子どもには足す・消すを出さない', async () => {
