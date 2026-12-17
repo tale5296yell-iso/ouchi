@@ -63,9 +63,9 @@ describe('Todo のタブ', () => {
       todo({ id: 'c', title: '自分の用事', kind: 'personal' }),
     ])
     render(<TodoPage />)
-    const overdue = await screen.findByRole('region', { name: '期限切れ（1）' })
+    const overdue = await screen.findByRole('region', { name: '期限切れ' })
     expect(overdue).toHaveTextContent('緊急期限切れの物')
-    const noDue = screen.getByRole('region', { name: '期限なし（2）' })
+    const noDue = screen.getByRole('region', { name: '期限なし' })
     expect(within(noDue).getByText('こたろう')).toBeInTheDocument()
     expect(within(noDue).getByText('1/2')).toBeInTheDocument()
     expect(within(noDue).getByText('自分だけ')).toBeInTheDocument()

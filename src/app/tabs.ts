@@ -30,6 +30,7 @@ export function tabFromPath(pathname: string): Tab {
 
 /** タブの中の画面の見出し（無ければタブの名前） */
 const TITLES: Record<string, string> = {
+  '/todo': 'やること',
   '/prep': '明日の準備',
   '/life/garbage': 'ゴミ出し',
   '/life/settings': '設定',
