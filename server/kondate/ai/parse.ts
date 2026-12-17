@@ -12,7 +12,7 @@ import { findNgMatches } from '@/kondate/lib/allergen'
 import { guessTags, presetTags } from '@/kondate/lib/recipeTags'
 import { parseRecipeText } from '@/kondate/lib/recipeText'
 import { clampServings, findServings } from '@/kondate/lib/servings'
-import { type Budget, fail, reserve, settle } from './budget'
+import { type Budget, costYen, fail, reserve, settle } from './budget'
 import { callClaude, MODEL } from './claude'
 
 /*
@@ -24,13 +24,18 @@ import { callClaude, MODEL } from './claude'
  */
 
 const MAX_TOKENS = 4000
-const MAX_YEN = 15
 /** 写真が何枚もあると、材料も手順も長くなりやすい */
 const MAX_TOKENS_IMAGE = 6000
 
 /** 写真は画像のぶん入力が増える（長い辺 1568px で1枚約2500トークン＝約2円）。出力の最大は約23円 */
 export function maxYenForImages(count: number): number {
   return 23 + 3 * count
+}
+
+/** 文字は、出力の最大に加えて入力（本文・システム文）の費用も含める。1文字を最大1トークンとして多めに見る */
+export function maxYenForText(text: string): number {
+  const inputTokens = text.length + SYSTEM.length + 200
+  return Math.ceil(costYen(inputTokens, MAX_TOKENS))
 }
 
 export const AiRecipeSchema = z.strictObject({
@@ -115,7 +120,8 @@ async function aiParse(
   household: Household,
   input: AiInput,
 ): Promise<RecipeImportPreview | null> {
-  const maxYen = input.kind === 'image' ? maxYenForImages(input.images.length) : MAX_YEN
+  const maxYen =
+    input.kind === 'image' ? maxYenForImages(input.images.length) : maxYenForText(input.text)
   const reservation = await reserve(budget, { kind: 'parse', model: MODEL, maxYen })
   if (!reservation) return null
   try {

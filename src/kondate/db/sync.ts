@@ -177,7 +177,17 @@ async function confirmMembership(): Promise<boolean> {
   return true
 }
 
-async function push(): Promise<void> {
+/** 端末の控えを消すたびに増える世代。始めた時と違えば、その同期の応答は別の所属の物なので捨てる */
+let generation = 0
+
+/** 同期の途中で端末の控えが消された（所属が変わった）。応答を反映せずに止める */
+class Stale extends Error {}
+
+function assertCurrent(gen: number): void {
+  if (gen !== generation) throw new Stale()
+}
+
+async function push(gen: number): Promise<void> {
   const ops = await db.outbox.orderBy('createdAt').toArray()
   if (ops.length === 0) return
   const { acceptedOpIds, rejectedOpIds, items } = await call<{
@@ -185,12 +195,16 @@ async function push(): Promise<void> {
     rejectedOpIds?: string[]
     items?: SyncedRow[]
   }>('POST', '/api/kondate/shopping/ops', { ops: ops satisfies OutboxOp[] })
+  assertCurrent(gen)
   // 所属が違うと断られた送信待ちは、別の所属で送り直さずに捨てる
   await db.outbox.bulkDelete([...acceptedOpIds, ...(rejectedOpIds ?? [])])
-  if (items?.length) await applyServerRows(items)
+  if (items?.length) {
+    assertCurrent(gen)
+    await applyServerRows(items)
+  }
 }
 
-async function pull(): Promise<void> {
+async function pull(gen: number): Promise<void> {
   let cursor = readJson<number>(CURSOR_KEY)
   const first = cursor === null
   const collected: SyncedRow[] = []
@@ -200,10 +214,12 @@ async function pull(): Promise<void> {
       'GET',
       `/api/kondate/shopping/changes?since=${cursor ?? 0}`,
     )
+    assertCurrent(gen)
     collected.push(...res.items)
     cursor = res.cursor
     more = res.more
   }
+  assertCurrent(gen)
   await applyServerRows(collected, first)
   writeJson(CURSOR_KEY, cursor)
 }
@@ -216,18 +232,25 @@ export async function syncOutbox(): Promise<void> {
     return
   }
   inFlight = true
+  const gen = generation
+  let stale = false
   try {
     do {
       again = false
-      if (!(await confirmMembership())) return
-      await push()
-      await pull()
+      const ok = await confirmMembership()
+      assertCurrent(gen)
+      if (!ok) return
+      await push(gen)
+      await pull(gen)
     } while (again)
-  } catch {
+  } catch (e) {
     // 送れなかったものは outbox に残り、次のタイミングでまた送る（消した後なら何もしない）
+    stale = e instanceof Stale
   } finally {
     inFlight = false
   }
+  // 別の所属に変わっていたら、その所属で最初から同期し直す
+  if (stale) void syncOutbox()
 }
 
 /** 端末での変更の直後に呼ぶ */
@@ -237,6 +260,7 @@ export function requestSync(): void {
 
 let stopCurrent: (() => void) | null = null
 onWipe(() => {
+  generation++
   stopCurrent?.()
   stopCurrent = null
 })

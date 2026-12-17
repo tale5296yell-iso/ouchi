@@ -179,9 +179,14 @@ export async function addNextItem(input: NewNextItem, weekly = false): Promise<v
     )
     if (same) {
       const marks = await weekMarksOf(same.id)
+      // 登録の中身は update で送る（サーバーは既存の行への add では、チェックの状態しか反映しない）
+      await writeNext(same.id, 'update', async () => {
+        await db.nextMarks.update(same.id, input)
+        return input
+      })
       await replaceMarks(
         marks.map((m) => m.id),
-        [{ ...same, ...input }],
+        [],
       )
       return
     }
