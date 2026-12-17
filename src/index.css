@@ -173,3 +173,30 @@ h3 {
     min-width: 0;
   }
 }
+
+/* ---- 見た目の土台（段階U の U-1。docs/design/index.html の見本に合わせる） ---- */
+
+/* 画面の地：暖かい生成りの、ごく薄い斜めのグラデーション */
+body {
+  background: linear-gradient(155deg, #f7f3e9 0, #fdfbf6 27%, #faf8f2 92%) fixed;
+}
+
+/* 白いカード：細い枠と、やわらかい2重の影、角丸 18px */
+.ui-card {
+  background: #fff;
+  border: 1px solid #eae6dc;
+  border-radius: 1.125rem;
+  box-shadow:
+    0 3px 5px #59431d04,
+    0 7px 18px #59431d06;
+}
+/* カードの中の行：左右を 16px 空け、2行目から上に区切り線 */
+.ui-card > .ui-row,
+.ui-card > li > .ui-row {
+  margin-inline: 1rem;
+  width: calc(100% - 2rem);
+}
+.ui-card > .ui-row + .ui-row,
+.ui-card > li + li > .ui-row {
+  border-top: 1px solid #eeeae2;
+}

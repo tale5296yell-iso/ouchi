@@ -112,7 +112,7 @@ function DaysView({
   if (status.status === 'loading') return <p className="text-ink/70">読み込んでいます…</p>
   if (status.status === 'error') {
     return (
-      <div className="flex flex-col gap-2 rounded-2xl bg-white p-4 shadow-sm">
+      <div className="flex flex-col gap-2 ui-card p-4">
         <p role="alert">予定を読み込めませんでした。{status.message}</p>
         <button
           type="button"
@@ -472,7 +472,7 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
       )}
       {mode === 'month' && (
         <>
-          <section aria-label="月の予定" className="rounded-2xl bg-white p-2 shadow-sm">
+          <section aria-label="月の予定" className="ui-card p-2">
             <div className="grid grid-cols-7 text-center text-ink/60 text-sm">
               {WEEKDAYS.map((w) => (
                 <div key={w} className="py-1">
@@ -531,7 +531,7 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
             </div>
             {data.status === 'loading' && <p className="text-ink/70">読み込んでいます…</p>}
             {data.status === 'error' && (
-              <div className="flex flex-col gap-2 rounded-2xl bg-white p-4 shadow-sm">
+              <div className="flex flex-col gap-2 ui-card p-4">
                 <p role="alert">予定を読み込めませんでした。{data.message}</p>
                 <button
                   type="button"
@@ -565,10 +565,7 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
               </h2>
               <ul className="flex flex-col gap-2">
                 {dayTodos.map((t) => (
-                  <li
-                    key={t.id}
-                    className="flex items-center gap-3 rounded-2xl bg-white p-4 shadow-sm"
-                  >
+                  <li key={t.id} className="flex items-center gap-3 ui-card p-4">
                     <span
                       aria-hidden
                       className={`grid size-6 shrink-0 place-items-center rounded-full border-2 ${
@@ -610,7 +607,7 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
                     return (
                       <li
                         key={r.id}
-                        className="flex items-center justify-between gap-3 rounded-2xl bg-white p-4 shadow-sm"
+                        className="flex items-center justify-between gap-3 ui-card p-4"
                         style={{ borderLeft: `4px solid ${who?.color ?? BUSY_COLOR}` }}
                       >
                         <span>
@@ -658,7 +655,7 @@ function EventRow({
   const time = timeLabel(e, day)
   if (!isDetailed(e)) {
     return (
-      <div className="flex items-center gap-3 rounded-2xl bg-white p-4 shadow-sm">
+      <div className="flex items-center gap-3 ui-card p-4">
         <span
           aria-hidden
           className="size-3 shrink-0 rounded-full"

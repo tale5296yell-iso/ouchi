@@ -25,7 +25,7 @@ export function EventDetail({
   return (
     <section className="flex flex-col gap-4">
       <h2 className="break-words text-xl text-schedule-strong">{e.title}</h2>
-      <dl className="flex flex-col gap-3 rounded-2xl bg-white p-4 shadow-sm">
+      <dl className="flex flex-col gap-3 ui-card p-4">
         <div>
           <dt className="text-ink/60 text-sm">日時</dt>
           <dd>
@@ -62,7 +62,7 @@ export function EventDetail({
           <h3 id="event-todos" className="font-bold">
             この予定のやること
           </h3>
-          <ul className="flex flex-col gap-1 rounded-2xl bg-white p-4 shadow-sm">
+          <ul className="flex flex-col gap-1 ui-card p-4">
             {todos.map((t) => (
               <li key={t.id} className={t.done ? 'text-ink/50 line-through' : ''}>
                 {t.title}
@@ -72,7 +72,7 @@ export function EventDetail({
           </ul>
         </section>
       )}
-      <div className="rounded-2xl bg-white p-4 shadow-sm">
+      <div className="ui-card p-4">
         <ReminderPicker eventId={e.id} allDay={e.allDay} />
       </div>
       <p className="text-ink/70 text-sm">

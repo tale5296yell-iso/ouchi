@@ -20,10 +20,7 @@ export function HomeGarbage({ now = Date.now() }: { now?: number }) {
   const tomorrow = addDays(today, 1)
   const on = (d: string) => data.days.find((x) => x.date === d)?.names ?? []
   return (
-    <section
-      aria-labelledby="home-garbage"
-      className="flex flex-col gap-1 rounded-2xl bg-white p-4 shadow-sm"
-    >
+    <section aria-labelledby="home-garbage" className="flex flex-col gap-1 ui-card p-4">
       <h2 id="home-garbage" className="text-lg">
         ゴミ出し
       </h2>

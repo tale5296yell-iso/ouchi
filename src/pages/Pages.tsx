@@ -16,9 +16,7 @@ import { TrialSection } from '@/trial/TrialSection'
 /* 各タブの中身。M0 は枠だけで、機能は M2 から入れる（roadmap.md） */
 
 function Card({ children }: { children: React.ReactNode }) {
-  return (
-    <section className="flex flex-col gap-2 rounded-2xl bg-white p-4 shadow-sm">{children}</section>
-  )
+  return <section className="flex flex-col gap-2 ui-card p-4">{children}</section>
 }
 
 export function HomePage({ me, onNavigate }: { me: Me; onNavigate?: (path: string) => void }) {

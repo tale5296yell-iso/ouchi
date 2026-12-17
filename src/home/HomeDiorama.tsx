@@ -81,7 +81,7 @@ export function HomeDiorama() {
           />
         )}
       </div>
-      <div className="rounded-2xl bg-white p-4 shadow-sm">
+      <div className="ui-card p-4">
         {cars === null ? (
           <p className="text-ink/70">車の予約を読み込めませんでした。</p>
         ) : upcoming.length === 0 ? (

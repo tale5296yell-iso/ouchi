@@ -1,37 +1,90 @@
-import type { ReactNode } from 'react'
+import { House } from 'lucide-react'
+import { type ReactNode, useEffect, useState } from 'react'
 
 import { TABS, type Tab } from './tabs'
 
 type Props = { tab: Tab; onNavigate: (path: string) => void; children: ReactNode }
 
+const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']
+
+/** 日本時間の「12月19日（土）」と「10:00」 */
+export function jstLabels(now: number) {
+  const d = new Date(now + 9 * 3600 * 1000)
+  return {
+    date: `${d.getUTCMonth() + 1}月${d.getUTCDate()}日（${WEEKDAYS[d.getUTCDay()]}）`,
+    time: `${d.getUTCHours()}:${String(d.getUTCMinutes()).padStart(2, '0')}`,
+  }
+}
+
+/** 1分ごとに変わる今の時刻 */
+function useNow() {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 60_000)
+    return () => clearInterval(id)
+  }, [])
+  return now
+}
+
 /*
- * 画面の枠。上にタブの色のヘッダー、下に5つのタブ。
- * 選択中のタブは、背景の色だけでなく、文字の太さと上線でも示す（docs/design/README.md）。
+ * 画面の枠（段階U の U-1。docs/design/screens の見本に合わせる）。
+ * - 上：左に深緑の家のロゴと「おうち」、右に日付（ホームは時刻）。その下に大きな見出し（ホームは今日の日付）
+ * - 下：5つのタブ。選択中は、背景の色・文字の太さ・上の短い線で示す（docs/design/README.md）
  */
 export function Layout({ tab, onNavigate, children }: Props) {
+  const { date, time } = jstLabels(useNow())
+  const home = tab.id === 'home'
   return (
     <div data-tab={tab.id} className="flex min-h-dvh flex-col">
-      <header className="bg-linear-to-b from-(--tab-header) to-paper px-5 pt-[calc(1rem+env(safe-area-inset-top))] pb-4">
-        <div className="mx-auto flex max-w-md items-baseline justify-between gap-3">
-          <h1 className="text-2xl text-(--tab-strong)">{tab.label}</h1>
-          <span className="font-heading font-bold text-home-strong">おうち</span>
+      <header className="bg-linear-to-b from-(--tab-header) to-transparent px-5 pt-[calc(1.25rem+env(safe-area-inset-top))] pb-3">
+        <div className="mx-auto flex max-w-md flex-col gap-4">
+          <div className="flex items-center justify-between gap-3">
+            <span className="flex items-center gap-2 font-heading font-bold text-[1.3rem] text-home-strong tracking-[0.07em]">
+              <span
+                aria-hidden
+                className="grid size-[1.9rem] place-items-center rounded-[0.6rem] bg-linear-135 from-[#287b61] to-[#164c42] shadow-[0_2px_4px_#18483320]"
+              >
+                <House className="size-[1.15rem] text-[#fffcf2]" strokeWidth={2.2} />
+              </span>
+              おうち
+            </span>
+            <span className="text-[#54695d] text-[0.8125rem] tracking-wide">
+              {home ? time : date}
+            </span>
+          </div>
+          <h1 className="text-[1.6875rem] text-(--tab-strong) leading-snug tracking-[0.025em]">
+            {home ? (
+              <>
+                <span className="sr-only">ホーム　</span>
+                {date}
+              </>
+            ) : (
+              tab.label
+            )}
+          </h1>
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-5 px-5 pb-[calc(6rem+env(safe-area-inset-bottom))]">
+      <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-5 px-5 pt-1 pb-[calc(6.5rem+env(safe-area-inset-bottom))]">
         {children}
       </main>
 
       <nav
         aria-label="タブ"
-        className="fixed inset-x-0 bottom-0 z-10 border-t border-ink/10 bg-paper/95 pb-[env(safe-area-inset-bottom)] backdrop-blur"
+        className="fixed inset-x-0 bottom-0 z-10 border-[#eeeae2] border-t bg-[#fffefa]/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-5px_16px_#4b422304] backdrop-blur"
       >
-        <ul className="mx-auto grid max-w-md grid-cols-5">
+        <ul className="mx-auto grid max-w-md grid-cols-5 gap-1 px-2 pt-2 pb-1.5">
           {TABS.map((t) => {
             const selected = t.id === tab.id
             const Icon = t.icon
             return (
-              <li key={t.id} data-tab={t.id}>
+              <li key={t.id} data-tab={t.id} className="relative">
+                {selected && (
+                  <span
+                    aria-hidden
+                    className="-top-2 absolute left-1/2 h-[3px] w-7 -translate-x-1/2 rounded-full bg-(--tab-strong)"
+                  />
+                )}
                 <a
                   href={t.path}
                   aria-current={selected ? 'page' : undefined}
@@ -40,10 +93,10 @@ export function Layout({ tab, onNavigate, children }: Props) {
                     e.preventDefault()
                     onNavigate(t.path)
                   }}
-                  className={`flex min-h-14 flex-col items-center justify-center gap-0.5 border-t-3 px-1 py-1 leading-tight ${
+                  className={`flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 py-1 leading-tight ${
                     selected
-                      ? 'border-(--tab-strong) bg-(--tab-selected) font-bold text-(--tab-strong)'
-                      : 'border-transparent text-ink/70'
+                      ? 'bg-(--tab-selected) font-bold text-(--tab-strong)'
+                      : 'text-[#728079]'
                   }`}
                 >
                   <Icon
