@@ -254,4 +254,32 @@ describe('日用品の品目', () => {
     await f.call(f.admin, `/items/${other.id}/barcodes/4912345678904`, 'DELETE')
     expect((await f.call(f.admin, '/items/barcode/4912345678904')).status).toBe(404)
   })
+
+  it('バーコード：同じ JAN を別々の品目に紐づけると、後の方は 409 で先の紐づけを上書きしない', async () => {
+    const f = await family()
+    const a = await f.create({ name: '洗剤A', mode: 'level' })
+    const b = await f.create({ name: '洗剤B', mode: 'level' })
+    const [r1, r2] = await Promise.all([
+      f.call(f.admin, `/items/${a.id}/barcodes`, 'POST', { jan: '4901234567894' }),
+      f.call(f.spouse, `/items/${b.id}/barcodes`, 'POST', { jan: '4901234567894' }),
+    ])
+    expect([r1.status, r2.status].sort()).toEqual([200, 409])
+    const winner = r1.status === 200 ? a.id : b.id
+    expect(
+      (await f.call<{ item: StockItem }>(f.admin, '/items/barcode/4901234567894')).body.item.id,
+    ).toBe(winner)
+  })
+
+  it('バーコード：JAN 付きで作るとき、ほかの品目に取られていれば品目を作らずに 409', async () => {
+    const f = await family()
+    await f.create({ name: 'ティッシュ', mode: 'count', jan: '4901234567894' })
+    const r = await f.call(f.spouse, '/items', 'POST', {
+      name: '別のティッシュ',
+      mode: 'count',
+      jan: '4901234567894',
+    })
+    expect(r.status).toBe(409)
+    const list = await f.call<{ items: StockItem[] }>(f.admin, '/items')
+    expect(list.body.items.map((i) => i.name)).toEqual(['ティッシュ'])
+  })
 })

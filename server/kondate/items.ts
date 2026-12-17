@@ -315,11 +315,19 @@ items.post(
     const { familyId } = c.get('me')
     const b = c.req.valid('json')
     const id = crypto.randomUUID()
-    // 先に JAN を確保する。競合なら品目を作らずに 409（確保できた後に作れなくても、
-    // 紐づけ先は「消えた品目」と同じ扱いで、あとで付け替えられる）
+    // 先に今の紐づけを見て、ほかの日用品に付いていれば品目を作らずに 409。
+    // 確保は品目を作った後に行う（作る前に確保すると、まだ無い品目の紐づけは「消えた品目」と同じ扱いで、
+    // その間に別の端末に取られうる）。作った後の確保に負けたら、作った品目を消して 409
     if (b.jan) {
-      const refused = await link(c, familyId, id, b.jan)
-      if (refused) return refused
+      const other = await linkedItem(db, familyId, b.jan)
+      if (other) {
+        return apiError(
+          c,
+          409,
+          'barcode_taken',
+          `このバーコードは「${other.name}」に紐づいています`,
+        )
+      }
     }
     const now = Date.now()
     await syncOps(db, familyId, [
@@ -350,6 +358,17 @@ items.post(
         nowSec(),
       )
       .run()
+    if (b.jan) {
+      const refused = await link(c, familyId, id, b.jan)
+      if (refused) {
+        await syncOps(db, familyId, [op(id, 'delete', {})])
+        await db
+          .prepare('DELETE FROM kondate_item_details WHERE family_id = ? AND item_id = ?')
+          .bind(familyId, id)
+          .run()
+        return refused
+      }
+    }
     await autoAddLow(db, familyId, [id])
     return c.json({ item: await loadItem(db, familyId, id) }, 201)
   },
