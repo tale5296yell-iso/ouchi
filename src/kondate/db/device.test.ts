@@ -133,4 +133,61 @@ describe('こんだての端末の控え', () => {
     const names = await Dexie.getDatabaseNames()
     expect(names.filter((n) => n.startsWith('ouchi-kondate:'))).toEqual([])
   })
+
+  it('同期の途中で所属が変わったら、前の家族の応答を新しい家族の DB に書かない', async () => {
+    await confirmScope(A)
+    open(A)
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const row = {
+      id: 's-old',
+      list: 'buy',
+      name: '前の家族の牛乳',
+      quantity: 1,
+      unit: '本',
+      section: 'dairy',
+      forRecipes: [],
+      manual: true,
+      checked: false,
+      checkedBy: null,
+      checkedAt: null,
+      createdAt: 1,
+      checkClock: 1,
+      fieldsClock: 1,
+      deletedAt: null,
+      seq: 1,
+    }
+    let who = A
+    route({
+      'GET /api/me': () => Response.json(meOf(who)),
+      'GET /api/kondate/ops': () => Response.json({}),
+      // 前の家族（A）の時に始めた1回目だけ行を返す。B での取り直しは空
+      'GET /api/kondate/shopping/changes': () =>
+        Response.json({ items: who === A ? [row] : [], cursor: 1, more: false }),
+    })
+    // 差分の応答を、所属が変わるまで待たせる
+    const realFetch = globalThis.fetch
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/shopping/changes')) {
+        // 頼んだ時の所属で答えを決めてから、所属が変わるまで待たせる
+        const items = who === A ? [row] : []
+        if (who === A) await gate
+        return Response.json({ items, cursor: 1, more: false })
+      }
+      return realFetch(url, init)
+    })
+    const running = syncOutbox()
+    await settle()
+    await wipeKondateDevice()
+    who = B
+    await confirmScope(B)
+    const bDb = open(B)
+    release()
+    await running
+    await settle()
+    // B の DB に前の家族の行が入っていない（B の同期の応答は空でないので、ここでは数だけを見る）
+    expect((await bDb.shoppingItems.toArray()).map((i) => i.name)).not.toContain('前の家族の牛乳')
+  })
 })
