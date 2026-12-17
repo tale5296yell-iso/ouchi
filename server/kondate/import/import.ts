@@ -157,8 +157,9 @@ export function buildSql(input: ImportInput): string[] {
   check(input)
   const { data, familyId: f, memberMap, importId, exportRef, now } = input
   const out: string[] = []
+  // 直前の INSERT OR IGNORE が実際に行を足したときだけ「入れた行」として残す（前の取込の行を戻しで消さないため）
   const row = (table: string, key: string) =>
-    `INSERT OR IGNORE INTO kondate_import_rows (import_id, table_name, row_key, action) VALUES (${lit(importId)}, ${lit(table)}, ${lit(key)}, 'insert');`
+    `INSERT OR IGNORE INTO kondate_import_rows (import_id, table_name, row_key, action) SELECT ${lit(importId)}, ${lit(table)}, ${lit(key)}, 'insert' WHERE changes() > 0;`
 
   out.push(
     `INSERT OR IGNORE INTO kondate_imports (id, family_id, export_ref, status, created_at, updated_at) VALUES (${lit(importId)}, ${lit(f)}, ${lit(exportRef)}, 'running', ${now}, ${now});`,
@@ -219,9 +220,11 @@ export function buildSql(input: ImportInput): string[] {
     ...data.shoppingItems.map((s) => s.seq),
     ...data.counters.filter((c) => c.k === 'shop').map((c) => c.v),
   )
+  // 前からある番号は変更前の値を残し（戻すときに復元）、無かったときだけ「入れた行」にする
   out.push(
+    `INSERT OR IGNORE INTO kondate_import_rows (import_id, table_name, row_key, action, before_json) SELECT ${lit(importId)}, 'kondate_counters', 'shop', 'update', json_object('v', v) FROM kondate_counters WHERE family_id = ${lit(f)} AND k = 'shop';`,
     `INSERT INTO kondate_counters (family_id, k, v) VALUES (${lit(f)}, 'shop', ${maxSeq}) ON CONFLICT (family_id, k) DO UPDATE SET v = MAX(v, excluded.v);`,
-    row('kondate_counters', 'shop'),
+    `INSERT OR IGNORE INTO kondate_import_rows (import_id, table_name, row_key, action) SELECT ${lit(importId)}, 'kondate_counters', 'shop', 'insert' WHERE NOT EXISTS (SELECT 1 FROM kondate_import_rows WHERE import_id = ${lit(importId)} AND table_name = 'kondate_counters' AND row_key = 'shop');`,
   )
 
   for (const a of data.aiCalls) {
@@ -453,6 +456,15 @@ export function rollbackSql(
       out.push(
         `UPDATE members SET age = ${lit(before.age ?? null)}, updated_at = ${now} WHERE id = ${lit(r.row_key)} AND family_id = ${f} AND updated_at = ${lit(r.after_updated_at)};`,
       )
+      continue
+    }
+    if (r.action === 'update' && r.table_name === 'kondate_counters') {
+      const before = JSON.parse(r.before_json ?? '{}') as { v?: number }
+      if (typeof before.v === 'number') {
+        out.push(
+          `UPDATE kondate_counters SET v = ${lit(before.v)} WHERE family_id = ${f} AND k = ${lit(r.row_key)};`,
+        )
+      }
       continue
     }
     const where = KEYS[r.table_name]
