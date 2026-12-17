@@ -47,6 +47,15 @@ export function TodoPage() {
     }
   }, [reload])
 
+  // 画面に戻ったとき（翌朝の PWA など）は、回が変わっているかもしれないので取り直す
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') setReload((n) => n + 1)
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [])
+
   const members = data.status === 'ok' ? data.members : []
   const back = () => {
     setView({ kind: 'list' })
@@ -71,6 +80,15 @@ export function TodoPage() {
     setError('')
     if (!t.done) setPopped(t.id)
     try {
+      // 保存の前に最新の回を確かめる（古い回のキーで、前日の完了を書き換えないため）
+      const latest = await api<{ todos: Todo[] }>('/todos')
+      const cur = latest.todos.find((x) => x.id === t.id)
+      if (!cur || cur.occurrenceKey !== t.occurrenceKey || Boolean(cur.done) !== Boolean(t.done)) {
+        setPopped(null)
+        setReload((n) => n + 1)
+        setError('やることが更新されていました。もう一度確かめてください。')
+        return
+      }
       await api(`/todos/${t.id}/${t.done ? 'undo' : 'complete'}`, {
         method: 'POST',
         body: { key: t.occurrenceKey },
