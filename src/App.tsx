@@ -3,7 +3,7 @@ import { tabFromPath } from './app/tabs'
 import { usePath } from './app/usePath'
 import { SignedOutScreen } from './auth/LoginScreen'
 import { useMe } from './auth/useMe'
-import { HomePage, LifePage, PlaceholderPage } from './pages/Pages'
+import { HomePage, KondatePage, LifePage, PlaceholderPage } from './pages/Pages'
 import { UpdateBanner } from './pwa/UpdateBanner'
 import { SchedulePage } from './schedule/SchedulePage'
 import { TodoPage } from './todo/TodoPage'
@@ -46,7 +46,7 @@ export function App() {
             <PlaceholderPage what="予定と車の予約" />
           ))}
         {tab.id === 'todo' && (me.member ? <TodoPage /> : <PlaceholderPage what="Todo" />)}
-        {tab.id === 'kondate' && <PlaceholderPage what="こんだてへの入口" />}
+        {tab.id === 'kondate' && <KondatePage />}
         {tab.id === 'life' && <LifePage me={me} onSignedOut={reloadMe} onChanged={reloadMe} />}
       </Layout>
       <UpdateBanner />
