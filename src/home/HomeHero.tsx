@@ -1,0 +1,176 @@
+import { House } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+
+import { jstLabels } from '@/app/Layout'
+import type { HomeData } from '@/kondate/api/schema'
+import { hasAllergy } from '@/kondate/lib/allergen'
+import { DAY, startOfDay, type Ymd, ymdOf } from '@/schedule/date'
+import type { CarConflict, CarView, Member } from '@/schedule/types'
+import { type HeroCarState, pickHero } from './heroPick'
+import { carStatus, useFresh, useRefreshTick } from './useHomeData'
+import { WeatherCanvas } from './WeatherCanvas'
+import { iconOf, iconSrc, isNightHour, jstHour, sceneLabel, sceneOf, skyOf } from './weatherScene'
+
+/*
+ * ホームの上部（段階U2 の U2-1。docs/plans/home-u2.md の 3章・4章）。
+ * 空と丘の背景が画面の端まで広がる1枚に、ロゴ・日付・天気、家と車の絵、主役（大きな数字）、補足カードを置く。
+ * - 背景は今の天気の演出（skyOf・WeatherCanvas・天気のアイコン）をそのまま使う。丘は CSS の形（絵は増やさない）
+ * - 家と車の画像は home（車あり）と away（予約中）の2枚だけを、比率（3:2）を保って切り替える。ログインの後だけ API から
+ * - 主役は heroPick で1つだけ選ぶ。補足カードは事実があるときだけ。U2-1 では押せない（› を付けない。U2-3 でシート）
+ * - 予約・重なり・こんだては useFresh で取り直す（U2-0）。取得中・失敗では「空いています」と言わない
+ */
+
+const nowSec = () => Math.floor(Date.now() / 1000)
+
+export function HomeHero() {
+  const [now, setNow] = useState(nowSec)
+  const [broken, setBroken] = useState<Record<string, boolean>>({})
+  const today: Ymd = ymdOf(now)
+  const from = startOfDay(today)
+  const ymd = `${today.y}-${String(today.m).padStart(2, '0')}-${String(today.d).padStart(2, '0')}`
+
+  // 時刻は1分ごと（主役の「あと○分」と背景）。取得は別に取り直す（U2-0）
+  useEffect(() => {
+    const id = setInterval(() => setNow(nowSec()), 60_000)
+    return () => clearInterval(id)
+  }, [])
+  const { tick } = useRefreshTick(String(from))
+  const family = useFresh<{ members: Member[] }>('/family', 0)
+  const weatherFresh = useFresh<{ current: { code: number; isDay: boolean } | null }>(
+    '/weather',
+    tick,
+  )
+  const carsFresh = useFresh<{ reservations: CarView[] }>(
+    `/car?from=${from}&to=${from + DAY}`,
+    tick,
+  )
+  const conflictsFresh = useFresh<{ conflicts: CarConflict[] }>('/car/conflicts', tick)
+  const kondate = useFresh<HomeData>(`/kondate/home?date=${ymd}`, tick)
+
+  const members = family.status === 'ok' ? family.value.members : []
+  const nameOf = (id: string | null) => members.find((m) => m.id === id)?.displayName ?? ''
+  const status = carStatus(
+    carsFresh.status === 'ok'
+      ? { status: 'ok', value: carsFresh.value.reservations, at: carsFresh.at }
+      : {
+          status: carsFresh.status,
+          last: carsFresh.last && {
+            value: carsFresh.last.value.reservations,
+            at: carsFresh.last.at,
+          },
+        },
+    now,
+  )
+  const car: HeroCarState =
+    carsFresh.status === 'ok'
+      ? { kind: 'ok', list: carsFresh.value.reservations }
+      : status.kind === 'error'
+        ? { kind: 'error', current: status.current, lastAt: status.lastAt }
+        : { kind: 'checking', current: status.current }
+  const conflicts =
+    conflictsFresh.status === 'ok'
+      ? conflictsFresh.value.conflicts.length
+      : (conflictsFresh.last?.value.conflicts.length ?? null)
+  const allergy =
+    kondate.status === 'ok' &&
+    kondate.value.meals.some((m) => m.dishes.some((d) => hasAllergy(d.ngMatches)))
+  const hero = pickHero({ now, car, conflicts, allergy, nameOf })
+
+  const weather = weatherFresh.status === 'ok' ? weatherFresh.value.current : null
+  const hour = jstHour(now)
+  const night = isNightHour(hour)
+  const scene = useMemo(() => sceneOf(weather?.code, night), [weather?.code, night])
+  const state = hero.away ? 'away' : 'home'
+  const { date, time } = jstLabels(now * 1000)
+  const sub = night ? 'text-[#dfe3ea]' : 'text-[#4c6358]'
+
+  return (
+    <section
+      aria-labelledby="home-hero-title"
+      className={`hero-sky -mx-5 -mt-1 relative isolate overflow-hidden rounded-b-[1.9rem] px-5 pt-[calc(1.1rem+env(safe-area-inset-top))] pb-5 ${
+        night ? 'text-[#f6f2e7]' : 'text-[#193c34]'
+      }`}
+      style={{ background: skyOf(scene, hour) }}
+    >
+      <WeatherCanvas scene={scene} />
+      {/* 丘（CSS の形。絵は増やさない） */}
+      <span aria-hidden className={`hero-hill hero-hill-back ${night ? 'is-night' : ''}`} />
+      <span aria-hidden className={`hero-hill hero-hill-front ${night ? 'is-night' : ''}`} />
+
+      <div className="flex items-center justify-between gap-3">
+        <span className="flex items-center gap-2 font-bold font-heading text-[1.3rem] tracking-[0.07em]">
+          <span
+            aria-hidden
+            className="grid size-[1.9rem] place-items-center rounded-[0.6rem] bg-linear-135 from-[#287b61] to-[#164c42] shadow-[0_2px_4px_#18483320]"
+          >
+            <House className="size-[1.15rem] text-[#fffcf2]" strokeWidth={2.2} />
+          </span>
+          おうち
+        </span>
+        <span className={`flex items-center gap-1 font-semibold text-sm ${sub}`}>
+          {weather && (
+            <>
+              <img
+                src={iconSrc(iconOf(scene))}
+                alt=""
+                aria-hidden
+                className="ui-art size-8"
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none'
+                }}
+              />
+              {sceneLabel(scene)}
+            </>
+          )}
+          {!weather && <span className="tabular-nums">{time}</span>}
+        </span>
+      </div>
+
+      <div className="relative mt-4 min-h-[11.5rem]">
+        <div
+          aria-hidden={broken[state] ? true : undefined}
+          className="-right-[7%] absolute top-0 -z-10 aspect-[3/2] w-[58%]"
+        >
+          {!broken[state] && (
+            <img
+              key={state}
+              src={`/api/assets/home-image?state=${state}`}
+              alt={state === 'away' ? '家の絵（車は出かけています）' : '家の絵（車は家にあります）'}
+              className={`size-full object-contain drop-shadow-[0_6px_5px_#45432c26] ${night ? 'brightness-[0.86]' : ''}`}
+              onError={() => setBroken((b) => ({ ...b, [state]: true }))}
+            />
+          )}
+        </div>
+        <div className="relative z-10 flex max-w-[54%] flex-col gap-1">
+          <h1 id="home-hero-title" className={`font-semibold text-[0.875rem] ${sub}`}>
+            <span className="sr-only">ホーム　</span>
+            {date}
+          </h1>
+          <p
+            aria-live="polite"
+            className={`mt-2 font-bold font-heading text-[clamp(1.2rem,5.4vw,1.5rem)] leading-[1.35] ${
+              hero.tone === 'warn' ? (night ? 'text-[#ffd2b8]' : 'text-[#9a3b16]') : ''
+            }`}
+          >
+            <span className="block">{hero.before}</span>
+            {hero.big && (
+              <span className="mt-1 block whitespace-nowrap">
+                {hero.lead && <>{hero.lead} </>}
+                <b className="hero-num">{hero.big}</b>
+                {hero.after && <> {hero.after}</>}
+              </span>
+            )}
+          </p>
+          {hero.note && <p className={`font-semibold text-[0.8125rem] ${sub}`}>{hero.note}</p>}
+        </div>
+      </div>
+
+      {hero.support && (
+        <div className="hero-glass relative z-10 mt-3 flex min-h-[3.5rem] flex-col justify-center rounded-[1.15rem] px-4 py-2.5 text-[#24443b]">
+          <span className="text-[#5d7068] text-[0.8125rem]">{hero.support.label}</span>
+          <b className="font-semibold text-[0.98rem] tabular-nums">{hero.support.value}</b>
+        </div>
+      )}
+    </section>
+  )
+}

@@ -291,3 +291,47 @@ input[type="radio"] {
     0 3px 5px #59431d04,
     0 7px 18px #59431d06;
 }
+
+/* ホームの上部（U2-1）：丘・すりガラスの補足カード・大きな数字 */
+.hero-hill {
+  position: absolute;
+  z-index: -2;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.hero-hill-back {
+  right: -30%;
+  bottom: -6.5rem;
+  width: 140%;
+  height: 12rem;
+  transform: rotate(-7deg);
+  background: #cfe2c8;
+}
+.hero-hill-front {
+  left: -35%;
+  bottom: -8.5rem;
+  width: 150%;
+  height: 12rem;
+  transform: rotate(7deg);
+  background: #bad3bf;
+}
+.hero-hill.is-night.hero-hill-back {
+  background: #2f4f52;
+}
+.hero-hill.is-night.hero-hill-front {
+  background: #24464a;
+}
+.hero-glass {
+  background: #ffffffeb;
+  border: 1px solid #ffffffb3;
+  box-shadow: 0 6px 14px #385d4312;
+  backdrop-filter: blur(6px);
+}
+.hero-num {
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-weight: 560;
+  font-size: 2.6em;
+  line-height: 1.05;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+}

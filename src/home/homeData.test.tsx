@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 
 import { route } from '@/test/route'
-import { HomeDiorama } from './HomeDiorama'
+import { HomeHero } from './HomeHero'
 import { CACHE_MS, carStatus, type Fresh, useFresh } from './useHomeData'
 
 /* ホームの取得と取り直し（U2-0。docs/plans/home-u2.md の 7章） */
@@ -73,14 +73,14 @@ describe('useFresh', () => {
   })
 })
 
-describe('ホームのジオラマの取り直し', () => {
+describe('ホームの上部の取り直し', () => {
   it('取得に失敗したら「確かめられません」で、「空いています」とは言わない', async () => {
     route({
       'GET /api/family': () => Response.json({ members: [] }),
       'GET /api/weather': () => Response.json({ current: null }),
       'GET /api/car': () => Response.json({ error: { message: 'x' } }, { status: 500 }),
     })
-    render(<HomeDiorama />)
+    render(<HomeHero />)
     expect(await screen.findByText(/車の状況を確かめられません/)).toBeInTheDocument()
     expect(screen.queryByText(/空いています/)).not.toBeInTheDocument()
     expect(screen.queryByText(/予約はありません/)).not.toBeInTheDocument()
@@ -93,8 +93,8 @@ describe('ホームのジオラマの取り直し', () => {
       'GET /api/weather': () => Response.json({ current: null }),
       'GET /api/car': () => Response.json({ reservations }),
     })
-    render(<HomeDiorama />)
-    expect(await screen.findByText('今日は車の予約はありません。')).toBeInTheDocument()
+    render(<HomeHero />)
+    expect(await screen.findByText('今日は車の予約はありません')).toBeInTheDocument()
     const t = Math.floor(Date.now() / 1000)
     reservations = [
       {
@@ -107,7 +107,7 @@ describe('ホームのジオラマの取り直し', () => {
       },
     ]
     fireEvent(document, new Event('visibilitychange'))
-    expect(await screen.findByText(/車の予約あり（使用中）/)).toBeInTheDocument()
-    expect(calls.filter((c) => c.key.startsWith('GET /api/car')).length).toBe(2)
+    expect(await screen.findByText(/の車の予約は/)).toBeInTheDocument()
+    expect(calls.filter((c) => c.key.startsWith('GET /api/car?')).length).toBe(2)
   })
 })

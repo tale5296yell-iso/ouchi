@@ -42,36 +42,39 @@ export function Layout({ tab, onNavigate, children, title }: Props) {
   const home = tab.id === 'home' && !title
   return (
     <div data-tab={tab.id} className="flex min-h-dvh flex-col">
-      <header className="bg-linear-to-b from-(--tab-header) to-transparent px-5 pt-[calc(1.25rem+env(safe-area-inset-top))] pb-3">
-        <div className="mx-auto flex max-w-md flex-col gap-4">
-          <div className="flex items-center justify-between gap-3">
-            <span className="flex items-center gap-2 font-heading font-bold text-[1.3rem] text-home-strong tracking-[0.07em]">
-              <span
-                aria-hidden
-                className="grid size-[1.9rem] place-items-center rounded-[0.6rem] bg-linear-135 from-[#287b61] to-[#164c42] shadow-[0_2px_4px_#18483320]"
-              >
-                <House className="size-[1.15rem] text-[#fffcf2]" strokeWidth={2.2} />
+      {/* ホームは、ロゴ・日付を上部の空の中に置く（U2-1。HomeHero） */}
+      {!home && (
+        <header className="bg-linear-to-b from-(--tab-header) to-transparent px-5 pt-[calc(1.25rem+env(safe-area-inset-top))] pb-3">
+          <div className="mx-auto flex max-w-md flex-col gap-4">
+            <div className="flex items-center justify-between gap-3">
+              <span className="flex items-center gap-2 font-heading font-bold text-[1.3rem] text-home-strong tracking-[0.07em]">
+                <span
+                  aria-hidden
+                  className="grid size-[1.9rem] place-items-center rounded-[0.6rem] bg-linear-135 from-[#287b61] to-[#164c42] shadow-[0_2px_4px_#18483320]"
+                >
+                  <House className="size-[1.15rem] text-[#fffcf2]" strokeWidth={2.2} />
+                </span>
+                おうち
               </span>
-              おうち
-            </span>
-            <span className="text-[#54695d] text-[0.8125rem] tracking-wide">
-              {home ? time : date}
-            </span>
+              <span className="text-[#54695d] text-[0.8125rem] tracking-wide">
+                {home ? time : date}
+              </span>
+            </div>
+            <h1 className="text-[1.6875rem] text-(--tab-strong) leading-snug tracking-[0.025em]">
+              {home ? (
+                <>
+                  <span className="sr-only">ホーム　</span>
+                  {date}
+                </>
+              ) : (
+                (title ?? tab.label)
+              )}
+            </h1>
           </div>
-          <h1 className="text-[1.6875rem] text-(--tab-strong) leading-snug tracking-[0.025em]">
-            {home ? (
-              <>
-                <span className="sr-only">ホーム　</span>
-                {date}
-              </>
-            ) : (
-              (title ?? tab.label)
-            )}
-          </h1>
-        </div>
-      </header>
+        </header>
+      )}
 
-      <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-5 px-5 pt-1 pb-[calc(6.5rem+env(safe-area-inset-bottom))]">
+      <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-5 overflow-x-clip px-5 pt-1 pb-[calc(6.5rem+env(safe-area-inset-bottom))]">
         {children}
       </main>
 

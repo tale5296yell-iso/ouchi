@@ -4,7 +4,7 @@ import { logout, type Me } from '@/auth/useMe'
 import { FamilySection } from '@/family/FamilySection'
 import { GarbageSection } from '@/garbage/GarbageSection'
 import { HomeGarbage } from '@/garbage/HomeGarbage'
-import { HomeDiorama } from '@/home/HomeDiorama'
+import { HomeHero } from '@/home/HomeHero'
 import { HomeToday } from '@/home/HomeToday'
 import { ItemsPage } from '@/items/ItemsPage'
 import { BackToLife, LifeMenu } from '@/life/LifeMenu'
@@ -24,10 +24,16 @@ function Card({ children }: { children: React.ReactNode }) {
 
 export function HomePage({ me, onNavigate }: { me: Me; onNavigate?: (path: string) => void }) {
   if (!me.member) {
+    // 家族に入る前は上部（HomeHero）を出さないので、見出しだけ置く
     return (
-      <Card>
-        <p>まだ家族に入っていません。家族から届いた招待のリンクを開いてください。</p>
-      </Card>
+      <>
+        <h1 className="pt-[calc(1.25rem+env(safe-area-inset-top))] font-heading text-[1.6875rem] text-(--tab-strong)">
+          ホーム
+        </h1>
+        <Card>
+          <p>まだ家族に入っていません。家族から届いた招待のリンクを開いてください。</p>
+        </Card>
+      </>
     )
   }
   return (
@@ -35,7 +41,7 @@ export function HomePage({ me, onNavigate }: { me: Me; onNavigate?: (path: strin
       <h2 className="sr-only">
         {me.member.displayName}さん、おかえりなさい（{me.member.family.name}）
       </h2>
-      <HomeDiorama />
+      <HomeHero />
       {onNavigate && <CarConflictNotice onOpen={() => onNavigate('/schedule')} />}
       <HomeToday onNavigate={onNavigate} />
       <HomeGarbage />
