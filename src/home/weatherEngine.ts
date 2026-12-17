@@ -50,7 +50,7 @@ export class WeatherEngine {
   private nextFlash = rand(4, 9)
   private time = 0
   /** 今の雨の傾き（風で変わる。動きと描き方でそろえる） */
-  private slant = -0.16
+  private slant = -0.08
 
   constructor(scene: Scene) {
     this.scene = scene
@@ -71,7 +71,8 @@ export class WeatherEngine {
   private seed() {
     const { kind, night } = this.scene
     if (kind === 'rain' || kind === 'thunder')
-      this.drops = Array.from({ length: this.count(130) }, () => this.newDrop(true))
+      // しとしと降る雨（いそ、2026-12-17：豪雨に見えないように）。強い雨・雷雨は強さに合わせて少し増える
+      this.drops = Array.from({ length: this.count(80) }, () => this.newDrop(true))
     if (kind === 'snow')
       this.flakes = Array.from({ length: this.count(110) }, () => this.newFlake(true))
     if (
@@ -105,9 +106,9 @@ export class WeatherEngine {
       x: rand(-0.1 * this.w, 1.1 * this.w),
       y: anywhere ? rand(-this.h, this.h) : rand(-this.h * 0.4, -10),
       z,
-      len: 7 + z * 16 + rand(-2, 4),
-      speed: 280 + z * 520 + rand(-40, 60),
-      alpha: 0.14 + z * 0.4,
+      len: 5 + z * 9 + rand(-1.5, 2.5),
+      speed: 150 + z * 230 + rand(-25, 35),
+      alpha: 0.15 + z * 0.35,
     }
   }
 
@@ -160,14 +161,14 @@ export class WeatherEngine {
     const t = this.time
     // 風：ゆっくり強弱が変わる（いつも同じ角度で降らないように）
     const wind = Math.sin(t * 0.21) * 0.6 + Math.sin(t * 0.07 + 1.3) * 0.4
-    const slant = -0.16 + wind * 0.06
+    const slant = -0.08 + wind * 0.04
     this.slant = slant
     for (const d of this.drops) {
       d.y += d.speed * dt
       d.x += d.speed * slant * dt
       if (d.y - d.len > this.h) {
         // 手前の粒だけ、地面のあたりで小さく跳ねる
-        if (d.z > 0.8 && Math.random() < 0.35)
+        if (d.z > 0.85 && Math.random() < 0.2)
           this.splashes.push({ x: d.x, y: rand(this.h * 0.955, this.h * 0.995), t: 0, z: d.z })
         Object.assign(d, this.newDrop(false))
       }
@@ -236,7 +237,7 @@ export class WeatherEngine {
       g.addColorStop(0, `rgba(${rain},0)`)
       g.addColorStop(1, `rgba(${rain},${d.alpha})`)
       ctx.strokeStyle = g
-      ctx.lineWidth = 0.45 + d.z * 0.85
+      ctx.lineWidth = 0.4 + d.z * 0.7
       ctx.beginPath()
       ctx.moveTo(d.x + d.len * slant, d.y - d.len)
       ctx.lineTo(d.x, d.y)
