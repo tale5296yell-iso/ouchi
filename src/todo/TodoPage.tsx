@@ -1,11 +1,4 @@
-import {
-  CalendarDays,
-  Check,
-  ListChecks,
-  Lock,
-  Plus,
-  Repeat as RepeatIcon,
-} from 'lucide-react'
+import { CalendarDays, Check, ListChecks, Lock, Plus, Repeat as RepeatIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { ApiError, api } from '@/lib/api'
