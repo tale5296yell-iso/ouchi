@@ -3,6 +3,7 @@ import { csrf } from 'hono/csrf'
 import { HTTPException } from 'hono/http-exception'
 
 import { assets } from './assets/routes'
+import { attachments, purgeAttachments } from './attachments/routes'
 import { auth } from './auth/routes'
 import { extendCarRules } from './car/cron'
 import { car } from './car/routes'
@@ -40,6 +41,7 @@ app.route('/family', family)
 app.route('/events', events)
 app.route('/car', car)
 app.route('/assets', assets)
+app.route('/attachments', attachments)
 app.route('/todos', todos)
 app.route('/kondate', kondate)
 app.route('/push', push)
@@ -81,7 +83,9 @@ export default {
   fetch: app.fetch,
   /** Cron（wrangler.jsonc の triggers）：送る時刻を過ぎた通知を送る */
   async scheduled(event: ScheduledController, env: AppEnv['Bindings'], ctx: ExecutionContext) {
-    if (event.cron === DAILY_CRON) ctx.waitUntil(extendCarRules(env, nowSec()))
-    else ctx.waitUntil(everyMinute(env, nowSec()))
+    if (event.cron === DAILY_CRON) {
+      ctx.waitUntil(extendCarRules(env, nowSec()))
+      ctx.waitUntil(purgeAttachments(env, nowSec()))
+    } else ctx.waitUntil(everyMinute(env, nowSec()))
   },
 } satisfies ExportedHandler<AppEnv['Bindings']>
