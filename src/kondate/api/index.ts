@@ -103,10 +103,9 @@ export function useToggleFavorite() {
   const key = queryKeys.recipes
   return useMutation({
     mutationFn: ({ recipe, on }: { recipe: RecipeWithNg; on: boolean }) => {
-      const { id, ngMatches: _ng, useCount: _uses, ...rest } = recipe
-      return request<RecipeWithNg>('PUT', `/recipes/${encodeURIComponent(id)}`, {
-        ...rest,
-        tags: withFavorite(rest.tags, on),
+      // タグだけを変える専用の API（レシピ本体を送らず、他の人の編集を巻き戻さない）
+      return request<RecipeWithNg>('PATCH', `/recipes/${encodeURIComponent(recipe.id)}/favorite`, {
+        on,
       })
     },
     onMutate: async ({ recipe, on }) => {

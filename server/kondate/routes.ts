@@ -1,9 +1,10 @@
 import { zValidator } from '@hono/zod-validator'
 import { type Context, Hono } from 'hono'
 import { createMiddleware } from 'hono/factory'
-import type { ZodType } from 'zod'
+import { type ZodType, z } from 'zod'
 
 import { memoFor, type RecipeInput, RecipeInputSchema } from '@/kondate/api/schema'
+import { withFavorite } from '@/kondate/lib/recipeTags'
 import { requireMember, requireUser } from '../auth/require'
 import type { AppEnv } from '../env'
 import { nowSec } from '../lib/crypto'
@@ -189,6 +190,34 @@ kondate.put('/recipes/:id', validJson(RecipeInputSchema), async (c) => {
   if (!saved) return apiError(c, 404, 'not_found', 'レシピが見つかりません')
   return c.json(withNg(saved, await loadNgFoods(db, familyId)))
 })
+
+/** お気に入りの付け外し。タグだけを書き換え、材料や作り方など本体は触らない（古い画面からの上書きを防ぐ） */
+kondate.patch(
+  '/recipes/:id/favorite',
+  zValidator('json', z.object({ on: z.boolean() }), (result, c) => {
+    if (!result.success) return apiError(c, 400, 'bad_request', '送った内容が正しくありません')
+  }),
+  async (c) => {
+    const { familyId } = c.get('me')
+    const db = c.env.DB
+    const id = c.req.param('id')
+    const { on } = c.req.valid('json')
+    const recipe = await loadRecipe(db, familyId, id)
+    if (!recipe) return apiError(c, 404, 'not_found', 'レシピが見つかりません')
+    const tags = withFavorite(recipe.tags, on)
+    if (tags.length > 30) return apiError(c, 400, 'bad_request', 'タグが多すぎます')
+    const now = nowSec()
+    await db.batch([
+      db
+        .prepare('UPDATE kondate_recipes SET tags = ?, updated_at = ? WHERE id = ? AND family_id = ?')
+        .bind(JSON.stringify(tags), now, id, familyId),
+      bumpVersion(db, familyId, now),
+    ])
+    const saved = await loadRecipe(db, familyId, id)
+    if (!saved) return apiError(c, 404, 'not_found', 'レシピが見つかりません')
+    return c.json(withNg(saved, await loadNgFoods(db, familyId)))
+  },
+)
 
 /** 削除。献立に入っている分は、料理名のメモとして残す */
 kondate.delete('/recipes/:id', async (c) => {
