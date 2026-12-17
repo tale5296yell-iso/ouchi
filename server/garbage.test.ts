@@ -177,8 +177,21 @@ describe('ゴミ出しの通知', () => {
   const EVENING = jstMidnight('2027-01-10') + 20 * H
   const MORNING = jstMidnight('2027-01-11') + 7 * H
 
-  it('前夜と朝に、家族の全員へ届く。ゴミの無い日は届かない', async () => {
+  /** 前の晩のゴミの通知は、明日の準備の夜の通知を切った人だけに届く（決定 4-A） */
+  const prepOff = (env: TestEnv, cookie: string) =>
+    api(env, cookie, '/notify/settings/prep_evening', 'PUT', { enabled: false })
+
+  it('明日の準備の夜の通知がオンなら、前の晩のゴミはそちらにまとめ、朝だけ届く', async () => {
     const { env, admin } = await family()
+    await addRule(env, admin, { name: '燃えるゴミ', weekdays: [1], weeks: null })
+    const due = await garbageDue(env.DB, EVENING - 60, MORNING + 60)
+    expect(due.map((d) => d.kind)).toEqual(['garbage_morning', 'garbage_morning'])
+  })
+
+  it('前夜と朝に、家族の全員へ届く。ゴミの無い日は届かない', async () => {
+    const { env, admin, spouse } = await family()
+    await prepOff(env, admin)
+    await prepOff(env, spouse)
     await addRule(env, admin, { name: '燃えるゴミ', weekdays: [1], weeks: null })
     const due = await garbageDue(env.DB, EVENING - 60, MORNING + 60)
     expect(due.map((d) => [d.kind, d.target, d.fireAt])).toEqual([
@@ -193,6 +206,7 @@ describe('ゴミ出しの通知', () => {
 
   it('時刻と オン・オフ は人ごと', async () => {
     const { env, admin, adminId } = await family()
+    await prepOff(env, admin)
     await addRule(env, admin, { name: '燃えるゴミ', weekdays: [1], weeks: null })
     await api(env, admin, '/notify/settings/garbage_evening', 'PUT', {
       enabled: true,
@@ -215,22 +229,22 @@ describe('ゴミ出しの通知', () => {
   it('送信箱に入った後に休みにすると、送らない', async () => {
     const { env, admin, sent } = await family()
     const id = await addRule(env, admin, { name: '燃えるゴミ', weekdays: [1], weeks: null })
-    expect(await planGarbage(env.DB, EVENING - 60)).toBe(2)
+    expect(await planGarbage(env.DB, MORNING - 60)).toBe(2)
     await api(env, admin, '/garbage/exceptions', 'POST', {
       ruleId: id,
       date: '2027-01-11',
       action: 'skip',
     })
-    expect(await dispatchDue(env, EVENING)).toBe(0)
+    expect(await dispatchDue(env, MORNING)).toBe(0)
     expect(sent).toEqual([])
   })
 
   it('時刻が来たら1回だけ届く', async () => {
     const { env, admin, sent } = await family()
     await addRule(env, admin, { name: '燃えるゴミ', weekdays: [1], weeks: null })
-    await planGarbage(env.DB, EVENING - 60)
-    await planGarbage(env.DB, EVENING)
-    expect(await dispatchDue(env, EVENING)).toBe(1)
+    await planGarbage(env.DB, MORNING - 60)
+    await planGarbage(env.DB, MORNING)
+    expect(await dispatchDue(env, MORNING)).toBe(1)
     expect(sent).toEqual(['https://push.example.com/send/admin'])
   })
 })

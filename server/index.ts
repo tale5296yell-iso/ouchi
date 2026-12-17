@@ -16,8 +16,11 @@ import { nowSec } from './lib/crypto'
 import { me } from './me'
 import { planEventReminders } from './notify/events'
 import { notify } from './notify/routes'
+import { planPrep } from './prep/notify'
+import { prep } from './prep/routes'
 import { dispatchDue, push } from './push/routes'
 import { todos } from './todos/routes'
+import { weather } from './weather/routes'
 
 /*
  * おうちの API（/api/*）。画面のファイルは wrangler.jsonc の assets が Worker を通さずに配る。
@@ -42,6 +45,8 @@ app.route('/kondate', kondate)
 app.route('/push', push)
 app.route('/notify', notify)
 app.route('/garbage', garbage)
+app.route('/prep', prep)
+app.route('/weather', weather)
 
 app.notFound((c) => c.json({ error: { code: 'not_found', message: '見つかりません' } }, 404))
 app.onError((err, c) => {
@@ -56,11 +61,12 @@ app.onError((err, c) => {
   return c.json({ error: { code: 'server_error', message: 'サーバーでエラーが起きました' } }, 500)
 })
 
-/** 毎分：予定・ゴミ出しの通知を送信箱に入れてから、送る時刻を過ぎた物を送る */
+/** 毎分：予定・ゴミ出し・明日の準備の通知を送信箱に入れてから、送る時刻を過ぎた物を送る */
 async function everyMinute(env: AppEnv['Bindings'], now: number) {
   for (const [name, plan] of [
     ['予定', planEventReminders],
     ['ゴミ出し', planGarbage],
+    ['明日の準備', planPrep],
   ] as const) {
     try {
       await plan(env.DB, now)

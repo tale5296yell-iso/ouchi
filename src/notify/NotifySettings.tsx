@@ -11,7 +11,14 @@ type Setting = { kind: string; enabled: boolean; time: string | null }
 
 const LABELS: Record<string, { label: string; note: string }> = {
   event: { label: '予定の通知', note: '予定ごとに決めた時間に届きます（予定を開いて決めます）' },
-  garbage_evening: { label: 'ゴミ出し（前の晩）', note: '次の日がゴミの日のときだけ届きます' },
+  prep_evening: {
+    label: '明日の準備（毎晩）',
+    note: '明日の準備を確かめる知らせ。明日がゴミの日なら、そのことも入ります',
+  },
+  garbage_evening: {
+    label: 'ゴミ出し（前の晩）',
+    note: '明日の準備の通知を切っているときだけ届きます（オンならそちらにまとめます）',
+  },
   garbage_morning: { label: 'ゴミ出し（当日の朝）', note: 'その日がゴミの日のときだけ届きます' },
 }
 

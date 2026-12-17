@@ -7,6 +7,7 @@ import { HomeGarbage } from '@/garbage/HomeGarbage'
 import { HomeDiorama } from '@/home/HomeDiorama'
 import { HomeToday } from '@/home/HomeToday'
 import { NotifySettings } from '@/notify/NotifySettings'
+import { HomePrep } from '@/prep/HomePrep'
 import { InstallHintCard, InstallSection } from '@/pwa/InstallSection'
 import { CarConflictNotice } from '@/schedule/CarConflicts'
 import { TextSizeSetting } from '@/settings/TextSizeSetting'
@@ -36,6 +37,7 @@ export function HomePage({ me, onNavigate }: { me: Me; onNavigate?: (path: strin
       </Card>
       <HomeDiorama />
       {onNavigate && <CarConflictNotice onOpen={() => onNavigate('/schedule')} />}
+      {onNavigate && <HomePrep onOpen={() => onNavigate('/prep')} />}
       <HomeToday onNavigate={onNavigate} />
       <HomeGarbage />
       <InstallHintCard />

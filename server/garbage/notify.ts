@@ -12,6 +12,7 @@ import {
 /*
  * ゴミ出しの通知（4-2）。前夜（garbage_evening：明日のゴミ）と朝（garbage_morning：今日のゴミ）。
  * 時刻は人ごとの設定（行が無ければ既定の時刻でオン）。その日に出すゴミが無ければ送らない。
+ * 前の晩の通知は、明日の準備の夜の通知をオンにしている人には送らない（そちらにまとめる。決定 4-A）。
  */
 
 export type GarbageDue = {
@@ -93,7 +94,7 @@ export async function garbageDue(
   const settings = await db
     .prepare(
       `SELECT user_id AS userId, kind, enabled, time FROM notification_settings
-        WHERE kind IN ('garbage_evening', 'garbage_morning') ${userId ? 'AND user_id = ?' : ''}`,
+        WHERE kind IN ('garbage_evening', 'garbage_morning', 'prep_evening') ${userId ? 'AND user_id = ?' : ''}`,
     )
     .bind(...(userId ? [userId] : []))
     .all<{ userId: string; kind: string; enabled: number; time: string | null }>()
@@ -109,6 +110,11 @@ export async function garbageDue(
     for (const kind of ['garbage_evening', 'garbage_morning'] as const) {
       const s = settings.results.find((x) => x.userId === m.userId && x.kind === kind)
       if (s && s.enabled !== 1) continue
+      // 明日の準備の夜の通知をオンにしている人には、前の晩のゴミの通知をまとめて送らない（決定 4-A）
+      const prepOn =
+        settings.results.find((x) => x.userId === m.userId && x.kind === 'prep_evening')
+          ?.enabled !== 0
+      if (kind === 'garbage_evening' && prepOn) continue
       const time = s?.time ?? KINDS[kind]?.time ?? '00:00'
       for (const day of days) {
         const fireAt = jstMidnight(day) + secOfTime(time)

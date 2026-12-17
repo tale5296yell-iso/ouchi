@@ -1,0 +1,255 @@
+import { jstMidnight } from './garbage/days'
+import { planPrep, prepDue, prepMessage } from './prep/notify'
+import { api, invite, join, login, setup, setupFamily, type TestEnv } from './test/login'
+import { forecastOf } from './weather/routes'
+
+/* 明日の準備と天気（server/prep/・server/weather/。段階4の 4-3〜4-5） */
+
+const H = 3600
+const DATE = '2027-01-11'
+const START = jstMidnight(DATE)
+
+async function family() {
+  const s = setup()
+  const admin = await setupFamily(s.env)
+  const token = await invite(s.env, admin)
+  const { cookie: spouse } = await join(s.env, token)
+  const idOf = (loginId: string) =>
+    (s.db.prepare('SELECT id FROM users WHERE login_id = ?').get(loginId) as { id: string }).id
+  return { ...s, admin, spouse, adminId: idOf('iso'), spouseId: idOf('hana') }
+}
+
+async function event(env: TestEnv, cookie: string, body: Record<string, unknown> = {}) {
+  const res = await api(env, cookie, '/events', 'POST', {
+    title: '登校',
+    startAt: START + 8 * H,
+    endAt: START + 9 * H,
+    visibility: 'full',
+    ...body,
+  })
+  expect(res.status).toBe(201)
+  return ((await res.json()) as { event: { id: string; version: number } }).event
+}
+
+/** よその家族に移す（同じ人で別の家族の場面を作る） */
+async function moveToOtherFamily(s: Awaited<ReturnType<typeof family>>) {
+  s.db
+    .prepare(
+      "INSERT INTO families (id, name, created_at, updated_at) VALUES ('f2', 'よその家', 0, 0)",
+    )
+    .run()
+  s.db.prepare("UPDATE members SET family_id = 'f2' WHERE user_id = ?").run(s.spouseId)
+  return (await login(s.env, 'hana', 'hana-password-1')).cookie
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('明日の準備の手入力', () => {
+  it('大人が足し、家族がチェックでき、よその家族からは見えない', async () => {
+    const s = await family()
+    const { env, admin, spouse } = s
+    const add = await api(env, admin, '/prep/items', 'POST', {
+      date: DATE,
+      kind: 'item',
+      title: '体操服',
+    })
+    expect(add.status).toBe(201)
+    const { id } = (await add.json()) as { id: string }
+    await api(env, admin, '/prep/items', 'POST', { date: DATE, kind: 'lunch' })
+    expect((await api(env, spouse, `/prep/items/${id}`, 'PATCH', { checked: true })).status).toBe(
+      200,
+    )
+    const list = (await (await api(env, admin, `/prep/items?date=${DATE}`)).json()) as {
+      items: { title: string; checked: boolean; kind: string }[]
+    }
+    expect(list.items.map((i) => [i.kind, i.title, i.checked])).toEqual([
+      ['item', '体操服', true],
+      ['lunch', 'お弁当', false],
+    ])
+    const other = await moveToOtherFamily(s)
+    expect(
+      ((await (await api(env, other, `/prep/items?date=${DATE}`)).json()) as { items: [] }).items,
+    ).toEqual([])
+    expect((await api(env, other, `/prep/items/${id}`, 'PATCH', { checked: false })).status).toBe(
+      404,
+    )
+    expect((await api(env, other, `/prep/items/${id}`, 'DELETE')).status).toBe(404)
+  })
+
+  it('壊れた中身は 400', async () => {
+    const { env, admin } = await family()
+    for (const body of [
+      { date: '2027-02-30', kind: 'item', title: 'a' },
+      { date: DATE, kind: 'x', title: 'a' },
+      { date: DATE, kind: 'item', title: '' },
+      { date: DATE, kind: 'item', title: 'a', memberId: 'nobody' },
+    ]) {
+      expect((await api(env, admin, '/prep/items', 'POST', body)).status).toBe(400)
+    }
+  })
+})
+
+describe('起床の目安', () => {
+  const wake = async (env: TestEnv, cookie: string) =>
+    (await (await api(env, cookie, `/prep/wake?date=${DATE}`)).json()) as {
+      candidates: { eventId: string }[]
+      wakeAt: number | null
+      stale: boolean
+      chosen: unknown
+    }
+
+  it('基準の予定と時間を決めると、本人にだけ目安が出る', async () => {
+    const { env, admin, spouse } = await family()
+    const e = await event(env, admin)
+    // 時間が未設定・予定を選ぶ前は目安を出さない
+    expect((await wake(env, admin)).wakeAt).toBeNull()
+    await api(env, admin, '/prep/wake/settings', 'PUT', {
+      travelMin: 20,
+      prepMin: 40,
+      bufferMin: 10,
+    })
+    expect(
+      (
+        await api(env, admin, '/prep/wake/choice', 'PUT', {
+          date: DATE,
+          eventId: e.id,
+          occurrenceKey: 0,
+        })
+      ).status,
+    ).toBe(200)
+    expect((await wake(env, admin)).wakeAt).toBe(START + 8 * H - 70 * 60)
+    // 家族には出ない（家族は自分の分だけ）
+    expect((await wake(env, spouse)).wakeAt).toBeNull()
+    expect((await wake(env, spouse)).chosen).toBeNull()
+  })
+
+  it('家族の非公開・時間帯のみの予定は選べない', async () => {
+    const { env, admin, spouse } = await family()
+    const secret = await event(env, admin, { visibility: 'private' })
+    const busy = await event(env, admin, { visibility: 'busy' })
+    expect((await wake(env, spouse)).candidates).toEqual([])
+    for (const e of [secret, busy]) {
+      expect(
+        (
+          await api(env, spouse, '/prep/wake/choice', 'PUT', {
+            date: DATE,
+            eventId: e.id,
+            occurrenceKey: 0,
+          })
+        ).status,
+      ).toBe(404)
+    }
+  })
+
+  it('選んだ予定を別の日に動かす・消すと、選び直しを求める（古い時刻で計算しない）', async () => {
+    for (const change of ['move', 'delete'] as const) {
+      const { env, admin } = await family()
+      const e = await event(env, admin)
+      await api(env, admin, '/prep/wake/settings', 'PUT', {
+        travelMin: 0,
+        prepMin: 30,
+        bufferMin: 0,
+      })
+      await api(env, admin, '/prep/wake/choice', 'PUT', {
+        date: DATE,
+        eventId: e.id,
+        occurrenceKey: 0,
+      })
+      if (change === 'move') {
+        await api(env, admin, `/events/${e.id}`, 'PATCH', {
+          version: e.version,
+          title: '登校',
+          startAt: START + 32 * H,
+          endAt: START + 33 * H,
+          visibility: 'full',
+        })
+      } else {
+        await api(env, admin, `/events/${e.id}?version=${e.version}`, 'DELETE')
+      }
+      const w = await wake(env, admin)
+      expect(w.stale).toBe(true)
+      expect(w.wakeAt).toBeNull()
+    }
+  })
+})
+
+describe('明日の準備の夜の通知', () => {
+  const NIGHT = jstMidnight('2027-01-10') + 21 * H
+
+  it('既定は 21:00 に家族の全員。切った人には届かない', async () => {
+    const { env, admin, adminId, spouseId } = await family()
+    expect((await prepDue(env.DB, NIGHT - 60, NIGHT + 60)).map((d) => d.userId).sort()).toEqual(
+      [adminId, spouseId].sort(),
+    )
+    await api(env, admin, '/notify/settings/prep_evening', 'PUT', { enabled: false })
+    expect((await prepDue(env.DB, NIGHT - 60, NIGHT + 60)).map((d) => d.userId)).toEqual([spouseId])
+    expect(await planPrep(env.DB, NIGHT - 60)).toBe(1)
+    expect(await planPrep(env.DB, NIGHT)).toBe(0)
+  })
+
+  it('明日がゴミの日なら、文にそう書く（件名などは入れない）', async () => {
+    const { env, admin, adminId } = await family()
+    expect(await prepMessage(env.DB, adminId, DATE)).toBe('明日の準備を確認してください')
+    await api(env, admin, '/garbage/rules', 'POST', {
+      name: '燃えるゴミ',
+      weekdays: [1],
+      weeks: null,
+    })
+    expect(await prepMessage(env.DB, adminId, DATE)).toBe(
+      '明日の準備を確認してください（明日はゴミの日です）',
+    )
+  })
+})
+
+describe('天気', () => {
+  const BODY = {
+    daily: {
+      time: ['2027-01-10', '2027-01-11'],
+      weather_code: [1, 61],
+      temperature_2m_max: [10, 8],
+      temperature_2m_min: [2, 3],
+      precipitation_probability_max: [10, 80],
+    },
+  }
+
+  it('地域を決めるまでは出さない。決めると予報を返し、3時間は控えを使う', async () => {
+    const { env, admin } = await family()
+    const urls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        urls.push(url)
+        return Response.json(BODY)
+      }),
+    )
+    expect(await (await api(env, admin, '/weather')).json()).toEqual({ area: null, days: null })
+    expect((await api(env, admin, '/weather/area', 'PUT', { area: '99' })).status).toBe(400)
+    expect((await api(env, admin, '/weather/area', 'PUT', { area: '13' })).status).toBe(200)
+    const r = (await (await api(env, admin, '/weather')).json()) as {
+      areaName: string
+      days: { date: string; pop: number }[]
+    }
+    expect(r.areaName).toBe('東京都')
+    expect(r.days[1]).toEqual({ date: '2027-01-11', code: 61, max: 8, min: 3, pop: 80 })
+    await api(env, admin, '/weather')
+    expect(urls).toHaveLength(1)
+    // 送るのは都道府県庁の所在地の座標だけ
+    expect(urls[0]).toContain('latitude=35.69&longitude=139.69')
+  })
+
+  it('取れないときは 24 時間までの控え、それも無ければ null', async () => {
+    const { env } = await family()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json(BODY)),
+    )
+    expect(await forecastOf(env.DB, '13', 1_000_000)).toHaveLength(2)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('', { status: 500 })),
+    )
+    expect(await forecastOf(env.DB, '13', 1_000_000 + 4 * H)).toHaveLength(2)
+    expect(await forecastOf(env.DB, '13', 1_000_000 + 25 * H)).toBeNull()
+    expect(await forecastOf(env.DB, '27', 1_000_000)).toBeNull()
+  })
+})

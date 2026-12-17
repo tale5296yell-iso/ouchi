@@ -1,0 +1,159 @@
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+
+import { route } from '@/test/route'
+import { HomePrep } from './HomePrep'
+import { PrepPage, tomorrowOf } from './PrepPage'
+import { needsUmbrella, weatherText } from './weather'
+
+/* 明日の準備の画面（4-4）とホームの欄 */
+
+afterEach(() => vi.unstubAllGlobals())
+
+// 2027-01-10 20:00（日本時間）。明日は 1/11（月）
+const NOW = Date.UTC(2027, 0, 10, 11) / 1000
+const DATE = '2027-01-11'
+const START = Date.UTC(2027, 0, 10, 15) / 1000
+
+function serve(over: Record<string, (init?: RequestInit) => Response> = {}) {
+  return route({
+    'GET /api/events': () =>
+      Response.json({
+        events: [
+          {
+            id: 'e1',
+            mine: true,
+            visibility: 'full',
+            title: '登校',
+            allDay: false,
+            startAt: START + 8 * 3600,
+            endAt: START + 9 * 3600,
+            memberIds: [],
+            ownerMemberId: 'm1',
+          },
+          {
+            id: 'e2',
+            mine: false,
+            visibility: 'busy',
+            allDay: false,
+            startAt: START + 10 * 3600,
+            endAt: START + 11 * 3600,
+          },
+        ],
+      }),
+    'GET /api/car': () =>
+      Response.json({
+        reservations: [
+          {
+            id: 'c1',
+            mine: false,
+            label: '車の予約あり',
+            reservedBy: 'はな',
+            startAt: START + 13 * 3600,
+            endAt: START + 15 * 3600,
+          },
+        ],
+      }),
+    'GET /api/todos': () => Response.json({ todos: [] }),
+    'GET /api/garbage': () =>
+      Response.json({
+        rules: [],
+        exceptions: [],
+        canEdit: true,
+        days: [{ date: DATE, names: ['燃えるゴミ'] }],
+      }),
+    'GET /api/weather': () =>
+      Response.json({
+        area: '13',
+        areaName: '東京都',
+        days: [{ date: DATE, code: 61, max: 8, min: 3, pop: 80 }],
+      }),
+    'GET /api/prep/items': () =>
+      Response.json({
+        items: [{ id: 'p1', memberId: null, kind: 'item', title: '体操服', checked: false }],
+      }),
+    'GET /api/prep/wake': () =>
+      Response.json({ settings: null, candidates: [], chosen: null, stale: false, wakeAt: null }),
+    'GET /api/family': () => Response.json({ members: [] }),
+    ...over,
+  })
+}
+
+describe('明日の準備', () => {
+  it('早く見たい4項目：起床は未設定なら例を出さず促す・傘・ゴミ・車', async () => {
+    serve()
+    render(<PrepPage canEdit now={NOW} />)
+    const quick = screen.getByRole('region', { name: '早く見たい4項目' })
+    expect(await within(quick).findByText('傘を持って')).toBeInTheDocument()
+    expect(within(quick).getByText('燃えるゴミ')).toBeInTheDocument()
+    expect(within(quick).getByText('13:00〜15:00')).toBeInTheDocument()
+    expect(within(quick).getByText(/朝の予定と時間を設定すると出ます/)).toBeInTheDocument()
+    expect(within(quick).queryByText('7:30')).not.toBeInTheDocument()
+    // 家族の時間帯のみの予定は「予定あり」だけ
+    expect(screen.getByText('予定あり')).toBeInTheDocument()
+  })
+
+  it('持ち物を足す・チェックすると、それぞれ送る', async () => {
+    const user = userEvent.setup()
+    const calls = serve({
+      'POST /api/prep/items': () => Response.json({ id: 'p2' }, { status: 201 }),
+      'PATCH /api/prep/items/p1': () => Response.json({ ok: true }),
+    })
+    render(<PrepPage canEdit now={NOW} />)
+    await user.click(await screen.findByRole('checkbox', { name: /体操服/ }))
+    await user.type(screen.getByLabelText('中身'), '絵の具')
+    await user.click(screen.getByRole('button', { name: '足す' }))
+    await vi.waitFor(() =>
+      expect(calls.find((c) => c.key === 'POST /api/prep/items')?.body).toEqual({
+        date: DATE,
+        kind: 'item',
+        title: '絵の具',
+        memberId: null,
+      }),
+    )
+    expect(calls.find((c) => c.key === 'PATCH /api/prep/items/p1')?.body).toEqual({ checked: true })
+  })
+
+  it('目安が出るのは本人の計算の結果だけ。予定が無くなったら選び直しを求める', async () => {
+    serve({
+      'GET /api/prep/wake': () =>
+        Response.json({
+          settings: { travelMin: 0, prepMin: 30, bufferMin: 0 },
+          candidates: [],
+          chosen: null,
+          stale: true,
+          wakeAt: null,
+        }),
+    })
+    render(<PrepPage canEdit now={NOW} />)
+    expect(await screen.findByText('基準の予定を選び直してください')).toBeInTheDocument()
+  })
+
+  it('子どもには足す・消すを出さない', async () => {
+    serve()
+    render(<PrepPage canEdit={false} now={NOW} />)
+    await screen.findByRole('checkbox', { name: /体操服/ })
+    expect(screen.queryByRole('button', { name: '足す' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '体操服を消す' })).not.toBeInTheDocument()
+  })
+
+  it('明日の日付と天気の見せ方', () => {
+    expect(tomorrowOf(NOW)).toBe(DATE)
+    // 日本時間 23:59 でも明日は次の日
+    expect(tomorrowOf(START + 24 * 3600 - 60)).toBe('2027-01-12')
+    expect(weatherText(0)).toBe('晴れ')
+    expect(needsUmbrella({ date: DATE, code: 1, max: null, min: null, pop: 50 })).toBe(true)
+    expect(needsUmbrella({ date: DATE, code: 3, max: null, min: null, pop: 20 })).toBe(false)
+  })
+})
+
+describe('ホームの「明日の準備」', () => {
+  it('17時より前は出さず、17時からは出す', () => {
+    const { rerender, container } = render(
+      <HomePrep onOpen={() => {}} now={Date.UTC(2027, 0, 10, 7, 59) * 1} />,
+    )
+    expect(container).toBeEmptyDOMElement()
+    rerender(<HomePrep onOpen={() => {}} now={Date.UTC(2027, 0, 10, 8, 0)} />)
+    expect(screen.getByRole('button', { name: '明日の準備を見る' })).toBeInTheDocument()
+  })
+})

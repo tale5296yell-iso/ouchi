@@ -6,6 +6,7 @@ import { usePath } from './app/usePath'
 import { SignedOutScreen } from './auth/LoginScreen'
 import { useMe } from './auth/useMe'
 import { HomePage, LifePage, PlaceholderPage } from './pages/Pages'
+import { PrepPage } from './prep/PrepPage'
 import { UpdateBanner } from './pwa/UpdateBanner'
 import { SchedulePage } from './schedule/SchedulePage'
 import { TodoPage } from './todo/TodoPage'
@@ -76,7 +77,12 @@ export function App() {
   return (
     <>
       <Layout tab={tab} onNavigate={navigate}>
-        {tab.id === 'home' && <HomePage me={me} onNavigate={navigate} />}
+        {tab.id === 'home' &&
+          (path === '/prep' && me.member ? (
+            <PrepPage canEdit={me.member.role !== 'child'} />
+          ) : (
+            <HomePage me={me} onNavigate={navigate} />
+          ))}
         {tab.id === 'schedule' &&
           (me.member ? (
             <SchedulePage userId={me.user.id} />
