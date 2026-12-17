@@ -48,6 +48,9 @@ function useLoad<T>(path: string, reload: number): Load<T> {
   return s
 }
 
+// 完了の表示は「回」ごとに持つ（翌日の回に前日のチェックを引き継がない）
+const doneKey = (t: Todo) => `${t.id}:${t.occurrenceKey}`
+
 function Failed({ what, onRetry }: { what: string; onRetry: () => void }) {
   return (
     <div className="flex flex-col gap-2">
@@ -83,15 +86,16 @@ export function HomeToday({ onNavigate }: { onNavigate?: (path: string) => void 
   const [todoError, setTodoError] = useState<string | null>(null)
 
   const complete = async (t: Todo) => {
-    const next = !done[t.id]
-    setDone((d) => ({ ...d, [t.id]: next }))
+    const k = doneKey(t)
+    const next = !done[k]
+    setDone((d) => ({ ...d, [k]: next }))
     setTodoError(null)
     try {
       // 保存の前に最新の回を確かめる（日付をまたいで、前日の回のキーで書き換えないため）
       const latest = await api<{ todos: Todo[] }>('/todos')
       const cur = latest.todos.find((x) => x.id === t.id)
       if (!cur || cur.occurrenceKey !== t.occurrenceKey) {
-        setDone((d) => ({ ...d, [t.id]: !next }))
+        setDone((d) => ({ ...d, [k]: !next }))
         setReload((n) => n + 1)
         setTodoError('やることが更新されていました。もう一度確かめてください。')
         return
@@ -101,7 +105,7 @@ export function HomeToday({ onNavigate }: { onNavigate?: (path: string) => void 
         body: { key: t.occurrenceKey },
       })
     } catch (e) {
-      setDone((d) => ({ ...d, [t.id]: !next }))
+      setDone((d) => ({ ...d, [k]: !next }))
       setTodoError((e as Error).message)
     }
   }
@@ -186,7 +190,7 @@ export function HomeToday({ onNavigate }: { onNavigate?: (path: string) => void 
               <>
                 <Card as="ul">
                   {list.slice(0, MAX_TODOS).map((t) => {
-                    const checked = Boolean(done[t.id])
+                    const checked = Boolean(done[doneKey(t)])
                     const who = t.assigneeMemberId ? byId(t.assigneeMemberId)?.displayName : '家族'
                     return (
                       <li key={t.id}>
