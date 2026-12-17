@@ -93,13 +93,30 @@ export function LifePage({
   me,
   onSignedOut,
   onChanged,
+  onNavigate,
 }: {
   me: Me
   onSignedOut: () => void
   onChanged: () => void
+  onNavigate?: (path: string) => void
 }) {
   return (
     <>
+      {me.member && onNavigate && (
+        <Card>
+          <h2 className="text-lg">明日の準備</h2>
+          <p className="text-ink/70 text-sm">
+            起床の目安・傘・ゴミ・車と、学校の持ち物・提出物・お弁当をまとめて見られます。
+          </p>
+          <button
+            type="button"
+            onClick={() => onNavigate('/prep')}
+            className="min-h-11 self-start rounded-xl bg-(--tab-strong) px-4 font-bold text-white"
+          >
+            明日の準備を開く
+          </button>
+        </Card>
+      )}
       {me.member && (
         <Card>
           <FamilySection me={me} onChanged={onChanged} />
