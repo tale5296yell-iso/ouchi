@@ -1191,6 +1191,14 @@ events.post('/:id/split', async (c) => {
         ...g,
       ),
     ...memberStatements(c, newId, nf.memberIds, 1),
+    // 予定の通知の設定（各人の分）は、新しい繰り返しへ引き継ぐ
+    db
+      .prepare(
+        `INSERT INTO event_reminders (event_id, user_id, minutes_before, created_at, updated_at)
+         SELECT ?, user_id, minutes_before, created_at, updated_at FROM event_reminders
+          WHERE event_id = ? AND EXISTS (SELECT 1 FROM events WHERE id = ?)`,
+      )
+      .bind(newId, id, newId),
     // 旧の繰り返しの、分割点以降の車の行と「この回だけ車なし」は、新しい繰り返しへ移す
     db
       .prepare(
