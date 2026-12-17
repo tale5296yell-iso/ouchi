@@ -4,6 +4,7 @@ import { requireMember, requireUser } from '../auth/require'
 import type { AppEnv } from '../env'
 import { nowSec } from '../lib/crypto'
 import { REMINDER_RANGE } from './events'
+import { KINDS, TIME } from './kinds'
 
 /*
  * 通知の設定（4-1）と予定の通知（4-6）の API（/api/notify）。
@@ -20,13 +21,6 @@ notify.use('*', async (c, next) => {
 type C = Context<AppEnv>
 const bad = (c: C, message: string) => c.json({ error: { code: 'bad_request', message } }, 400)
 const notFound = (c: C) => c.json({ error: { code: 'not_found', message: '見つかりません' } }, 404)
-
-/** 種類と、時刻で送るときの決まった時刻 */
-export const KINDS: Record<string, { time: string | null }> = {
-  event: { time: null },
-}
-
-const TIME = /^([01]\d|2[0-3]):[0-5]\d$/
 
 export type NotifySetting = { kind: string; enabled: boolean; time: string | null }
 
