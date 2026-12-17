@@ -139,31 +139,36 @@ async function loadItem(db: D1Database, familyId: string, id: string) {
  */
 export async function autoAddLow(db: D1Database, familyId: string, itemIds: string[]) {
   if (itemIds.length === 0) return
-  const now = Date.now()
-  const seq = `(SELECT v FROM kondate_counters WHERE family_id = ? AND k = 'shop')`
   await db.batch([
     db
       .prepare("INSERT OR IGNORE INTO kondate_counters (family_id, k, v) VALUES (?, 'shop', 0)")
       .bind(familyId),
-    ...itemIds.flatMap((id) => [
-      db
-        .prepare("UPDATE kondate_counters SET v = v + 1 WHERE family_id = ? AND k = 'shop'")
-        .bind(familyId),
-      db
-        .prepare(
-          `INSERT INTO kondate_shopping_items
-             (family_id, id, list, name, quantity, unit, section, for_recipes, manual, checked,
-              checked_by_member_id, checked_at_ms, created_at_ms, check_clock_ms, fields_clock_ms,
-              deleted_at_ms, seq, stock_item_id)
-           SELECT h.family_id, ?, 'buy', h.name, 1, h.unit, h.section, '[]', 1, 0,
-                  NULL, NULL, ?, ?, ?, NULL, ${seq}, h.id
-             FROM kondate_shopping_items h
-             JOIN kondate_item_details d ON d.family_id = h.family_id AND d.item_id = h.id
-            WHERE h.family_id = ? AND h.id = ? AND h.list = 'home' AND h.deleted_at_ms IS NULL
-              AND ${LOW_SQL} AND NOT EXISTS (${OPEN_SQL})`,
-        )
-        .bind(crypto.randomUUID(), now, now, now, familyId, familyId, id),
-    ]),
+    ...autoAddStatements(db, familyId, itemIds),
+  ])
+}
+
+/** 自動の追加の文（通し番号を進める文と、条件つきの追加の文）。品目の作成の batch にも入れる */
+function autoAddStatements(db: D1Database, familyId: string, itemIds: string[]) {
+  const now = Date.now()
+  const seq = `(SELECT v FROM kondate_counters WHERE family_id = ? AND k = 'shop')`
+  return itemIds.flatMap((id) => [
+    db
+      .prepare("UPDATE kondate_counters SET v = v + 1 WHERE family_id = ? AND k = 'shop'")
+      .bind(familyId),
+    db
+      .prepare(
+        `INSERT INTO kondate_shopping_items
+           (family_id, id, list, name, quantity, unit, section, for_recipes, manual, checked,
+            checked_by_member_id, checked_at_ms, created_at_ms, check_clock_ms, fields_clock_ms,
+            deleted_at_ms, seq, stock_item_id)
+         SELECT h.family_id, ?, 'buy', h.name, 1, h.unit, h.section, '[]', 1, 0,
+                NULL, NULL, ?, ?, ?, NULL, ${seq}, h.id
+           FROM kondate_shopping_items h
+           JOIN kondate_item_details d ON d.family_id = h.family_id AND d.item_id = h.id
+          WHERE h.family_id = ? AND h.id = ? AND h.list = 'home' AND h.deleted_at_ms IS NULL
+            AND ${LOW_SQL} AND NOT EXISTS (${OPEN_SQL})`,
+      )
+      .bind(crypto.randomUUID(), now, now, now, familyId, familyId, id),
   ])
 }
 
@@ -329,6 +334,8 @@ items.post(
       ? 'EXISTS (SELECT 1 FROM kondate_item_barcodes WHERE family_id = ? AND jan = ? AND item_id = ?)'
       : '1 = 1'
     const gateArgs = b.jan ? [familyId, b.jan, id] : []
+    // 家にあるものの行の INSERT の位置（0:数の行、1:JAN〈あるとき〉、次:数を進める、次:行）
+    const rowIndex = b.jan ? 3 : 2
     const results = await db.batch([
       db
         .prepare("INSERT OR IGNORE INTO kondate_counters (family_id, k, v) VALUES (?, 'shop', 0)")
@@ -378,10 +385,11 @@ items.post(
           nowSec(),
           ...gateArgs,
         ),
+      // 残り少なければ買い物リストにも足す（作成と同じトランザクション。作れなかったときは元の行が無いので何も足さない）
+      ...autoAddStatements(db, familyId, [id]),
     ])
-    const created = results[results.length - 2]?.meta.changes
+    const created = results[rowIndex]?.meta.changes
     if (!created) return barcodeTaken(c, familyId, b.jan ?? '')
-    await autoAddLow(db, familyId, [id])
     return c.json({ item: await loadItem(db, familyId, id) }, 201)
   },
 )

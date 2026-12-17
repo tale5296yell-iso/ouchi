@@ -46,9 +46,15 @@ export function Scanner({
   const generation = useRef(0)
   /** 画面に出ているか（閉じた後に届いた映像を使わない） */
   const mounted = useRef(true)
+  /** 起動を待っている途中か（重ねて起動しない） */
+  const starting = useRef(false)
+  const [startingView, setStartingView] = useState(false)
 
   const stop = useCallback(() => {
     generation.current++
+    // 待っている途中の起動は、届いたときに世代が違うので自分で止まる。次の起動は受け付ける
+    starting.current = false
+    setStartingView(false)
     for (const t of stream.current?.getTracks() ?? []) t.stop()
     stream.current = null
     setScanning(false)
@@ -95,6 +101,10 @@ export function Scanner({
   }, [scanning, stop, onCode])
 
   const start = async () => {
+    // 起動を待っている途中・映っている間は、重ねて起動しない（映像が2つになり、片方が止まらなくなる）
+    if (starting.current || stream.current) return
+    starting.current = true
+    setStartingView(true)
     setMessage(null)
     setSlow(false)
     const mine = generation.current
@@ -112,6 +122,8 @@ export function Scanner({
         for (const t of s.getTracks()) t.stop()
         return
       }
+      starting.current = false
+      setStartingView(false)
       stream.current = s
       if (video.current) {
         video.current.srcObject = s
@@ -122,7 +134,13 @@ export function Scanner({
       startedAt.current = performance.now()
       setScanning(true)
     } catch (e) {
-      if (mounted.current) setMessage(cameraError(e))
+      if (mine === generation.current) {
+        starting.current = false
+        if (mounted.current) {
+          setStartingView(false)
+          setMessage(cameraError(e))
+        }
+      }
     }
   }
 
@@ -174,7 +192,11 @@ export function Scanner({
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        {!scanning && <Button onClick={start}>カメラで読む</Button>}
+        {!scanning && (
+          <Button onClick={start} disabled={startingView}>
+            {startingView ? 'カメラを起動しています…' : 'カメラで読む'}
+          </Button>
+        )}
         {scanning && torch !== null && (
           <Button variant="plain" onClick={toggleTorch}>
             {torch ? 'ライトを消す' : 'ライトを点ける'}

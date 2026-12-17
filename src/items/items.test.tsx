@@ -1,5 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { StrictMode } from 'react'
 
 import { titleOfPath } from '@/app/tabs'
 import { route } from '@/test/route'
@@ -165,5 +166,42 @@ describe('日用品', () => {
       getVideoTracks: () => [],
     } as unknown as MediaStream)
     await vi.waitFor(() => expect(stopTrack).toHaveBeenCalled())
+  })
+
+  it('バーコード：起動を待っている間は重ねて起動せず、二重に描いても（StrictMode）すべての映像を止める', async () => {
+    const user = userEvent.setup()
+    route({ 'GET /api/kondate/items': () => Response.json({ items: [base] }) })
+    const pending: ((s: MediaStream) => void)[] = []
+    const stops: ReturnType<typeof vi.fn>[] = []
+    const getUserMedia = vi.fn(
+      () =>
+        new Promise<MediaStream>((r) => {
+          pending.push(r)
+        }),
+    )
+    vi.stubGlobal('navigator', { ...navigator, mediaDevices: { getUserMedia } })
+    const stream = () => {
+      const stop = vi.fn()
+      stops.push(stop)
+      return {
+        getTracks: () => [{ stop }],
+        getVideoTracks: () => [],
+      } as unknown as MediaStream
+    }
+    const { unmount } = render(
+      <StrictMode>
+        <ItemsPage path="/life/items" onNavigate={vi.fn()} />
+      </StrictMode>,
+    )
+    await user.click(await screen.findByRole('button', { name: /バーコードで探す/ }))
+    // 起動を待っている間は、ボタンを押せない（重ねて起動しない）
+    const wait = screen.getByRole('button', { name: 'カメラを起動しています…' })
+    expect(wait).toBeDisabled()
+    // StrictMode は開くときに2回起動する。どちらの映像も、最後には止まる
+    for (const r of pending) r(stream())
+    await vi.waitFor(() => expect(stops.length).toBe(getUserMedia.mock.calls.length))
+    expect(getUserMedia.mock.calls.length).toBeLessThanOrEqual(2)
+    unmount()
+    for (const stop of stops) expect(stop).toHaveBeenCalled()
   })
 })

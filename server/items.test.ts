@@ -327,4 +327,34 @@ describe('日用品の品目', () => {
     const found = await f.call<{ item: StockItem }>(f.admin, '/items/barcode/4901234567894')
     expect(found.body.item.id).toBe(live[0]?.id)
   })
+
+  it('作成と買い物リストへの追加は1つのトランザクション：追加に失敗したら、品目も JAN も残らない', async () => {
+    const f = await family()
+    // 買い物リストへの追加だけを失敗させる
+    f.db.exec(`CREATE TRIGGER fail_buy BEFORE INSERT ON kondate_shopping_items
+      WHEN NEW.list = 'buy' BEGIN SELECT RAISE(ABORT, 'テストの失敗'); END`)
+    const r = await f.call(f.admin, '/items', 'POST', {
+      name: '電池',
+      mode: 'count',
+      quantity: 0,
+      reorderPoint: 1,
+      jan: '4901234567894',
+    })
+    expect(r.status).toBe(500)
+    const count = (sql: string) => (f.db.prepare(sql).get() as { n: number }).n
+    expect(count("SELECT count(*) n FROM kondate_shopping_items WHERE list = 'home'")).toBe(0)
+    expect(count('SELECT count(*) n FROM kondate_item_details')).toBe(0)
+    expect(count('SELECT count(*) n FROM kondate_item_barcodes')).toBe(0)
+    // 失敗が直れば、同じ JAN でそのまま作れる
+    f.db.exec('DROP TRIGGER fail_buy')
+    const ok = await f.call(f.admin, '/items', 'POST', {
+      name: '電池',
+      mode: 'count',
+      quantity: 0,
+      reorderPoint: 1,
+      jan: '4901234567894',
+    })
+    expect(ok.status).toBe(201)
+    expect(count("SELECT count(*) n FROM kondate_shopping_items WHERE list = 'buy'")).toBe(1)
+  })
 })
