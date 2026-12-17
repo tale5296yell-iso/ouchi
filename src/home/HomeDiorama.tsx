@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 import { api } from '@/lib/api'
 import { DAY, hhmm, startOfDay, type Ymd, ymdOf } from '@/schedule/date'
 import type { CarView, Member } from '@/schedule/types'
+import { WeatherCanvas } from './WeatherCanvas'
+import { isNightHour, jstHour, sceneLabel, sceneOf, skyOf } from './weatherScene'
 
 /*
  * ホームのジオラマ（PR 2-6、requirements.md の 4.10。見た目は段階U の U-2 で見本 01・05 に合わせた）。
@@ -10,34 +12,18 @@ import type { CarView, Member } from '@/schedule/types'
  * - 家と車の画像は home（車あり）と away（予約中）の2枚だけを、比率（3:2）を保って切り替える
  * - 今の時刻にかかる確定の車の予約があれば away。1分ごとに見直す
  * - 画像はログインの後だけ API から読む（/api/assets/home-image）。読めないときは同じ比率の無地の枠
- * - 時刻は背景の色で表す
+ * - 時刻と天気は背景の色と動きで表す（段階U の U-8。今の天気は /api/weather。地域が未設定なら時刻だけ）
  * - 文言は「予約」の話にとどめ、実際に車が家にあるかは書かない（requirements.md の 4.3）
  */
 
 const nowSec = () => Math.floor(Date.now() / 1000)
-
-/** 朝・昼・夕・夜の背景（見本の淡い緑を昼の基準に） */
-export function skyOf(t: number): string {
-  const h = new Date((t + 9 * 3600) * 1000).getUTCHours()
-  if (h >= 5 && h < 10)
-    return 'radial-gradient(ellipse at 80% 90%, #f3e2c6, transparent 60%), linear-gradient(120deg, #f6ead8, #f3f4ea)'
-  if (h >= 10 && h < 16)
-    return 'radial-gradient(ellipse at 80% 90%, #e0e8ce, transparent 60%), linear-gradient(120deg, #dcebe2, #f1f6eb)'
-  if (h >= 16 && h < 19)
-    return 'radial-gradient(ellipse at 80% 90%, #f1d2b4, transparent 60%), linear-gradient(120deg, #f5dccb, #f4ecdf)'
-  return 'radial-gradient(ellipse at 80% 90%, #4a5d7c, transparent 60%), linear-gradient(120deg, #2c3e57, #46597a)'
-}
-
-const isNight = (t: number) => {
-  const h = new Date((t + 9 * 3600) * 1000).getUTCHours()
-  return h >= 19 || h < 5
-}
 
 export function HomeDiorama() {
   const [members, setMembers] = useState<Member[]>([])
   const [now, setNow] = useState(nowSec)
   const [cars, setCars] = useState<CarView[] | null | undefined>(undefined)
   const [broken, setBroken] = useState<Record<string, boolean>>({})
+  const [weather, setWeather] = useState<{ code: number; isDay: boolean } | null>(null)
   const today: Ymd = ymdOf(now)
   const from = startOfDay(today)
 
@@ -50,6 +36,16 @@ export function HomeDiorama() {
     let alive = true
     api<{ members: Member[] }>('/family')
       .then((r) => alive && setMembers(r.members))
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    api<{ current: { code: number; isDay: boolean } | null }>('/weather')
+      .then((r) => alive && setWeather(r.current ?? null))
       .catch(() => undefined)
     return () => {
       alive = false
@@ -71,7 +67,10 @@ export function HomeDiorama() {
   const name = (r: CarView) =>
     (r.reservedBy && members.find((m) => m.id === r.reservedBy)?.displayName) || ''
   const next = (cars ?? []).filter((r) => r.startAt > now).sort((a, b) => a.startAt - b.startAt)[0]
-  const night = isNight(now)
+  const hour = jstHour(now)
+  // 夜かどうかは時刻で決める（天気の is_day は日の入りで変わるが、家の欄の色は時刻の区切りにそろえる）
+  const night = isNightHour(hour)
+  const scene = useMemo(() => sceneOf(weather?.code, night), [weather?.code, night])
 
   return (
     <section
@@ -79,11 +78,12 @@ export function HomeDiorama() {
       className={`relative isolate min-h-40 overflow-hidden rounded-[1.3rem] border px-4 py-5 ${
         night ? 'border-[#3c4d6a] text-[#f4f1e6]' : 'border-[#dce7dc]'
       }`}
-      style={{ background: skyOf(now) }}
+      style={{ background: skyOf(scene, hour) }}
     >
       <h2 id="diorama-title" className="sr-only">
-        家と車
+        家と車{weather ? `（今の天気：${sceneLabel(scene)}）` : ''}
       </h2>
+      <WeatherCanvas scene={scene} />
       <div
         aria-hidden={broken[state] ? true : undefined}
         className="-right-[4%] -translate-y-1/2 absolute top-1/2 -z-10 aspect-[3/2] w-[58%]"
@@ -98,7 +98,7 @@ export function HomeDiorama() {
           />
         )}
       </div>
-      <div className="flex max-w-[52%] flex-col gap-4">
+      <div className="relative z-10 flex max-w-[52%] flex-col gap-4">
         <p className="flex items-center gap-1.5 font-bold text-[0.95rem]">
           <span
             aria-hidden

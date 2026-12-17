@@ -158,6 +158,8 @@ const API = {
     canEdit: true,
   },
   '/api/weather': {
+    // SHOTS_WEATHER に天気の番号（WMO）を入れると、今の天気をそれにする（ホームの演出の確かめ用）
+    current: { code: Number(process.env.SHOTS_WEATHER ?? 1), isDay: true },
     area: '13',
     areaName: '東京都',
     days: [
@@ -251,9 +253,9 @@ const API = {
   '/api/kondate/recipes': [],
 }
 
-// 家と車の画像の代わり（無地の 1px の PNG）
+// 家と車の画像の代わり（透明な 1px の PNG。背景と天気の演出が見えるように）
 const BLANK = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==',
   'base64',
 )
 
@@ -264,6 +266,10 @@ const context = await browser.newContext({
   locale: 'ja-JP',
   timezoneId: 'Asia/Tokyo',
   serviceWorkers: 'block',
+  // SHOTS_VIDEO があれば、動きを動画（webm）でも残す
+  ...(process.env.SHOTS_VIDEO
+    ? { recordVideo: { dir: outDir, size: { width: 390, height: 844 } } }
+    : {}),
 })
 await context.route('**/api/**', (route) => {
   const url = new URL(route.request().url())
@@ -290,7 +296,11 @@ await context.route('**/api/**', (route) => {
     : route.fulfill({ status: 404, json: { error: { code: 'not_found', message: '見本なし' } } })
 })
 const page = await context.newPage()
-await page.clock.setFixedTime(new Date(NOW))
+// SHOTS_HOUR で時刻（日本時間の時）を変えられる。演出が動くよう、時計は止めずに始まりの時刻だけ決める
+const startAt = process.env.SHOTS_HOUR
+  ? Date.UTC(2026, 11, 19, Number(process.env.SHOTS_HOUR) - 9, 0)
+  : NOW
+await page.clock.install({ time: new Date(startAt) })
 for (const spec of pages) {
   const [p, ...clicks] = spec.split('#')
   await page.goto(`http://localhost:${port}${p}`)
@@ -299,7 +309,7 @@ for (const spec of pages) {
     await page.getByRole('button', { name }).first().click()
     await page.waitForLoadState('networkidle')
   }
-  await page.waitForTimeout(300)
+  await page.waitForTimeout(Number(process.env.SHOTS_WAIT ?? 300))
   const name =
     (p === '/' ? 'home' : p.replace(/\W+/g, '-').replace(/^-|-$/g, '')) +
     clicks.map((c, i) => `-click${i + 1}`).join('')
