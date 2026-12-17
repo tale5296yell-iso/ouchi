@@ -232,21 +232,26 @@ describe('端末の控え', () => {
 
   it('ほかの家族の予定は、内容まで共有でも時間だけにして残す', () => {
     const theirs = mine({ id: 'x', mine: false, version: undefined, title: '家族の件名' })
-    saveMonth('u1', GRID.from, [mine(), theirs], MEMBERS)
-    const saved = loadMonth('u1', GRID.from)
+    saveMonth('u1', GRID.from, GRID.to, [mine(), theirs], MEMBERS)
+    const saved = loadMonth('u1', GRID.from, GRID.to)
     expect(JSON.stringify(saved)).not.toContain('家族の件名')
     expect(saved?.events[1]).toEqual(forCache([theirs])[0])
     expect(saved?.events[0]).toMatchObject({ title: 'スイミング' })
   })
 
   it('月を読み直すと丸ごと置き換わり、来なかった予定は消える', () => {
-    saveMonth('u1', GRID.from, [mine()], MEMBERS)
-    saveMonth('u1', GRID.from, [], MEMBERS)
-    expect(loadMonth('u1', GRID.from)?.events).toEqual([])
+    saveMonth('u1', GRID.from, GRID.to, [mine()], MEMBERS)
+    saveMonth('u1', GRID.from, GRID.to, [], MEMBERS)
+    expect(loadMonth('u1', GRID.from, GRID.to)?.events).toEqual([])
+  })
+
+  it('同じ開始でも終わりが違う期間の控えは、別に扱う', () => {
+    saveMonth('u1', GRID.from, GRID.from + 7 * 86400000, [mine()], MEMBERS)
+    expect(loadMonth('u1', GRID.from, GRID.to)).toBeNull()
   })
 
   it('通信が無いときは、控えを時点つきで出し、追加・編集はさせない', async () => {
-    saveMonth('u1', GRID.from, [mine()], MEMBERS)
+    saveMonth('u1', GRID.from, GRID.to, [mine()], MEMBERS)
     route({
       'GET /api/events': () => {
         throw new TypeError('Failed to fetch')
@@ -263,10 +268,10 @@ describe('端末の控え', () => {
   })
 
   it('別の人の控えは使わない。全部消せる', () => {
-    saveMonth('u1', GRID.from, [mine()], MEMBERS)
-    expect(loadMonth('u2', GRID.from)).toBeNull()
+    saveMonth('u1', GRID.from, GRID.to, [mine()], MEMBERS)
+    expect(loadMonth('u2', GRID.from, GRID.to)).toBeNull()
     clearEventCache()
-    expect(loadMonth('u1', GRID.from)).toBeNull()
+    expect(loadMonth('u1', GRID.from, GRID.to)).toBeNull()
   })
 })
 

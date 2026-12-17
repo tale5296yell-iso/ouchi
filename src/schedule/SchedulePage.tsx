@@ -212,7 +212,7 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
     ])
       .then(([ev, fam, cr]) => {
         if (!alive) return
-        saveMonth(userId, range.from, ev.events, fam.members, cr.reservations)
+        saveMonth(userId, range.from, range.to, ev.events, fam.members, cr.reservations)
         setData({
           status: 'ok',
           events: ev.events,
@@ -223,7 +223,7 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
       .catch((e: unknown) => {
         if (!alive) return
         // 通信が無いときは、最後に読めた控えを出す
-        const saved = e instanceof ApiError && e.status === 0 ? loadMonth(userId, range.from) : null
+        const saved = e instanceof ApiError && e.status === 0 ? loadMonth(userId, range.from, range.to) : null
         if (saved) {
           setData({
             status: 'ok',

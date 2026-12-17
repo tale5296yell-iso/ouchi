@@ -14,8 +14,8 @@ const PREFIX = 'ouchi:events:'
 /** 車の予約は、家族にも見えている項目（時間・予約者）だけなので、そのまま残す */
 type Saved = { savedAt: number; events: EventView[]; members: Member[]; cars?: CarView[] }
 
-function key(userId: string, from: number) {
-  return `${PREFIX}${userId}:${from}`
+function key(userId: string, from: number, to: number) {
+  return `${PREFIX}${userId}:${from}:${to}`
 }
 
 /** 控えに残す形：本人の物はそのまま、ほかの家族の物は時間だけ */
@@ -37,21 +37,22 @@ export function forCache(events: EventView[]): EventView[] {
 export function saveMonth(
   userId: string,
   from: number,
+  to: number,
   events: EventView[],
   members: Member[],
   cars: CarView[] = [],
 ) {
   try {
     const v: Saved = { savedAt: Date.now(), events: forCache(events), members, cars }
-    localStorage.setItem(key(userId, from), JSON.stringify(v))
+    localStorage.setItem(key(userId, from, to), JSON.stringify(v))
   } catch {
     // 保存できなくても、画面はそのまま動かす
   }
 }
 
-export function loadMonth(userId: string, from: number): Saved | null {
+export function loadMonth(userId: string, from: number, to: number): Saved | null {
   try {
-    const raw = localStorage.getItem(key(userId, from))
+    const raw = localStorage.getItem(key(userId, from, to))
     return raw ? (JSON.parse(raw) as Saved) : null
   } catch {
     return null
