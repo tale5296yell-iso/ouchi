@@ -1,5 +1,5 @@
 import { WeatherEngine } from './weatherEngine'
-import { sceneLabel, sceneOf, skyOf } from './weatherScene'
+import { iconOf, iconSrc, sceneLabel, sceneOf, skyOf } from './weatherScene'
 
 /* ホームの天気の演出（段階U の U-8） */
 
@@ -48,5 +48,19 @@ describe('粒の動き', () => {
     day.resize(350, 170)
     expect(night.counts.stars).toBeGreaterThan(0)
     expect(day.counts.stars).toBe(0)
+  })
+})
+
+describe('天気のアイコン', () => {
+  it('演出からアイコンを選ぶ（夜の晴れ・くもりは夜の絵、霧はくもり）', () => {
+    expect(iconOf(sceneOf(0, false))).toBe('sunny')
+    expect(iconOf(sceneOf(0, true))).toBe('night-clear')
+    expect(iconOf(sceneOf(2, false))).toBe('partly-cloudy')
+    expect(iconOf(sceneOf(3, true))).toBe('night-cloudy')
+    expect(iconOf(sceneOf(45, false))).toBe('cloudy')
+    expect(iconOf(sceneOf(61, true))).toBe('rain')
+    expect(iconOf(sceneOf(73, false))).toBe('snow')
+    expect(iconOf(sceneOf(95, false))).toBe('thunder')
+    expect(iconSrc('rain')).toBe('/api/assets/art/weather-rain.png')
   })
 })

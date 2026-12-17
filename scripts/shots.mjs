@@ -274,7 +274,7 @@ const context = await browser.newContext({
 await context.route('**/api/**', (route) => {
   const url = new URL(route.request().url())
   // 飾りの絵（自宅の絵ではない）は、SHOTS_ART のフォルダーに切り出した物があれば使う
-  const art = /^\/api\/assets\/art\/(\w+)\.png$/.exec(url.pathname)
+  const art = /^\/api\/assets\/art\/([\w-]+)\.png$/.exec(url.pathname)
   if (art && process.env.SHOTS_ART && existsSync(path.join(process.env.SHOTS_ART, `${art[1]}.png`)))
     return route.fulfill({
       status: 200,
