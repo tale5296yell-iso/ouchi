@@ -8,6 +8,8 @@ import {
   type ItemLevel,
   type ItemMode,
   LEVELS,
+  type Purchase,
+  purchaseDate,
   type StockItem,
   sortItems,
   stockText,
@@ -16,7 +18,7 @@ import {
 /*
  * 暮らしの「日用品」（段階5の 5-1）。/life/items が一覧、/life/items/<id> が品目の詳細。
  * 在庫は、こんだての「家にあるもの」と同じ物（統合の決定 4-A）。ここで変えた個数はこんだての画面にも出る。
- * 残り少なくなったら、サーバーが買い物リスト（いつでも用）に1行だけ足す。
+ * 残り少なくなったら、サーバーが買い物リスト（いつでも用）に1行だけ足す。その行にチェックすると在庫に足す（5-2）。
  * 通信が無いときは保存しない（おうちの決定 3-A。こんだての画面の「家にあるもの」は圏外でも変えられる）。
  */
 
@@ -141,9 +143,13 @@ function ItemRows({
               className="min-h-11 min-w-0 flex-1 text-left"
             >
               <span className="block truncate font-semibold">{item.name}</span>
-              {(item.location || item.inList) && (
+              {(item.location || item.inList || item.needsCheck) && (
                 <span className="block truncate text-ink/60 text-xs">
-                  {[item.location, item.inList ? '買い物リストにあり' : null]
+                  {[
+                    item.needsCheck ? '在庫を確かめてください' : null,
+                    item.location,
+                    item.inList ? '買い物リストにあり' : null,
+                  ]
                     .filter(Boolean)
                     .join('・')}
                 </span>
@@ -473,10 +479,15 @@ function ItemDetail({ id, onNavigate }: { id: string; onNavigate: Nav }) {
   const [message, setMessage] = useState<string | null>(null)
   const [editing, setEditing] = useState(false)
   const [missing, setMissing] = useState(false)
+  const [purchases, setPurchases] = useState<Purchase[]>([])
 
   const load = useCallback(async () => {
     try {
-      setItem((await api<{ item: StockItem }>(`/kondate/items/${encodeURIComponent(id)}`)).item)
+      const r = await api<{ item: StockItem; purchases: Purchase[] }>(
+        `/kondate/items/${encodeURIComponent(id)}`,
+      )
+      setItem(r.item)
+      setPurchases(r.purchases)
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) setMissing(true)
       else setMessage(closedMessage(e))
@@ -570,9 +581,62 @@ function ItemDetail({ id, onNavigate }: { id: string; onNavigate: Nav }) {
               買い物リスト（いつでも）に入っています
             </p>
           )}
+          {item.needsCheck && (
+            <div className="flex flex-col gap-2 rounded-xl bg-[#f6e3d6] px-3 py-3 text-[#7a3a14] text-sm">
+              <p>
+                買い物の取り消しの前に、だれかが在庫を変えていたので、在庫は戻していません。棚を見て、数を確かめてください。
+              </p>
+              <Button
+                variant="plain"
+                onClick={async () => {
+                  try {
+                    setItem(
+                      (
+                        await api<{ item: StockItem }>(`/kondate/items/${item.id}/confirm`, {
+                          method: 'POST',
+                        })
+                      ).item,
+                    )
+                  } catch (e) {
+                    setMessage((e as Error).message)
+                  }
+                }}
+              >
+                確かめた
+              </Button>
+            </div>
+          )}
           {message && <p className="text-[#9a2d1c] text-sm">{message}</p>}
         </div>
       </Card>
+      <Section title="買った記録">
+        {purchases.length === 0 ? (
+          <Note>買い物リストでチェックすると、ここに残り、在庫にも足されます。</Note>
+        ) : (
+          <Card as="ul">
+            {purchases.map((p) => (
+              <li key={p.id}>
+                <Row
+                  aside={
+                    p.undoneAt
+                      ? '取り消し'
+                      : p.mode === 'count'
+                        ? `${p.quantity}${item.unit || '個'}`
+                        : undefined
+                  }
+                >
+                  <span className={p.undoneAt ? 'text-ink/45 line-through' : ''}>
+                    {purchaseDate(p.purchasedAt)}
+                  </span>
+                  {p.purchasedBy && (
+                    <span className="ml-2 text-ink/60 text-sm">{p.purchasedBy}</span>
+                  )}
+                </Row>
+              </li>
+            ))}
+          </Card>
+        )}
+      </Section>
       <Card>
         <Row aside={item.location ?? '未設定'}>保管場所</Row>
         {item.shopUrl ? (

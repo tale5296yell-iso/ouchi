@@ -16,6 +16,25 @@ export type StockItem = {
   version: number | null
   inList: boolean
   low: boolean
+  needsCheck: boolean
+}
+
+export type Purchase = {
+  id: string
+  quantity: number
+  mode: ItemMode
+  /** 秒 */
+  purchasedAt: number
+  purchasedBy: string | null
+  undoneAt: number | null
+}
+
+/** 買った日時（日本時間。例：12月19日 10:05） */
+export function purchaseDate(sec: number) {
+  const d = new Date((sec + 9 * 3600) * 1000)
+  const hh = String(d.getUTCHours()).padStart(2, '0')
+  const mm = String(d.getUTCMinutes()).padStart(2, '0')
+  return `${d.getUTCMonth() + 1}月${d.getUTCDate()}日 ${hh}:${mm}`
 }
 
 export const LEVELS: { id: ItemLevel; label: string }[] = [

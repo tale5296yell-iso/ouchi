@@ -80,6 +80,7 @@ const SAMPLE_ITEMS = [
     version: 1,
     inList: true,
     low: true,
+    needsCheck: false,
   },
   {
     id: 'i2',
@@ -94,6 +95,7 @@ const SAMPLE_ITEMS = [
     version: 1,
     inList: true,
     low: true,
+    needsCheck: false,
   },
   {
     id: 'i3',
@@ -108,6 +110,7 @@ const SAMPLE_ITEMS = [
     version: 1,
     inList: false,
     low: false,
+    needsCheck: false,
   },
   {
     id: 'i4',
@@ -122,6 +125,7 @@ const SAMPLE_ITEMS = [
     version: 1,
     inList: false,
     low: false,
+    needsCheck: false,
   },
   {
     id: 'i5',
@@ -136,6 +140,7 @@ const SAMPLE_ITEMS = [
     version: 1,
     inList: false,
     low: false,
+    needsCheck: false,
   },
 ]
 
@@ -326,7 +331,27 @@ const API = {
   },
   '/api/kondate/recipes': [],
   '/api/kondate/items': { items: SAMPLE_ITEMS },
-  '/api/kondate/items/i1': { item: SAMPLE_ITEMS[0] },
+  '/api/kondate/items/i1': {
+    item: SAMPLE_ITEMS[0],
+    purchases: [
+      {
+        id: 'p2',
+        quantity: 1,
+        mode: 'count',
+        purchasedAt: NOW / 1000 - 86400 * 9,
+        purchasedBy: 'ママ',
+        undoneAt: null,
+      },
+      {
+        id: 'p1',
+        quantity: 1,
+        mode: 'count',
+        purchasedAt: NOW / 1000 - 86400 * 30,
+        purchasedBy: 'パパ',
+        undoneAt: null,
+      },
+    ],
+  },
   '/api/attachments': { attachments: [], canEdit: true },
 }
 
