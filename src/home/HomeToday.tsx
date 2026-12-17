@@ -71,6 +71,15 @@ export function HomeToday({ onNavigate }: { onNavigate?: (path: string) => void 
     setDone((d) => ({ ...d, [t.id]: next }))
     setTodoError(null)
     try {
+      // 保存の前に最新の回を確かめる（日付をまたいで、前日の回のキーで書き換えないため）
+      const latest = await api<{ todos: Todo[] }>('/todos')
+      const cur = latest.todos.find((x) => x.id === t.id)
+      if (!cur || cur.occurrenceKey !== t.occurrenceKey) {
+        setDone((d) => ({ ...d, [t.id]: !next }))
+        setReload((n) => n + 1)
+        setTodoError('やることが更新されていました。もう一度確かめてください。')
+        return
+      }
       await api(`/todos/${t.id}/${next ? 'complete' : 'undo'}`, {
         method: 'POST',
         body: { key: t.occurrenceKey },
