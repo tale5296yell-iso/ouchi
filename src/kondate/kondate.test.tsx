@@ -69,9 +69,8 @@ describe('こんだてのタブ', () => {
       'GET /api/kondate/household': () => Response.json(household),
       'GET /api/kondate/recipes': () => Response.json([oyakodon]),
     })
-    open('/kondate')
+    open('/kondate/recipes')
     render(<KondateApp scope={SCOPE} />)
-    // /kondate はレシピの一覧へ
     expect(await screen.findByRole('list', { name: 'レシピの一覧' })).toBeInTheDocument()
     expect(window.location.pathname).toBe('/kondate/recipes')
     await user.click(screen.getByRole('link', { name: /親子丼/ }))
@@ -191,5 +190,99 @@ describe('こんだてのタブ', () => {
     await user.click(screen.getByRole('button', { name: '読み取る' }))
     expect(calls.some((c) => c.key === 'POST /api/kondate/recipes/parse')).toBe(true)
     expect(await screen.findByDisplayValue('親子丼')).toBeInTheDocument()
+  })
+})
+
+describe('こんだての最初の画面（段階U の U-6）', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('今夜のこんだてと買い物の残りを出し、押すとレシピ・買い物へ移る', async () => {
+    const user = userEvent.setup()
+    route({
+      'GET /api/kondate/status': () => Response.json({ enabled: true, ngConfirmed: true }),
+      'GET /api/kondate/household': () => Response.json(household),
+      'GET /api/kondate/home': () =>
+        Response.json({
+          date: '2026-12-19',
+          weekPlannedCount: 3,
+          meals: [
+            { slot: 'lunch', dishes: [] },
+            {
+              slot: 'dinner',
+              dishes: [
+                {
+                  position: 0,
+                  entry: {
+                    date: '2026-12-19',
+                    slot: 'dinner',
+                    position: 0,
+                    recipeId: 'r-1',
+                    freeText: null,
+                  },
+                  recipe: oyakodon,
+                  ngMatches: [],
+                },
+                {
+                  position: 1,
+                  entry: {
+                    date: '2026-12-19',
+                    slot: 'dinner',
+                    position: 1,
+                    recipeId: null,
+                    freeText: 'みそ汁',
+                  },
+                  recipe: null,
+                  ngMatches: [],
+                },
+              ],
+            },
+          ],
+          shopping: { total: 4, checked: 1 },
+        }),
+    })
+    open('/kondate')
+    render(<KondateApp scope={SCOPE} />)
+    expect(await screen.findByText('親子丼')).toBeInTheDocument()
+    expect(screen.getByText('みそ汁')).toBeInTheDocument()
+    expect(screen.getByText('あと3品')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /あと3品/ }))
+    expect(window.location.pathname).toBe('/kondate/shopping')
+  })
+
+  it('アレルギーに当たる料理があれば、今日の画面でも警告を出す', async () => {
+    route({
+      'GET /api/kondate/status': () => Response.json({ enabled: true, ngConfirmed: true }),
+      'GET /api/kondate/household': () => Response.json(household),
+      'GET /api/kondate/home': () =>
+        Response.json({
+          date: '2026-12-19',
+          weekPlannedCount: 1,
+          meals: [
+            { slot: 'lunch', dishes: [] },
+            {
+              slot: 'dinner',
+              dishes: [
+                {
+                  position: 0,
+                  entry: {
+                    date: '2026-12-19',
+                    slot: 'dinner',
+                    position: 0,
+                    recipeId: 'r-1',
+                    freeText: null,
+                  },
+                  recipe: oyakodon,
+                  ngMatches: [
+                    { ngFoodId: 'n', ngName: '卵', severity: 'allergy', ingredientName: '卵' },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+    })
+    open('/kondate')
+    render(<KondateApp scope={SCOPE} />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('アレルギーに当たる食材があります')
   })
 })

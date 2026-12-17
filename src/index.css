@@ -278,3 +278,16 @@ input[type="checkbox"]:not(.ui-check),
 input[type="radio"] {
   accent-color: var(--tab-strong);
 }
+
+/* こんだての画面のカード（shadcn の bg-card）も、おうちのカードの見た目にそろえる（段階U の U-6） */
+/* 警告などの色付きの枠（border-destructive など）は、そのまま残す */
+.kondate-root
+  :is(.rounded-xl, .rounded-2xl, .rounded-lg).bg-card.border:not([class*="border-destructive"]):not(
+    [class*="border-caution"]
+  ):not([class*="border-primary"]):not([class*="border-success"]) {
+  border-color: #eae6dc;
+  border-radius: 1.125rem;
+  box-shadow:
+    0 3px 5px #59431d04,
+    0 7px 18px #59431d06;
+}

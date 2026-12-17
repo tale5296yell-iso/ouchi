@@ -1,8 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { Settings } from 'lucide-react'
+
 import { useEffect, useState } from 'react'
 import { BrowserRouter, Navigate, NavLink, Route, Routes } from 'react-router'
-
 import { KONDATE_URL } from '@/home/HomeToday'
 import { useHousehold, useKondateStatus } from '@/kondate/api'
 import { Skeleton } from '@/kondate/components/ui/skeleton'
@@ -10,6 +9,7 @@ import { Toaster } from '@/kondate/components/ui/sonner'
 import { openKondateDb } from '@/kondate/db'
 import { startSync } from '@/kondate/db/sync'
 import { ChatPage } from '@/kondate/features/chat/ChatPage'
+import { KondateToday } from '@/kondate/features/home/KondateToday'
 import { PlanPage } from '@/kondate/features/plan/PlanPage'
 import { RecipeDetailPage } from '@/kondate/features/recipes/RecipeDetailPage'
 import { RecipeEditPage, RecipeNewPage } from '@/kondate/features/recipes/RecipeEditPage'
@@ -28,6 +28,7 @@ import { lastConfirmedAt, OFFLINE_LIMIT_MS, type Scope, setScope } from '@/konda
  */
 
 const SECTIONS = [
+  { path: '/', label: '今日' },
   { path: '/recipes', label: 'レシピ' },
   { path: '/plan', label: '献立' },
   { path: '/shopping', label: '買い物' },
@@ -100,7 +101,7 @@ function ShoppingGuarded() {
   useEffect(() => (expired ? undefined : startSync()), [expired])
   if (expired) {
     return (
-      <section role="alert" className="flex flex-col gap-2 rounded-2xl bg-white p-4 shadow-sm">
+      <section role="alert" className="flex flex-col gap-2 ui-card p-4">
         <p>
           しばらく（7日以上）通信で確かめられていないので、買い物リストを開けません。電波のある所で開き直してください。
         </p>
@@ -123,7 +124,7 @@ function Gate() {
   }
   if (status.isError) {
     return (
-      <section role="alert" className="flex flex-col gap-3 rounded-2xl bg-white p-4 shadow-sm">
+      <section role="alert" className="flex flex-col gap-3 ui-card p-4">
         <p>{status.error.message}</p>
         <button
           type="button"
@@ -145,7 +146,7 @@ function Opened() {
   if (household.isPending) return <Skeleton className="h-28" />
   if (household.isError) {
     return (
-      <section role="alert" className="flex flex-col gap-3 rounded-2xl bg-white p-4 shadow-sm">
+      <section role="alert" className="flex flex-col gap-3 ui-card p-4">
         <p>{household.error.message}</p>
         <button
           type="button"
@@ -162,7 +163,7 @@ function Opened() {
     <BrowserRouter basename="/kondate">
       <SectionNav />
       <Routes>
-        <Route index element={<Navigate to="/recipes" replace />} />
+        <Route index element={<KondateToday />} />
         <Route path="recipes" element={<RecipesPage />} />
         <Route path="recipes/new" element={<RecipeNewPage />} />
         <Route path="recipes/:id" element={<RecipeDetailPage />} />
@@ -172,25 +173,28 @@ function Opened() {
         <Route path="chat" element={<ChatPage />} />
         <Route path="recipes/import" element={<RecipeImportPage />} />
         <Route path="settings" element={<SettingsPage />} />
-        <Route path="*" element={<Navigate to="/recipes" replace />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
   )
 }
 
-/** レシピ・献立・買い物・AI の切り替え */
+/** 今日・レシピ・献立・買い物・AI の切り替え */
 function SectionNav() {
   return (
     <nav aria-label="こんだての中の切り替え">
-      <ul className="grid grid-cols-4 gap-1 rounded-xl bg-white p-1 shadow-sm">
+      <ul className="grid grid-cols-5 gap-1 rounded-[0.9rem] bg-[#f3ebdf] p-1">
         {SECTIONS.map((s) => (
           <li key={s.path}>
             <NavLink
               to={s.path}
+              end={s.path === '/'}
               className={({ isActive }) =>
                 cn(
-                  'flex min-h-11 items-center justify-center rounded-lg px-1 text-center font-bold',
-                  isActive ? 'bg-(--tab-selected) text-(--tab-strong)' : 'text-ink/70',
+                  'flex min-h-10 items-center justify-center rounded-[0.7rem] px-0.5 text-center text-sm transition',
+                  isActive
+                    ? 'bg-white font-bold text-(--tab-strong) shadow-[0_1px_3px_#1d39321a]'
+                    : 'text-ink/65',
                 )
               }
             >
@@ -199,13 +203,6 @@ function SectionNav() {
           </li>
         ))}
       </ul>
-      <NavLink
-        to="/settings"
-        className="mt-1 flex min-h-11 items-center justify-end gap-1 px-1 text-sm font-bold text-kondate-strong underline"
-      >
-        <Settings aria-hidden className="size-4" />
-        こんだての設定（NG 食材・年齢・予算）
-      </NavLink>
     </nav>
   )
 }
@@ -213,7 +210,7 @@ function SectionNav() {
 /** 利用開始の前の案内（いその家族は、こんだてのデータを移すまでこの表示） */
 function ClosedNotice() {
   return (
-    <section className="flex flex-col gap-2 rounded-2xl bg-white p-4 shadow-sm">
+    <section className="flex flex-col gap-2 ui-card p-4">
       <p>献立と食材の買い物は、今はこんだてのアプリで扱います。</p>
       <p className="text-sm text-ink/70">
         こんだては、おうちに移している途中です。移し終わったら、ここで使えるようになります。
