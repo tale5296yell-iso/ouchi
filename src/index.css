@@ -71,3 +71,24 @@ h3 {
   --tab-base: var(--color-life);
   --tab-strong: var(--color-life-strong);
 }
+
+/* Todo の完了のアニメーション（チェックが弾む）。動きを減らす設定では動かさない */
+@keyframes todo-pop {
+  0% {
+    transform: scale(0.6);
+  }
+  60% {
+    transform: scale(1.25);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.todo-pop {
+  animation: todo-pop 0.45s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .todo-pop {
+    animation: none;
+  }
+}

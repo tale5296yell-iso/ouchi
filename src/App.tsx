@@ -6,6 +6,7 @@ import { useMe } from './auth/useMe'
 import { HomePage, LifePage, PlaceholderPage } from './pages/Pages'
 import { UpdateBanner } from './pwa/UpdateBanner'
 import { SchedulePage } from './schedule/SchedulePage'
+import { TodoPage } from './todo/TodoPage'
 
 export function App() {
   const [path, navigate] = usePath()
@@ -44,7 +45,7 @@ export function App() {
           ) : (
             <PlaceholderPage what="予定と車の予約" />
           ))}
-        {tab.id === 'todo' && <PlaceholderPage what="Todo" />}
+        {tab.id === 'todo' && (me.member ? <TodoPage /> : <PlaceholderPage what="Todo" />)}
         {tab.id === 'kondate' && <PlaceholderPage what="こんだてへの入口" />}
         {tab.id === 'life' && <LifePage me={me} onSignedOut={reloadMe} onChanged={reloadMe} />}
       </Layout>
