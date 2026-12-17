@@ -202,6 +202,32 @@ const API = {
         carRule: null,
         carOff: false,
       },
+      // 自分の予定（主役 5・予定のシート）。next-car の場面では、15:30 からの自分の車の予約が紐づく
+      {
+        id: 'e3',
+        mine: true,
+        visibility: 'full',
+        title: '歯医者',
+        location: '駅前のクリニック',
+        memo: '診察券を持っていく',
+        category: null,
+        allDay: false,
+        startAt: at(16),
+        endAt: at(17),
+        ownerMemberId: 'm1',
+        memberIds: ['m1'],
+        version: 1,
+        car:
+          process.env.SHOTS_SCENE === 'next-car'
+            ? { id: 'c2', startAt: at(15, 30), endAt: at(17), version: 1 }
+            : null,
+        rrule: null,
+        occurrenceKey: null,
+        carRule: null,
+        carOff: false,
+      },
+      // 家族の「時間帯のみ共有」の予定
+      { id: 'e4', mine: false, visibility: 'busy', allDay: false, startAt: at(18), endAt: at(19) },
     ],
   },
   '/api/car': {
@@ -222,6 +248,8 @@ const API = {
               mine: true,
               label: '車の予約あり',
               reservedBy: 'm1',
+              eventId: 'e3',
+              version: 1,
               startAt: at(15, 30),
               endAt: at(17),
             },

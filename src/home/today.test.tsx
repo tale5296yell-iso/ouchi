@@ -193,7 +193,13 @@ describe('ホームの「今日」', () => {
     expect(nav).toHaveBeenCalledWith('/todo')
     const events = screen.getByRole('region', { name: '今日の予定' })
     await user.click(within(events).getByRole('button', { name: '追加' }))
-    expect(nav).toHaveBeenCalledWith('/schedule')
+    // 予定はその日の入力へ（ホームから来た印つき。閉じる・保存の後にホームの元の位置へ戻る）
+    expect(nav).toHaveBeenCalledWith(
+      expect.stringMatching(/^\/schedule\?d=\d{4}-\d{2}-\d{2}&new=1$/),
+      {
+        fromHome: true,
+      },
+    )
   })
 
   it('ホームでやることを完了にでき、失敗したら戻して知らせる', async () => {

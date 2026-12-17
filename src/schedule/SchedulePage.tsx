@@ -1,6 +1,8 @@
 import { Check, ChevronLeft, ChevronRight, Lock, Plus, Repeat } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
+import { cameFromHome, useSearch } from '@/app/usePath'
+
 import { ApiError, api } from '@/lib/api'
 import type { Todo } from '@/todo/types'
 import { CarConflicts } from './CarConflicts'
@@ -11,6 +13,7 @@ import {
   dayLabel,
   monthGrid,
   overlapsDay,
+  parseDate,
   sameYmd,
   startOfDay,
   timeLabel,
@@ -28,6 +31,10 @@ import { type CarView, type DetailedEvent, type EventView, isDetailed, type Memb
  * 予定のタブ：月間の表示と、選んだ日の一覧（PR 2-2）と、追加・編集・詳細への入口（PR 2-3）。
  * 家族の予定は、サーバーが見る人に合わせて削った項目だけを使う（server/events/share.ts）。
  * 「時間帯のみ共有」は、時間と「予定あり」だけ。登録者の色・1文字も出さない（決定 12-A）。
+ * U2-3（home-u2.md の 9章）：ホームから開く入口
+ * - ?d=YYYY-MM-DD でその日を開く。&new=1 でその日の入力。&e=<予定 ID> で本人の単発の予定の編集
+ *   （開く前に取り直した一覧で確かめる。見えない・取り消された・繰り返し・特定できないときは別の物を開かず「見つかりません」）
+ * - ホームから開いた入力・編集は、閉じる・保存の後に戻る操作でホームへ戻す（ホームの元の位置に戻る）
  */
 
 type Data =
@@ -38,6 +45,10 @@ type Data =
       events: EventView[]
       members: Map<string, Member>
       cars: CarView[]
+      /** 読んだ範囲と、読んだときの再読み込みの番号（ホームからの編集の確かめに使う） */
+      from: number
+      to: number
+      reload: number
       /** 端末の控えを出しているとき、その時点（ミリ秒） */
       savedAt?: number
     }
@@ -218,6 +229,9 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
           events: ev.events,
           cars: cr.reservations,
           members: new Map(fam.members.map((m) => [m.id, m])),
+          from: range.from,
+          to: range.to,
+          reload,
         })
       })
       .catch((e: unknown) => {
@@ -231,6 +245,9 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
             events: saved.events,
             cars: saved.cars ?? [],
             members: new Map(saved.members.map((m) => [m.id, m])),
+            from: range.from,
+            to: range.to,
+            reload,
             savedAt: saved.savedAt,
           })
           return
@@ -244,6 +261,64 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
       alive = false
     }
   }, [range.from, range.to, reload, userId])
+
+  // ホームからの入口（?d=…&e=… / &new=1）
+  const search = useSearch()
+  const [pending, setPending] = useState<{ id: string; day: Ymd; minReload: number } | null>(null)
+  const [missing, setMissing] = useState(false)
+  const [returnHome, setReturnHome] = useState(false)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 検索条件が変わったときだけ読む（reload はその時点の値）
+  useEffect(() => {
+    const q = new URLSearchParams(search)
+    const day = parseDate(q.get('d') ?? '')
+    if (!day) return
+    setSelected(day)
+    setMonth({ y: day.y, m: day.m })
+    setMissing(false)
+    const fromHome = cameFromHome()
+    const id = q.get('e')
+    if (q.get('new') === '1') {
+      setView({ kind: 'form' })
+      setReturnHome(fromHome)
+    } else if (id) {
+      // 取り直した一覧で確かめてから開く
+      const next = reload + 1
+      setReload(next)
+      setPending({ id, day, minReload: next })
+      setView({ kind: 'month' })
+      setReturnHome(fromHome)
+    } else {
+      setView({ kind: 'month' })
+    }
+    // 使った入口は URL から外す（開き直し・読み込み直しで同じ編集を開かない。ホームから来た印は残す）
+    window.history.replaceState(window.history.state, '', '/schedule')
+  }, [search])
+  useEffect(() => {
+    if (!pending || data.status === 'loading') return
+    if (data.status === 'error') {
+      setPending(null)
+      return
+    }
+    const dayStart = startOfDay(pending.day)
+    if (data.reload < pending.minReload || dayStart < data.from || dayStart >= data.to) return
+    setPending(null)
+    const e = data.events.find(
+      (x): x is DetailedEvent =>
+        isDetailed(x) && x.id === pending.id && x.mine && !x.rrule && overlapsDay(x, pending.day),
+    )
+    if (e && data.savedAt === undefined) setView({ kind: 'form', event: e })
+    else setMissing(true)
+  }, [pending, data])
+  /** 入力・編集を閉じた後：ホームから開いた物は、戻る操作でホームへ（元の位置に戻る） */
+  const leaveForm = (then: () => void) => {
+    if (returnHome && cameFromHome()) {
+      setReturnHome(false)
+      window.history.back()
+      return
+    }
+    setReturnHome(false)
+    then()
+  }
 
   const select = (day: Ymd) => {
     setSelected(day)
@@ -302,9 +377,9 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
         mode={view.mode}
         day={selected}
         members={[...members.values()]}
-        onSaved={(e) => backToMonth(ymdOf(e.startAt))}
-        onDeleted={() => backToMonth()}
-        onCancel={() => setView({ kind: 'month' })}
+        onSaved={(e) => leaveForm(() => backToMonth(ymdOf(e.startAt)))}
+        onDeleted={() => leaveForm(() => backToMonth())}
+        onCancel={() => leaveForm(() => setView({ kind: 'month' }))}
       />
     )
   }
@@ -407,6 +482,20 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
           {String(new Date(data.savedAt).getMinutes()).padStart(2, '0')}
           分の時点の内容です（家族の予定は時間だけ）。
         </p>
+      )}
+      {missing && (
+        <div role="alert" className="flex items-start gap-3 rounded-2xl bg-[#fbeee6] p-3.5 text-sm">
+          <p className="flex-1">
+            予定が見つかりませんでした。取り消されたか、見られない予定です。この日の予定を出しています。
+          </p>
+          <button
+            type="button"
+            onClick={() => setMissing(false)}
+            className="min-h-11 shrink-0 px-2 font-bold text-todo-strong"
+          >
+            閉じる
+          </button>
+        </div>
       )}
       {data.status === 'ok' && data.savedAt === undefined && (
         <CarConflicts key={reload} onChanged={() => setReload((n) => n + 1)} />

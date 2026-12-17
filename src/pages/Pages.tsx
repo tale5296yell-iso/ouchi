@@ -1,10 +1,13 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
+
+import { type Navigate, takeHomeScroll } from '@/app/usePath'
 
 import { logout, type Me } from '@/auth/useMe'
 import { FamilySection } from '@/family/FamilySection'
 import { GarbageSection } from '@/garbage/GarbageSection'
 import { HomeGarbage } from '@/garbage/HomeGarbage'
 import { HomeHero } from '@/home/HomeHero'
+import { HomeSheets, type SheetTarget } from '@/home/HomeSheets'
 import { HomeToday } from '@/home/HomeToday'
 import { ItemsPage } from '@/items/ItemsPage'
 import { BackToLife, LifeMenu } from '@/life/LifeMenu'
@@ -22,7 +25,16 @@ function Card({ children }: { children: React.ReactNode }) {
   return <section className="flex flex-col gap-2 ui-card p-4">{children}</section>
 }
 
-export function HomePage({ me, onNavigate }: { me: Me; onNavigate?: (path: string) => void }) {
+export function HomePage({ me, onNavigate }: { me: Me; onNavigate?: Navigate }) {
+  const [sheet, setSheet] = useState<SheetTarget | null>(null)
+  // 予定の編集・追加から戻る操作で戻ったときだけ、離れたときの位置に戻す（一覧が描けた後。9章）
+  const [restoreTo] = useState(takeHomeScroll)
+  const [restored, setRestored] = useState(false)
+  const onSettled = useCallback(() => {
+    if (restored) return
+    setRestored(true)
+    if (restoreTo !== null) requestAnimationFrame(() => window.scrollTo(0, restoreTo))
+  }, [restored, restoreTo])
   if (!me.member) {
     // 家族に入る前は上部（HomeHero）を出さないので、見出しだけ置く
     return (
@@ -41,12 +53,13 @@ export function HomePage({ me, onNavigate }: { me: Me; onNavigate?: (path: strin
       <h2 className="sr-only">
         {me.member.displayName}さん、おかえりなさい（{me.member.family.name}）
       </h2>
-      <HomeHero />
+      <HomeHero onNavigate={onNavigate} onOpenSheet={setSheet} />
       {onNavigate && <CarConflictNotice onOpen={() => onNavigate('/schedule')} />}
-      <HomeToday onNavigate={onNavigate} />
+      <HomeToday onNavigate={onNavigate} onOpenSheet={setSheet} onSettled={onSettled} />
       <HomeGarbage />
       {onNavigate && <HomePrep onOpen={() => onNavigate('/prep')} />}
       <InstallHintCard />
+      <HomeSheets target={sheet} onClose={() => setSheet(null)} onNavigate={onNavigate} />
     </>
   )
 }
