@@ -8,11 +8,24 @@
  * - 家と車の画像は使わない（無地の画像に差し替える。自宅の絵を外に出さないため）
  * - 時刻は見本と同じ 12月19日（土）10:00 に固定する
  * - 幅 390px（見本と同じ）、deviceScaleFactor 2
+ *
+ * U2 の画面比較（home-u2.md の 12.4。scripts/shots-u2.mjs がまとめて呼ぶ）のための切り替え：
+ *   SHOTS_TIME=13:10    時刻（日本時間。SHOTS_HOUR より優先）
+ *   SHOTS_SCENE=next-car  14:10 の連続する予約（15:30 から パパ）を足す
+ *   SHOTS_SCENE=prep-done 明日の持ち物を全部チェック済みにする
+ *   SHOTS_WIDTH=320     画面の幅
+ *   SHOTS_TEXT=1.3      文字の拡大（端末の文字の大きさを上げたときの代わり）
+ *   SHOTS_REDUCED=1     動きを減らす設定
+ *   SHOTS_DIST=<dir>    配るビルドのフォルダー（変更の前〈main〉のビルドを撮るとき）
+ *   SHOTS_VIEWPORT=1    1画面ぶんだけ撮る（開いた瞬間に見える所）
+ * 家と車の画像は、代わりの架空の家（scripts/shots/house.mjs）を使う
  */
 import { createReadStream, existsSync, mkdirSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import path from 'node:path'
+
+import { houseSvg } from './shots/house.mjs'
 
 // Playwright は手元（クラウドのセッション）に入っている物を使う。プロジェクトの依存には足さない
 const require = createRequire(import.meta.url)
@@ -26,7 +39,7 @@ const { chromium } = (() => {
 
 const [outDir = 'shots', ...paths] = process.argv.slice(2)
 const pages = paths.length > 0 ? paths : ['/', '/prep', '/life', '/schedule', '/todo']
-const dist = path.resolve('dist')
+const dist = path.resolve(process.env.SHOTS_DIST ?? 'dist')
 if (!existsSync(dist)) throw new Error('先に pnpm build してください')
 mkdirSync(outDir, { recursive: true })
 
@@ -199,6 +212,18 @@ const API = {
         startAt: at(13, 30),
         endAt: at(15, 30),
       },
+      ...(process.env.SHOTS_SCENE === 'next-car'
+        ? [
+            {
+              id: 'c2',
+              mine: true,
+              label: '車の予約あり',
+              reservedBy: 'm1',
+              startAt: at(15, 30),
+              endAt: at(17),
+            },
+          ]
+        : []),
     ],
   },
   '/api/car/conflicts': { conflicts: [] },
@@ -249,8 +274,20 @@ const API = {
   '/api/prep/items': {
     items: [
       { id: 'p1', memberId: 'm3', kind: 'item', title: '水筒', checked: true },
-      { id: 'p2', memberId: 'm3', kind: 'lunch', title: 'お弁当', checked: false },
-      { id: 'p3', memberId: null, kind: 'item', title: '折りたたみ傘', checked: false },
+      {
+        id: 'p2',
+        memberId: 'm3',
+        kind: 'lunch',
+        title: 'お弁当',
+        checked: process.env.SHOTS_SCENE === 'prep-done',
+      },
+      {
+        id: 'p3',
+        memberId: null,
+        kind: 'item',
+        title: '折りたたみ傘',
+        checked: process.env.SHOTS_SCENE === 'prep-done',
+      },
     ],
   },
   '/api/prep/wake': {
@@ -364,7 +401,8 @@ const BLANK = Buffer.from(
 
 const browser = await chromium.launch()
 const context = await browser.newContext({
-  viewport: { width: 390, height: 844 },
+  viewport: { width: Number(process.env.SHOTS_WIDTH ?? 390), height: 844 },
+  reducedMotion: process.env.SHOTS_REDUCED ? 'reduce' : 'no-preference',
   deviceScaleFactor: 2,
   locale: 'ja-JP',
   timezoneId: 'Asia/Tokyo',
@@ -384,6 +422,13 @@ await context.route('**/api/**', (route) => {
       contentType: 'image/png',
       path: path.join(process.env.SHOTS_ART, `${art[1]}.png`),
     })
+  // 家と車の絵は、代わりの架空の家
+  if (url.pathname === '/api/assets/home-image')
+    return route.fulfill({
+      status: 200,
+      contentType: 'image/svg+xml',
+      body: houseSvg(url.searchParams.get('state') === 'away' ? 'away' : 'home'),
+    })
   if (url.pathname.startsWith('/api/assets/'))
     return route.fulfill({ status: 200, contentType: 'image/png', body: BLANK })
   let body = API[url.pathname]
@@ -399,10 +444,24 @@ await context.route('**/api/**', (route) => {
     : route.fulfill({ status: 404, json: { error: { code: 'not_found', message: '見本なし' } } })
 })
 const page = await context.newPage()
+// 文字の拡大（端末の文字の大きさを上げたときの代わり）。アプリの文字の設定より強く当てる
+if (process.env.SHOTS_TEXT) {
+  const scale = Number(process.env.SHOTS_TEXT)
+  await page.addInitScript((k) => {
+    document.addEventListener('DOMContentLoaded', () => {
+      const st = document.createElement('style')
+      st.textContent = `html{font-size:${16 * k}px !important}`
+      document.head.append(st)
+    })
+  }, scale)
+}
 // SHOTS_HOUR で時刻（日本時間の時）を変えられる。演出が動くよう、時計は止めずに始まりの時刻だけ決める
-const startAt = process.env.SHOTS_HOUR
-  ? Date.UTC(2026, 11, 19, Number(process.env.SHOTS_HOUR) - 9, 0)
-  : NOW
+const [hh, mm] = (process.env.SHOTS_TIME ?? '').split(':').map(Number)
+const startAt = process.env.SHOTS_TIME
+  ? Date.UTC(2026, 11, 19, (hh ?? 10) - 9, mm ?? 0)
+  : process.env.SHOTS_HOUR
+    ? Date.UTC(2026, 11, 19, Number(process.env.SHOTS_HOUR) - 9, 0)
+    : NOW
 await page.clock.install({ time: new Date(startAt) })
 for (const spec of pages) {
   const [p, ...clicks] = spec.split('#')
@@ -415,8 +474,12 @@ for (const spec of pages) {
   await page.waitForTimeout(Number(process.env.SHOTS_WAIT ?? 300))
   const name =
     (p === '/' ? 'home' : p.replace(/\W+/g, '-').replace(/^-|-$/g, '')) +
-    clicks.map((c, i) => `-click${i + 1}`).join('')
-  await page.screenshot({ path: path.join(outDir, `${name}.png`), fullPage: true })
+    clicks.map((_, i) => `-click${i + 1}`).join('')
+  // SHOTS_VIEWPORT があれば、1画面ぶん（開いた瞬間に見える所）だけを撮る
+  await page.screenshot({
+    path: path.join(outDir, `${name}.png`),
+    fullPage: !process.env.SHOTS_VIEWPORT,
+  })
   console.log(`撮った：${name}.png`)
 }
 await browser.close()
