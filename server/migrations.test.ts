@@ -69,6 +69,7 @@ describe('移行', () => {
       'kondate_counters',
       'kondate_import_rows',
       'kondate_imports',
+      'kondate_item_details',
       'kondate_meal_entries',
       'kondate_ng_foods',
       'kondate_recipes',

@@ -1,0 +1,330 @@
+import { zValidator } from '@hono/zod-validator'
+import { type Context, Hono } from 'hono'
+import { z } from 'zod'
+
+import type { ShoppingOp } from '@/kondate/api/schema'
+import type { AppEnv } from '../env'
+import { nowSec } from '../lib/crypto'
+import { loadRows, syncOps } from './shopping'
+
+/*
+ * 日用品の品目（段階5の 5-1。/api/kondate/items）。
+ * 統合の決定 4-A：在庫は、こんだての「家にあるもの」（kondate_shopping_items の list='home'）を家族の唯一の物にし、広げる。
+ * - 品目の名前・個数・売り場は「家にあるもの」の行（端末と同期する。サーバーから変えるときも同期の仕組み〈syncOps〉で書く）
+ * - 日用品の詳細（個数か3段階か・段階・買い足す目安・保管場所・通販の URL）は kondate_item_details（同期しない。通信が要る）
+ * - 一覧に出すのは、売り場が「日用品」の行と、詳細を持つ行
+ * - 残り少なくなったら、買い物リスト（いつでも用）に1行だけ足す（未購入の行がすでにあれば足さない）
+ * - 日用品は家族の共有の物（こんだてと同じ）。家族のだれでも見て変えられる
+ */
+export const items = new Hono<AppEnv>()
+
+type C = Context<AppEnv>
+const apiError = (c: Context, status: 400 | 404 | 409, code: string, message: string) =>
+  c.json({ error: { code, message } }, status)
+const notFound = (c: C) => apiError(c, 404, 'not_found', '見つかりません')
+const conflict = (c: C) =>
+  apiError(c, 409, 'conflict', 'ほかの人が先に変えました。読み直してから、もう一度してください')
+
+function validJson<T extends z.ZodType>(schema: T) {
+  return zValidator('json', schema, (r, c) => {
+    if (!r.success) return apiError(c, 400, 'bad_request', '送った内容が正しくありません')
+  })
+}
+
+export type ItemMode = 'count' | 'level'
+export type ItemLevel = 'enough' | 'low' | 'out'
+
+export type StockItem = {
+  id: string
+  name: string
+  /** 個数（3段階のときは使わない） */
+  quantity: number
+  unit: string
+  mode: ItemMode
+  level: ItemLevel | null
+  reorderPoint: number | null
+  location: string | null
+  shopUrl: string | null
+  /** 詳細の版。詳細がまだ無い（こんだてで足した「家にあるもの」）ときは null */
+  version: number | null
+  /** 買い物リストに未購入の行がある */
+  inList: boolean
+  /** 残り少ない（買い物リストに足す条件） */
+  low: boolean
+}
+
+type Row = {
+  id: string
+  name: string
+  quantity: number | null
+  unit: string
+  mode: ItemMode | null
+  level: ItemLevel | null
+  reorderPoint: number | null
+  location: string | null
+  shopUrl: string | null
+  version: number | null
+  inList: number
+}
+
+/** 残り少ないか（SQL の LOW_SQL と同じ決まり） */
+export function isLow(i: {
+  mode: ItemMode
+  quantity: number | null
+  level: ItemLevel | null
+  reorderPoint: number | null
+}) {
+  if (i.mode === 'level') return i.level === 'low' || i.level === 'out'
+  return i.reorderPoint !== null && (i.quantity ?? 0) <= i.reorderPoint
+}
+
+const LOW_SQL = `((d.mode = 'count' AND d.reorder_point IS NOT NULL AND COALESCE(h.quantity, 0) <= d.reorder_point)
+  OR (d.mode = 'level' AND d.level IN ('low', 'out')))`
+
+const OPEN_SQL = `SELECT 1 FROM kondate_shopping_items b
+  WHERE b.family_id = h.family_id AND b.stock_item_id = h.id AND b.list = 'buy'
+    AND b.checked = 0 AND b.deleted_at_ms IS NULL`
+
+const SELECT = `SELECT h.id, h.name, h.quantity, h.unit, d.mode, d.level, d.reorder_point AS reorderPoint,
+    d.location, d.shop_url AS shopUrl, d.version, EXISTS (${OPEN_SQL}) AS inList
+  FROM kondate_shopping_items h
+  LEFT JOIN kondate_item_details d ON d.family_id = h.family_id AND d.item_id = h.id
+  WHERE h.family_id = ? AND h.list = 'home' AND h.deleted_at_ms IS NULL
+    AND (h.section = 'household' OR d.item_id IS NOT NULL)`
+
+function toItem(r: Row): StockItem {
+  const mode = r.mode ?? 'count'
+  const item = {
+    id: r.id,
+    name: r.name,
+    quantity: r.quantity ?? 0,
+    unit: r.unit,
+    mode,
+    level: r.level,
+    reorderPoint: r.reorderPoint,
+    location: r.location,
+    shopUrl: r.shopUrl,
+    version: r.version,
+    inList: Boolean(r.inList),
+  }
+  return { ...item, low: isLow({ ...item, quantity: r.quantity }) }
+}
+
+async function loadItem(db: D1Database, familyId: string, id: string) {
+  const r = await db.prepare(`${SELECT} AND h.id = ?`).bind(familyId, id).first<Row>()
+  return r ? toItem(r) : null
+}
+
+/**
+ * 残り少ない日用品を、買い物リスト（いつでも用）に1行ずつ足す。未購入の行がすでにあれば足さない。
+ * 条件の確かめと追加を1つの文で行う（D1 は書き込みを1つずつ流すので、同時に呼ばれても2行にならない）
+ */
+export async function autoAddLow(db: D1Database, familyId: string, itemIds: string[]) {
+  if (itemIds.length === 0) return
+  const now = Date.now()
+  const seq = `(SELECT v FROM kondate_counters WHERE family_id = ? AND k = 'shop')`
+  await db.batch([
+    db
+      .prepare("INSERT OR IGNORE INTO kondate_counters (family_id, k, v) VALUES (?, 'shop', 0)")
+      .bind(familyId),
+    ...itemIds.flatMap((id) => [
+      db
+        .prepare("UPDATE kondate_counters SET v = v + 1 WHERE family_id = ? AND k = 'shop'")
+        .bind(familyId),
+      db
+        .prepare(
+          `INSERT INTO kondate_shopping_items
+             (family_id, id, list, name, quantity, unit, section, for_recipes, manual, checked,
+              checked_by_member_id, checked_at_ms, created_at_ms, check_clock_ms, fields_clock_ms,
+              deleted_at_ms, seq, stock_item_id)
+           SELECT h.family_id, ?, 'buy', h.name, 1, h.unit, h.section, '[]', 1, 0,
+                  NULL, NULL, ?, ?, ?, NULL, ${seq}, h.id
+             FROM kondate_shopping_items h
+             JOIN kondate_item_details d ON d.family_id = h.family_id AND d.item_id = h.id
+            WHERE h.family_id = ? AND h.id = ? AND h.list = 'home' AND h.deleted_at_ms IS NULL
+              AND ${LOW_SQL} AND NOT EXISTS (${OPEN_SQL})`,
+        )
+        .bind(crypto.randomUUID(), now, now, now, familyId, familyId, id),
+    ]),
+  ])
+}
+
+/** サーバーから「家にあるもの」の行を変える（端末と同じ同期の仕組みで書く） */
+function op(itemId: string, kind: ShoppingOp['kind'], payload: Record<string, unknown>) {
+  return { opId: crypto.randomUUID(), itemId, kind, payload, createdAt: Date.now() }
+}
+
+items.get('/items', async (c) => {
+  const { results } = await c.env.DB.prepare(`${SELECT} ORDER BY h.name`)
+    .bind(c.get('me').familyId)
+    .all<Row>()
+  return c.json({ items: results.map(toItem) })
+})
+
+items.get('/items/:id', async (c) => {
+  const item = await loadItem(c.env.DB, c.get('me').familyId, c.req.param('id'))
+  if (!item) return notFound(c)
+  return c.json({ item })
+})
+
+const Name = z.string().trim().min(1).max(60)
+const Count = z.number().int().min(0).max(9999)
+const Level = z.enum(['enough', 'low', 'out'])
+const Text = z.string().trim().max(60).nullable()
+const Url = z
+  .string()
+  .trim()
+  .max(500)
+  .refine((v) => v === '' || /^https?:\/\//.test(v), 'URL は http か https で始めてください')
+  .nullable()
+const empty = (v: string | null | undefined) => (v ? v : null)
+
+items.post(
+  '/items',
+  validJson(
+    z.object({
+      name: Name,
+      mode: z.enum(['count', 'level']),
+      quantity: Count.optional(),
+      level: Level.optional(),
+      reorderPoint: Count.nullable().optional(),
+      location: Text.optional(),
+      shopUrl: Url.optional(),
+    }),
+  ),
+  async (c) => {
+    const db = c.env.DB
+    const { familyId } = c.get('me')
+    const b = c.req.valid('json')
+    const id = crypto.randomUUID()
+    const now = Date.now()
+    await syncOps(db, familyId, [
+      op(id, 'add', {
+        list: 'home',
+        name: b.name,
+        quantity: b.mode === 'count' ? (b.quantity ?? 0) : null,
+        unit: '個',
+        section: 'household',
+        manual: true,
+        createdAt: now,
+      }),
+    ])
+    await db
+      .prepare(
+        `INSERT INTO kondate_item_details
+           (family_id, item_id, mode, level, reorder_point, location, shop_url, version, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+      )
+      .bind(
+        familyId,
+        id,
+        b.mode,
+        b.mode === 'level' ? (b.level ?? 'enough') : null,
+        b.mode === 'count' ? (b.reorderPoint ?? null) : null,
+        empty(b.location),
+        empty(b.shopUrl),
+        nowSec(),
+      )
+      .run()
+    await autoAddLow(db, familyId, [id])
+    return c.json({ item: await loadItem(db, familyId, id) }, 201)
+  },
+)
+
+/** 名前と詳細を変える。version は読んだ時の版（詳細がまだ無い品目は null） */
+items.patch(
+  '/items/:id',
+  validJson(
+    z.object({
+      version: z.number().int().nullable(),
+      name: Name.optional(),
+      mode: z.enum(['count', 'level']).optional(),
+      level: Level.optional(),
+      reorderPoint: Count.nullable().optional(),
+      location: Text.optional(),
+      shopUrl: Url.optional(),
+    }),
+  ),
+  async (c) => {
+    const db = c.env.DB
+    const { familyId } = c.get('me')
+    const id = c.req.param('id')
+    const b = c.req.valid('json')
+    const cur = await loadItem(db, familyId, id)
+    if (!cur) return notFound(c)
+    if (cur.version !== b.version) return conflict(c)
+
+    const mode = b.mode ?? cur.mode
+    const next = {
+      mode,
+      level: mode === 'level' ? (b.level ?? cur.level ?? 'enough') : null,
+      reorderPoint:
+        mode === 'count'
+          ? b.reorderPoint !== undefined
+            ? b.reorderPoint
+            : cur.reorderPoint
+          : null,
+      location: b.location !== undefined ? empty(b.location) : cur.location,
+      shopUrl: b.shopUrl !== undefined ? empty(b.shopUrl) : cur.shopUrl,
+    }
+    const vals = [next.mode, next.level, next.reorderPoint, next.location, next.shopUrl, nowSec()]
+    const res =
+      b.version === null
+        ? await db
+            .prepare(
+              `INSERT INTO kondate_item_details
+                 (mode, level, reorder_point, location, shop_url, updated_at, version, family_id, item_id)
+               VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?) ON CONFLICT (family_id, item_id) DO NOTHING`,
+            )
+            .bind(...vals, familyId, id)
+            .run()
+        : await db
+            .prepare(
+              `UPDATE kondate_item_details
+                  SET mode = ?, level = ?, reorder_point = ?, location = ?, shop_url = ?, updated_at = ?,
+                      version = version + 1
+                WHERE family_id = ? AND item_id = ? AND version = ?`,
+            )
+            .bind(...vals, familyId, id, b.version)
+            .run()
+    if (!res.meta.changes) return conflict(c)
+    if (b.name !== undefined && b.name !== cur.name) {
+      await syncOps(db, familyId, [op(id, 'update', { name: b.name })])
+    }
+    // 3段階から個数に変えたときは、個数を 0 からにせず、今の個数のまま（家にあるものの数）
+    await autoAddLow(db, familyId, [id])
+    return c.json({ item: await loadItem(db, familyId, id) })
+  },
+)
+
+/** 個数を増やす・減らす（家にあるものの＋−と同じ）。0 より下にしない */
+items.post(
+  '/items/:id/count',
+  validJson(z.object({ delta: z.number().int().min(-99).max(99) })),
+  async (c) => {
+    const db = c.env.DB
+    const { familyId } = c.get('me')
+    const id = c.req.param('id')
+    const cur = await loadItem(db, familyId, id)
+    if (!cur) return notFound(c)
+    const quantity = Math.min(9999, Math.max(0, cur.quantity + c.req.valid('json').delta))
+    if (quantity !== cur.quantity) await syncOps(db, familyId, [op(id, 'update', { quantity })])
+    await autoAddLow(db, familyId, [id])
+    return c.json({ item: await loadItem(db, familyId, id) })
+  },
+)
+
+items.delete('/items/:id', async (c) => {
+  const db = c.env.DB
+  const { familyId } = c.get('me')
+  const id = c.req.param('id')
+  const rows = await loadRows(db, familyId, [id])
+  const row = rows.get(id)
+  if (row?.list !== 'home' || row.deletedAt !== null) return notFound(c)
+  await syncOps(db, familyId, [op(id, 'delete', {})])
+  await db
+    .prepare('DELETE FROM kondate_item_details WHERE family_id = ? AND item_id = ?')
+    .bind(familyId, id)
+    .run()
+  return c.json({ ok: true })
+})

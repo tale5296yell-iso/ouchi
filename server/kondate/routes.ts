@@ -10,6 +10,7 @@ import type { AppEnv } from '../env'
 import { nowSec } from '../lib/crypto'
 import { ai } from './ai'
 import { household } from './household'
+import { items } from './items'
 import { plan } from './plan'
 import { bumpVersion, loadNgFoods, loadRecipe, loadRecipes, loadSettings, withNg } from './repo'
 import { shopping } from './shopping'
@@ -59,6 +60,7 @@ kondate.use('*', requireOpen)
 kondate.route('/', plan)
 kondate.route('/', household)
 kondate.route('/', shopping)
+kondate.route('/', items)
 kondate.route('/', ai)
 
 const MAX_RECIPES = 2000
