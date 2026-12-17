@@ -3,7 +3,13 @@ import { type ReactNode, useEffect, useState } from 'react'
 
 import { TABS, type Tab } from './tabs'
 
-type Props = { tab: Tab; onNavigate: (path: string) => void; children: ReactNode }
+type Props = {
+  tab: Tab
+  onNavigate: (path: string) => void
+  children: ReactNode
+  /** タブの中の画面の見出し（明日の準備など）。無ければタブの名前（ホームは今日の日付） */
+  title?: string
+}
 
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']
 
@@ -31,9 +37,9 @@ function useNow() {
  * - 上：左に深緑の家のロゴと「おうち」、右に日付（ホームは時刻）。その下に大きな見出し（ホームは今日の日付）
  * - 下：5つのタブ。選択中は、背景の色・文字の太さ・上の短い線で示す（docs/design/README.md）
  */
-export function Layout({ tab, onNavigate, children }: Props) {
+export function Layout({ tab, onNavigate, children, title }: Props) {
   const { date, time } = jstLabels(useNow())
-  const home = tab.id === 'home'
+  const home = tab.id === 'home' && !title
   return (
     <div data-tab={tab.id} className="flex min-h-dvh flex-col">
       <header className="bg-linear-to-b from-(--tab-header) to-transparent px-5 pt-[calc(1.25rem+env(safe-area-inset-top))] pb-3">
@@ -59,7 +65,7 @@ export function Layout({ tab, onNavigate, children }: Props) {
                 {date}
               </>
             ) : (
-              tab.label
+              (title ?? tab.label)
             )}
           </h1>
         </div>

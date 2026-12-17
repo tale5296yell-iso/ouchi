@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react'
 
 import { Layout } from './app/Layout'
-import { tabFromPath } from './app/tabs'
+import { tabFromPath, titleOfPath } from './app/tabs'
 import { usePath } from './app/usePath'
 import { SignedOutScreen } from './auth/LoginScreen'
 import { useMe } from './auth/useMe'
@@ -76,13 +76,8 @@ export function App() {
   const { me } = meState
   return (
     <>
-      <Layout tab={tab} onNavigate={navigate}>
-        {tab.id === 'home' &&
-          (path === '/prep' && me.member ? (
-            <PrepPage canEdit={me.member.role !== 'child'} />
-          ) : (
-            <HomePage me={me} onNavigate={navigate} />
-          ))}
+      <Layout tab={tab} onNavigate={navigate} title={titleOfPath(path)}>
+        {tab.id === 'home' && <HomePage me={me} onNavigate={navigate} />}
         {tab.id === 'schedule' &&
           (me.member ? (
             <SchedulePage userId={me.user.id} />
@@ -105,9 +100,18 @@ export function App() {
           ) : (
             <PlaceholderPage what="こんだて" />
           ))}
-        {tab.id === 'life' && (
-          <LifePage me={me} onSignedOut={reloadMe} onChanged={reloadMe} onNavigate={navigate} />
-        )}
+        {tab.id === 'life' &&
+          (path === '/prep' && me.member ? (
+            <PrepPage canEdit={me.member.role !== 'child'} onNavigate={navigate} />
+          ) : (
+            <LifePage
+              me={me}
+              path={path}
+              onSignedOut={reloadMe}
+              onChanged={reloadMe}
+              onNavigate={navigate}
+            />
+          ))}
       </Layout>
       <UpdateBanner />
     </>

@@ -23,5 +23,18 @@ export const TABS: readonly Tab[] = [
 /** URL のパスからタブを決める。知らないパスはホーム */
 export function tabFromPath(pathname: string): Tab {
   const first = `/${pathname.split('/')[1] ?? ''}`
+  // 明日の準備は暮らしの配色で、暮らしのタブの中の画面（docs/design/README.md）
+  if (first === '/prep') return TABS.find((t) => t.id === 'life') ?? TABS[0]
   return TABS.find((t) => t.path === first) ?? TABS[0]
+}
+
+/** タブの中の画面の見出し（無ければタブの名前） */
+const TITLES: Record<string, string> = {
+  '/prep': '明日の準備',
+  '/life/garbage': 'ゴミ出し',
+  '/life/settings': '設定',
+}
+
+export function titleOfPath(pathname: string): string | undefined {
+  return TITLES[pathname.replace(/\/$/, '')]
 }

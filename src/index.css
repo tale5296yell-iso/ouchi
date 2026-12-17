@@ -240,3 +240,17 @@ body {
     animation: none;
   }
 }
+
+/* 飾りの絵（見本の details.png の3点）。文字を大きくしたときや狭い画面では、文字と競り合わないよう隠す（README） */
+.ui-art {
+  pointer-events: none;
+  filter: drop-shadow(0 4px 4px #45432c18);
+}
+html[data-text-size="17"] .ui-art {
+  display: none;
+}
+@media (max-width: 340px) {
+  .ui-art {
+    display: none;
+  }
+}

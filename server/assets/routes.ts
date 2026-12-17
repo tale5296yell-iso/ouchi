@@ -37,3 +37,28 @@ assets.get('/home-image', async (c) => {
     },
   })
 })
+
+/**
+ * 見本の飾りの絵（段階U。docs/design/assets/details.png から切り出した天気・リュック・クリップボードの3点）。
+ * 自宅の絵ではないが、資料一式を外に出さない決まり（docs/design/README.md）に合わせ、静的なファイルにせず
+ * ログインの後だけ R2（art/*.png）から返す。変わらない絵なので、本人の端末にだけ1週間控えてよい
+ */
+const ART = ['weather', 'backpack', 'clipboard'] as const
+
+assets.get('/art/:name', async (c) => {
+  const name = c.req.param('name').replace(/\.png$/, '')
+  if (!ART.includes(name as (typeof ART)[number])) {
+    return c.json({ error: { code: 'not_found', message: '見つかりません' } }, 404)
+  }
+  const obj = await c.env.PRIVATE_ASSETS?.get(`art/${name}.png`)
+  if (!obj) {
+    return c.json({ error: { code: 'not_configured', message: '絵の準備ができていません' } }, 503)
+  }
+  return new Response(obj.body, {
+    headers: {
+      'Content-Type': 'image/png',
+      'Cache-Control': 'private, max-age=604800',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  })
+})

@@ -86,7 +86,7 @@ describe('家族の画面', () => {
 
   it('暮らしのタブで、管理者は招待のリンクを作れる', async () => {
     const user = userEvent.setup()
-    window.history.replaceState(null, '', '/life')
+    window.history.replaceState(null, '', '/life/settings')
     route({
       'GET /api/me': () => Response.json({ user: USER, isAdmin: true, member: MEMBER }),
       'GET /api/family': () =>
