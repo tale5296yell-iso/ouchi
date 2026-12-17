@@ -218,6 +218,45 @@ describe('アレルギーの照合（保存のとき）', () => {
   })
 })
 
+describe('ほかの端末との同時の変更', () => {
+  it('古い画面（base）からの書き込みは、先に足された料理を消さずに 409', async () => {
+    const f = await family()
+    const a = { recipeId: null, freeText: 'カレー' }
+    const b = { recipeId: null, freeText: 'サラダ' }
+    const c = { recipeId: null, freeText: 'スープ' }
+    // 夫が空の枠にカレーを足す（base は空）
+    expect(
+      (await f.change(f.admin, [{ date: MON, slot: 'dinner', dishes: [a], base: [] }])).status,
+    ).toBe(200)
+    // 妻の古い画面（まだ空に見えている）からサラダを足す
+    const res = await f.change(f.spouse, [{ date: MON, slot: 'dinner', dishes: [b], base: [] }])
+    expect(res.status).toBe(409)
+    expect(await f.names(MON, 'dinner')).toEqual(['カレー'])
+    // 読み直した画面からなら足せる
+    expect(
+      (await f.change(f.spouse, [{ date: MON, slot: 'dinner', dishes: [a, b], base: [a] }])).status,
+    ).toBe(200)
+    expect(await f.names(MON, 'dinner')).toEqual(['カレー', 'サラダ'])
+    // 読んでから保存するまでの間に、ほかの端末が書いた場合も 409
+    const realBatch = f.env.DB.batch.bind(f.env.DB)
+    f.env.DB.batch = async (stmts) => {
+      f.db
+        .prepare(
+          `INSERT INTO kondate_meal_entries (family_id, date, slot, position, free_text, updated_at)
+           VALUES (?, '${MON}', 'dinner', 2, 'ごはん', 1)`,
+        )
+        .run(f.familyId)
+      return realBatch(stmts)
+    }
+    const late = await f.change(f.admin, [
+      { date: MON, slot: 'dinner', dishes: [a, b, c], base: [a, b] },
+    ])
+    f.env.DB.batch = realBatch
+    expect(late.status).toBe(409)
+    expect(await f.names(MON, 'dinner')).toEqual(['カレー', 'サラダ', 'ごはん'])
+  })
+})
+
 describe('家族ごとの分け方', () => {
   it('別の家族のレシピは入れられず、別の家族の献立は見えない', async () => {
     const f = await family()

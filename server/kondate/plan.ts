@@ -211,6 +211,31 @@ plan.post(
             WHERE NOT EXISTS (SELECT 1 FROM kondate_settings WHERE family_id = ? AND version = ?)`,
         )
         .bind(familyId, familyId, settings.version),
+      // 画面が読んだ枠（base）が、保存の取引の中でも同じかを確かめる（読んでから保存までの間の書き込みも拾う）
+      ...changes
+        .filter((ch) => ch.base)
+        .map((ch) =>
+          db
+            .prepare(
+              `INSERT INTO kondate_counters (family_id, k, v)
+               SELECT ?, 'meal_guard', NULL
+                WHERE COALESCE((SELECT group_concat(k, char(31)) FROM (
+                        SELECT CASE WHEN recipe_id IS NOT NULL THEN 'r:' || recipe_id
+                                    ELSE 't:' || COALESCE(free_text, '') END AS k
+                          FROM kondate_meal_entries
+                         WHERE family_id = ? AND date = ? AND slot = ? ORDER BY position)), '') != ?`,
+            )
+            .bind(
+              familyId,
+              familyId,
+              ch.date,
+              ch.slot,
+              (ch.base ?? [])
+                .filter((d) => d.recipeId || d.freeText)
+                .map(dishKey)
+                .join(String.fromCharCode(31)),
+            ),
+        ),
       ...[...touched].flatMap((k) => {
         const [date, slot] = k.split('|') as [string, MealSlot]
         const dishes = p.get(k) ?? []
@@ -240,7 +265,7 @@ plan.post(
           c,
           409,
           'conflict',
-          'ほかの端末で NG 食材やレシピが変わりました。読み直してから、もう一度入れてください',
+          'ほかの端末で献立・NG 食材・レシピが変わりました。読み直してから、もう一度入れてください',
         )
       }
       throw e
