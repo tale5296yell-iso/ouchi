@@ -175,16 +175,19 @@ async function undo(
                            AND p.after_version = kondate_item_details.version)`,
       )
       .bind(purchaseId, now, familyId, itemId, purchaseId, now),
-    // 購入の間に自動で足された同じ日用品の未購入の行は、取り消した行に統合する（未購入を1行だけ残す）
+    // 購入の間に自動で足された同じ日用品の未購入の行があれば、そちらを残し（編集内容を失わない）、
+    // 取り消した行を消す（未購入を1行だけ残す）
     db
       .prepare(
         `UPDATE kondate_shopping_items
             SET deleted_at_ms = ?, fields_clock_ms = MAX(fields_clock_ms + 1, ?), seq = ${SEQ}
-          WHERE family_id = ? AND stock_item_id = ? AND list = 'buy' AND checked = 0
-            AND deleted_at_ms IS NULL AND id != ?
-            AND EXISTS (SELECT 1 FROM kondate_purchases WHERE id = ? AND undone_at = ?)`,
+          WHERE family_id = ? AND id = ? AND checked = 0 AND deleted_at_ms IS NULL
+            AND EXISTS (SELECT 1 FROM kondate_purchases WHERE id = ? AND undone_at = ?)
+            AND EXISTS (SELECT 1 FROM kondate_shopping_items o
+                         WHERE o.family_id = ? AND o.stock_item_id = ? AND o.list = 'buy'
+                           AND o.checked = 0 AND o.deleted_at_ms IS NULL AND o.id != ?)`,
       )
-      .bind(nowMs, nowMs, familyId, itemId, shoppingId, purchaseId, now),
+      .bind(nowMs, nowMs, familyId, shoppingId, purchaseId, now, familyId, itemId, shoppingId),
   ])
 }
 
