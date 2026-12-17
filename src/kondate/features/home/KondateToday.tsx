@@ -1,7 +1,9 @@
-import { ChevronRight, ShoppingBasket } from 'lucide-react'
+import { ChevronRight, ShoppingBasket, TriangleAlert } from 'lucide-react'
 import { useNavigate } from 'react-router'
 
 import { useHome } from '@/kondate/api'
+import { AllergenBadges } from '@/kondate/components/AllergenBadge'
+import { hasAllergy } from '@/kondate/lib/allergen'
 import { today } from '@/kondate/lib/date'
 import { Card, Row, Section, SectionAction } from '@/ui/ui'
 
@@ -19,6 +21,9 @@ export function KondateToday() {
     d.recipe?.name ?? d.entry.freeText ?? ''
   const [main, ...sides] = dinner?.dishes ?? []
   const shop = home.data?.shopping
+  const allergyDishes = [...(dinner?.dishes ?? []), ...(lunch?.dishes ?? [])].filter((d) =>
+    hasAllergy(d.ngMatches),
+  )
 
   return (
     <>
@@ -54,6 +59,23 @@ export function KondateToday() {
           </>
         )}
       </button>
+      {allergyDishes.length > 0 && (
+        <div
+          role="alert"
+          className="-mt-2 flex flex-col gap-1 rounded-lg border-2 border-destructive bg-card p-3"
+        >
+          <p className="flex items-center gap-1 font-bold text-destructive text-sm">
+            <TriangleAlert aria-hidden className="size-4" />
+            アレルギーに当たる食材があります
+          </p>
+          {allergyDishes.map((d) => (
+            <div key={`${d.position}-${nameOf(d)}`} className="flex flex-col gap-1">
+              <span className="text-sm">{nameOf(d)}</span>
+              <AllergenBadges matches={d.ngMatches} />
+            </div>
+          ))}
+        </div>
+      )}
       {lunch && lunch.dishes.length > 0 && (
         <p className="-mt-2 px-1 text-ink/70 text-sm">昼：{lunch.dishes.map(nameOf).join('・')}</p>
       )}
