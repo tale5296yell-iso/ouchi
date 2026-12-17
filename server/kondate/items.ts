@@ -2,6 +2,7 @@ import { zValidator } from '@hono/zod-validator'
 import { type Context, Hono } from 'hono'
 import { z } from 'zod'
 
+import { isValidJan } from '@/items/jan'
 import type { ShoppingOp } from '@/kondate/api/schema'
 import type { AppEnv } from '../env'
 import { nowSec } from '../lib/crypto'
@@ -11,7 +12,8 @@ import { loadRows, syncOps } from './shopping'
 /*
  * 日用品の品目（段階5の 5-1。/api/kondate/items）。
  * 統合の決定 4-A：在庫は、こんだての「家にあるもの」（kondate_shopping_items の list='home'）を家族の唯一の物にし、広げる。
- * - 品目の名前・個数・売り場は「家にあるもの」の行（端末と同期する。サーバーから変えるときも同期の仕組み〈syncOps〉で書く）
+ * - 品目の名前・個数・売り場は「家にあるもの」の行（端末と同期する。サーバーから変えるときも同期の時刻と通し番号を進めて書く。
+ *   作るときは JAN の確保と1つの batch で書くため直接 INSERT、変える・消すときは同期の仕組み〈syncOps〉）
  * - 日用品の詳細（個数か3段階か・段階・買い足す目安・保管場所・通販の URL）は kondate_item_details（同期しない。通信が要る）
  * - 一覧に出すのは、売り場が「日用品」の行と、詳細を持つ行
  * - 残り少なくなったら、買い物リスト（いつでも用）に1行だけ足す（未購入の行がすでにあれば足さない）
@@ -137,31 +139,36 @@ async function loadItem(db: D1Database, familyId: string, id: string) {
  */
 export async function autoAddLow(db: D1Database, familyId: string, itemIds: string[]) {
   if (itemIds.length === 0) return
-  const now = Date.now()
-  const seq = `(SELECT v FROM kondate_counters WHERE family_id = ? AND k = 'shop')`
   await db.batch([
     db
       .prepare("INSERT OR IGNORE INTO kondate_counters (family_id, k, v) VALUES (?, 'shop', 0)")
       .bind(familyId),
-    ...itemIds.flatMap((id) => [
-      db
-        .prepare("UPDATE kondate_counters SET v = v + 1 WHERE family_id = ? AND k = 'shop'")
-        .bind(familyId),
-      db
-        .prepare(
-          `INSERT INTO kondate_shopping_items
-             (family_id, id, list, name, quantity, unit, section, for_recipes, manual, checked,
-              checked_by_member_id, checked_at_ms, created_at_ms, check_clock_ms, fields_clock_ms,
-              deleted_at_ms, seq, stock_item_id)
-           SELECT h.family_id, ?, 'buy', h.name, 1, h.unit, h.section, '[]', 1, 0,
-                  NULL, NULL, ?, ?, ?, NULL, ${seq}, h.id
-             FROM kondate_shopping_items h
-             JOIN kondate_item_details d ON d.family_id = h.family_id AND d.item_id = h.id
-            WHERE h.family_id = ? AND h.id = ? AND h.list = 'home' AND h.deleted_at_ms IS NULL
-              AND ${LOW_SQL} AND NOT EXISTS (${OPEN_SQL})`,
-        )
-        .bind(crypto.randomUUID(), now, now, now, familyId, familyId, id),
-    ]),
+    ...autoAddStatements(db, familyId, itemIds),
+  ])
+}
+
+/** 自動の追加の文（通し番号を進める文と、条件つきの追加の文）。品目の作成の batch にも入れる */
+function autoAddStatements(db: D1Database, familyId: string, itemIds: string[]) {
+  const now = Date.now()
+  const seq = `(SELECT v FROM kondate_counters WHERE family_id = ? AND k = 'shop')`
+  return itemIds.flatMap((id) => [
+    db
+      .prepare("UPDATE kondate_counters SET v = v + 1 WHERE family_id = ? AND k = 'shop'")
+      .bind(familyId),
+    db
+      .prepare(
+        `INSERT INTO kondate_shopping_items
+           (family_id, id, list, name, quantity, unit, section, for_recipes, manual, checked,
+            checked_by_member_id, checked_at_ms, created_at_ms, check_clock_ms, fields_clock_ms,
+            deleted_at_ms, seq, stock_item_id)
+         SELECT h.family_id, ?, 'buy', h.name, 1, h.unit, h.section, '[]', 1, 0,
+                NULL, NULL, ?, ?, ?, NULL, ${seq}, h.id
+           FROM kondate_shopping_items h
+           JOIN kondate_item_details d ON d.family_id = h.family_id AND d.item_id = h.id
+          WHERE h.family_id = ? AND h.id = ? AND h.list = 'home' AND h.deleted_at_ms IS NULL
+            AND ${LOW_SQL} AND NOT EXISTS (${OPEN_SQL})`,
+      )
+      .bind(crypto.randomUUID(), now, now, now, familyId, familyId, id),
   ])
 }
 
@@ -190,7 +197,91 @@ items.get('/items/:id', async (c) => {
   )
     .bind(familyId, item.id)
     .all<Purchase>()
-  return c.json({ item, purchases: results })
+  const barcodes = await c.env.DB.prepare(
+    'SELECT jan FROM kondate_item_barcodes WHERE family_id = ? AND item_id = ? ORDER BY created_at',
+  )
+    .bind(familyId, item.id)
+    .all<{ jan: string }>()
+  return c.json({ item, purchases: results, barcodes: barcodes.results.map((b) => b.jan) })
+})
+
+/*
+ * バーコード（5-3）。1つの JAN は家族の中で1つの日用品。読み取りは品目を開く・紐づけるだけで、在庫は変えない
+ */
+const Jan = z.string().refine(isValidJan, 'バーコードの数字を確かめてください')
+
+/** その JAN が紐づいている、今もある日用品 */
+async function linkedItem(db: D1Database, familyId: string, jan: string) {
+  const r = await db
+    .prepare('SELECT item_id AS itemId FROM kondate_item_barcodes WHERE family_id = ? AND jan = ?')
+    .bind(familyId, jan)
+    .first<{ itemId: string }>()
+  return r ? loadItem(db, familyId, r.itemId) : null
+}
+
+/**
+ * JAN を品目に紐づける文。確かめと書き込みを1つの文で行う（同時に別の品目へ紐づけても、先の紐づけを上書きしない）。
+ * 既存の紐づけ先が同じ品目か、消えた品目のときだけ付け替える
+ */
+function upsertBarcode(db: D1Database, familyId: string, jan: string, itemId: string) {
+  return db
+    .prepare(
+      `INSERT INTO kondate_item_barcodes (family_id, jan, item_id, created_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (family_id, jan) DO UPDATE
+         SET item_id = excluded.item_id, created_at = excluded.created_at
+       WHERE kondate_item_barcodes.item_id = excluded.item_id
+          OR NOT EXISTS (
+            SELECT 1 FROM kondate_shopping_items h
+              LEFT JOIN kondate_item_details d ON d.family_id = h.family_id AND d.item_id = h.id
+             WHERE h.family_id = kondate_item_barcodes.family_id AND h.id = kondate_item_barcodes.item_id
+               AND h.list = 'home' AND h.deleted_at_ms IS NULL
+               AND (h.section = 'household' OR d.item_id IS NOT NULL))`,
+    )
+    .bind(familyId, jan, itemId, nowSec())
+}
+
+async function barcodeTaken(c: C, familyId: string, jan: string) {
+  const other = await linkedItem(c.env.DB, familyId, jan)
+  return apiError(
+    c,
+    409,
+    'barcode_taken',
+    other
+      ? `このバーコードは「${other.name}」に紐づいています`
+      : 'このバーコードは、ほかの日用品に紐づいています',
+  )
+}
+
+/** 紐づける。ほかの今もある日用品に紐づいていれば断る（消えた品目の紐づけは付け替える） */
+async function link(c: C, familyId: string, itemId: string, jan: string) {
+  const res = await upsertBarcode(c.env.DB, familyId, jan, itemId).run()
+  return res.meta.changes === 0 ? barcodeTaken(c, familyId, jan) : null
+}
+
+items.get('/items/barcode/:jan', async (c) => {
+  const jan = c.req.param('jan')
+  if (!isValidJan(jan)) return apiError(c, 400, 'bad_request', 'バーコードの数字を確かめてください')
+  const item = await linkedItem(c.env.DB, c.get('me').familyId, jan)
+  if (!item) return apiError(c, 404, 'unknown_barcode', 'まだ登録されていない商品です')
+  return c.json({ item })
+})
+
+items.post('/items/:id/barcodes', validJson(z.object({ jan: Jan })), async (c) => {
+  const { familyId } = c.get('me')
+  const id = c.req.param('id')
+  if (!(await loadItem(c.env.DB, familyId, id))) return notFound(c)
+  const refused = await link(c, familyId, id, c.req.valid('json').jan)
+  if (refused) return refused
+  return c.json({ ok: true })
+})
+
+items.delete('/items/:id/barcodes/:jan', async (c) => {
+  await c.env.DB.prepare(
+    'DELETE FROM kondate_item_barcodes WHERE family_id = ? AND item_id = ? AND jan = ?',
+  )
+    .bind(c.get('me').familyId, c.req.param('id'), c.req.param('jan'))
+    .run()
+  return c.json({ ok: true })
 })
 
 /** 「在庫を確かめてください」を、確かめたとして消す */
@@ -226,6 +317,8 @@ items.post(
       reorderPoint: Count.nullable().optional(),
       location: Text.optional(),
       shopUrl: Url.optional(),
+      /** バーコードから作るとき（5-3） */
+      jan: Jan.optional(),
     }),
   ),
   async (c) => {
@@ -233,36 +326,70 @@ items.post(
     const { familyId } = c.get('me')
     const b = c.req.valid('json')
     const id = crypto.randomUUID()
+    // 品目（家にあるものの行と詳細）と JAN の確保を、1つの batch（1つのトランザクション）で書く。
+    // JAN があるときは、確保できたときだけ品目を作る（行の作成をその確保に条件づける）。
+    // 途中で別の要求が割り込めないので、競合に負けても品目・在庫・詳細は1つも残らない
     const now = Date.now()
-    await syncOps(db, familyId, [
-      op(id, 'add', {
-        list: 'home',
-        name: b.name,
-        quantity: b.mode === 'count' ? (b.quantity ?? 0) : null,
-        unit: '個',
-        section: 'household',
-        manual: true,
-        createdAt: now,
-      }),
+    const gate = b.jan
+      ? 'EXISTS (SELECT 1 FROM kondate_item_barcodes WHERE family_id = ? AND jan = ? AND item_id = ?)'
+      : '1 = 1'
+    const gateArgs = b.jan ? [familyId, b.jan, id] : []
+    // 家にあるものの行の INSERT の位置（0:数の行、1:JAN〈あるとき〉、次:数を進める、次:行）
+    const rowIndex = b.jan ? 3 : 2
+    const results = await db.batch([
+      db
+        .prepare("INSERT OR IGNORE INTO kondate_counters (family_id, k, v) VALUES (?, 'shop', 0)")
+        .bind(familyId),
+      ...(b.jan ? [upsertBarcode(db, familyId, b.jan, id)] : []),
+      db
+        .prepare(
+          `UPDATE kondate_counters SET v = v + 1 WHERE family_id = ? AND k = 'shop' AND ${gate}`,
+        )
+        .bind(familyId, ...gateArgs),
+      db
+        .prepare(
+          `INSERT INTO kondate_shopping_items
+             (family_id, id, list, name, quantity, unit, section, for_recipes, manual, checked,
+              checked_by_member_id, checked_at_ms, created_at_ms, check_clock_ms, fields_clock_ms,
+              deleted_at_ms, seq)
+           SELECT ?, ?, 'home', ?, ?, '個', 'household', '[]', 1, 0, NULL, NULL, ?, ?, ?, NULL,
+                  (SELECT v FROM kondate_counters WHERE family_id = ? AND k = 'shop')
+            WHERE ${gate}`,
+        )
+        .bind(
+          familyId,
+          id,
+          b.name,
+          b.mode === 'count' ? (b.quantity ?? 0) : null,
+          now,
+          now,
+          now,
+          familyId,
+          ...gateArgs,
+        ),
+      db
+        .prepare(
+          `INSERT INTO kondate_item_details
+             (family_id, item_id, mode, level, reorder_point, location, shop_url, version, updated_at)
+           SELECT ?, ?, ?, ?, ?, ?, ?, 1, ?
+            WHERE ${gate}`,
+        )
+        .bind(
+          familyId,
+          id,
+          b.mode,
+          b.mode === 'level' ? (b.level ?? 'enough') : null,
+          b.mode === 'count' ? (b.reorderPoint ?? null) : null,
+          empty(b.location),
+          empty(b.shopUrl),
+          nowSec(),
+          ...gateArgs,
+        ),
+      // 残り少なければ買い物リストにも足す（作成と同じトランザクション。作れなかったときは元の行が無いので何も足さない）
+      ...autoAddStatements(db, familyId, [id]),
     ])
-    await db
-      .prepare(
-        `INSERT INTO kondate_item_details
-           (family_id, item_id, mode, level, reorder_point, location, shop_url, version, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-      )
-      .bind(
-        familyId,
-        id,
-        b.mode,
-        b.mode === 'level' ? (b.level ?? 'enough') : null,
-        b.mode === 'count' ? (b.reorderPoint ?? null) : null,
-        empty(b.location),
-        empty(b.shopUrl),
-        nowSec(),
-      )
-      .run()
-    await autoAddLow(db, familyId, [id])
+    const created = results[rowIndex]?.meta.changes
+    if (!created) return barcodeTaken(c, familyId, b.jan ?? '')
     return c.json({ item: await loadItem(db, familyId, id) }, 201)
   },
 )

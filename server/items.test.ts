@@ -219,4 +219,142 @@ describe('日用品の品目', () => {
     )
     expect(deleted).toEqual(['k1'])
   })
+
+  it('バーコード：紐づけた JAN で品目を開け、在庫は変えない。ほかの品目の JAN は断る', async () => {
+    const f = await family()
+    const tissue = await f.create({
+      name: 'ティッシュ',
+      mode: 'count',
+      quantity: 3,
+      jan: '4901234567894',
+    })
+    const other = await f.create({ name: '洗剤', mode: 'level' })
+    const found = await f.call<{ item: StockItem }>(f.spouse, '/items/barcode/4901234567894')
+    expect(found.body.item).toMatchObject({ id: tissue.id, quantity: 3 })
+    expect((await f.call(f.spouse, '/items/barcode/4912345678904')).status).toBe(404)
+    // チェックデジットの合わない数字は断る
+    expect((await f.call(f.spouse, '/items/barcode/4901234567890')).status).toBe(400)
+    const taken = await f.call(f.admin, `/items/${other.id}/barcodes`, 'POST', {
+      jan: '4901234567894',
+    })
+    expect(taken.status).toBe(409)
+    expect(
+      (await f.call(f.admin, `/items/${other.id}/barcodes`, 'POST', { jan: '4912345678904' }))
+        .status,
+    ).toBe(200)
+    const detail = await f.call<{ barcodes: string[] }>(f.admin, `/items/${other.id}`)
+    expect(detail.body.barcodes).toEqual(['4912345678904'])
+    // 品目を消すと、その JAN はほかの品目に付け替えられる
+    await f.call(f.admin, `/items/${tissue.id}`, 'DELETE')
+    expect(
+      (await f.call(f.admin, `/items/${other.id}/barcodes`, 'POST', { jan: '4901234567894' }))
+        .status,
+    ).toBe(200)
+    // 外す
+    await f.call(f.admin, `/items/${other.id}/barcodes/4912345678904`, 'DELETE')
+    expect((await f.call(f.admin, '/items/barcode/4912345678904')).status).toBe(404)
+  })
+
+  it('バーコード：同じ JAN を別々の品目に紐づけると、後の方は 409 で先の紐づけを上書きしない', async () => {
+    const f = await family()
+    const a = await f.create({ name: '洗剤A', mode: 'level' })
+    const b = await f.create({ name: '洗剤B', mode: 'level' })
+    const [r1, r2] = await Promise.all([
+      f.call(f.admin, `/items/${a.id}/barcodes`, 'POST', { jan: '4901234567894' }),
+      f.call(f.spouse, `/items/${b.id}/barcodes`, 'POST', { jan: '4901234567894' }),
+    ])
+    expect([r1.status, r2.status].sort()).toEqual([200, 409])
+    const winner = r1.status === 200 ? a.id : b.id
+    expect(
+      (await f.call<{ item: StockItem }>(f.admin, '/items/barcode/4901234567894')).body.item.id,
+    ).toBe(winner)
+  })
+
+  it('バーコード：JAN 付きで作るとき、ほかの品目に取られていれば品目を作らずに 409', async () => {
+    const f = await family()
+    await f.create({ name: 'ティッシュ', mode: 'count', jan: '4901234567894' })
+    const r = await f.call(f.spouse, '/items', 'POST', {
+      name: '別のティッシュ',
+      mode: 'count',
+      jan: '4901234567894',
+    })
+    expect(r.status).toBe(409)
+    const list = await f.call<{ items: StockItem[] }>(f.admin, '/items')
+    expect(list.body.items.map((i) => i.name)).toEqual(['ティッシュ'])
+  })
+
+  it('バーコード：同じ JAN で2人が同時に作っても（同じミリ秒でも）、品目・詳細・在庫・買い物リストは1つだけ', async () => {
+    const f = await family()
+    const fixed = Date.now()
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(fixed)
+    try {
+      // 在庫0・目安1：作るとすぐ買い物リストに足される条件
+      const body = (name: string) => ({
+        name,
+        mode: 'count',
+        quantity: 0,
+        reorderPoint: 1,
+        jan: '4901234567894',
+      })
+      const [r1, r2] = await Promise.all([
+        f.call(f.admin, '/items', 'POST', body('ティッシュA')),
+        f.call(f.spouse, '/items', 'POST', body('ティッシュB')),
+      ])
+      expect([r1.status, r2.status].sort()).toEqual([201, 409])
+    } finally {
+      spy.mockRestore()
+    }
+    const live = f.db
+      .prepare(
+        "SELECT id, name FROM kondate_shopping_items WHERE list = 'home' AND deleted_at_ms IS NULL",
+      )
+      .all() as { id: string; name: string }[]
+    expect(live).toHaveLength(1)
+    const any = f.db
+      .prepare("SELECT count(*) n FROM kondate_shopping_items WHERE list = 'home'")
+      .get() as { n: number }
+    expect(any.n).toBe(1) // 負けた方は行そのものを作らない（消した印の行も残らない）
+    const details = f.db.prepare('SELECT item_id FROM kondate_item_details').all() as {
+      item_id: string
+    }[]
+    expect(details.map((d) => d.item_id)).toEqual([live[0]?.id])
+    const buy = f.db
+      .prepare(
+        "SELECT stock_item_id AS s FROM kondate_shopping_items WHERE list = 'buy' AND deleted_at_ms IS NULL",
+      )
+      .all() as { s: string }[]
+    expect(buy).toEqual([{ s: live[0]?.id }])
+    const found = await f.call<{ item: StockItem }>(f.admin, '/items/barcode/4901234567894')
+    expect(found.body.item.id).toBe(live[0]?.id)
+  })
+
+  it('作成と買い物リストへの追加は1つのトランザクション：追加に失敗したら、品目も JAN も残らない', async () => {
+    const f = await family()
+    // 買い物リストへの追加だけを失敗させる
+    f.db.exec(`CREATE TRIGGER fail_buy BEFORE INSERT ON kondate_shopping_items
+      WHEN NEW.list = 'buy' BEGIN SELECT RAISE(ABORT, 'テストの失敗'); END`)
+    const r = await f.call(f.admin, '/items', 'POST', {
+      name: '電池',
+      mode: 'count',
+      quantity: 0,
+      reorderPoint: 1,
+      jan: '4901234567894',
+    })
+    expect(r.status).toBe(500)
+    const count = (sql: string) => (f.db.prepare(sql).get() as { n: number }).n
+    expect(count("SELECT count(*) n FROM kondate_shopping_items WHERE list = 'home'")).toBe(0)
+    expect(count('SELECT count(*) n FROM kondate_item_details')).toBe(0)
+    expect(count('SELECT count(*) n FROM kondate_item_barcodes')).toBe(0)
+    // 失敗が直れば、同じ JAN でそのまま作れる
+    f.db.exec('DROP TRIGGER fail_buy')
+    const ok = await f.call(f.admin, '/items', 'POST', {
+      name: '電池',
+      mode: 'count',
+      quantity: 0,
+      reorderPoint: 1,
+      jan: '4901234567894',
+    })
+    expect(ok.status).toBe(201)
+    expect(count("SELECT count(*) n FROM kondate_shopping_items WHERE list = 'buy'")).toBe(1)
+  })
 })
