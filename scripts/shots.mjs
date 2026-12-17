@@ -333,6 +333,7 @@ const API = {
   '/api/kondate/items': { items: SAMPLE_ITEMS },
   '/api/kondate/items/i1': {
     item: SAMPLE_ITEMS[0],
+    barcodes: ['4901234567894'],
     purchases: [
       {
         id: 'p2',

@@ -93,4 +93,52 @@ describe('日用品', () => {
     expect(titleOfPath('/life/items')).toBe('日用品')
     expect(titleOfPath('/life/items/abc')).toBe('日用品')
   })
+
+  it('バーコード：数字で入れて、登録済みなら品目を開く', async () => {
+    const user = userEvent.setup()
+    route({
+      'GET /api/kondate/items': () => Response.json({ items: [base] }),
+      'GET /api/kondate/items/barcode/4901234567894': () => Response.json({ item: base }),
+    })
+    const nav = vi.fn()
+    render(<ItemsPage path="/life/items" onNavigate={nav} />)
+    await user.click(await screen.findByRole('button', { name: /バーコードで探す/ }))
+    // カメラが無い端末では、数字で入れる案内が出る
+    expect(await screen.findByText(/この端末ではカメラを使えません/)).toBeInTheDocument()
+    await user.type(screen.getByLabelText('数字で入れる'), '4901234567894')
+    await user.click(screen.getByRole('button', { name: '決める' }))
+    await vi.waitFor(() => expect(nav).toHaveBeenCalledWith('/life/items/i1'))
+  })
+
+  it('バーコード：未登録なら、新しい日用品にするか今ある日用品に紐づける（在庫は変えない）', async () => {
+    const user = userEvent.setup()
+    const calls = route({
+      'GET /api/kondate/items': () => Response.json({ items: [base] }),
+      'GET /api/kondate/items/barcode/4912345678904': () =>
+        Response.json({ error: { code: 'unknown_barcode', message: 'x' } }, { status: 404 }),
+      'POST /api/kondate/items/i1/barcodes': () => Response.json({ ok: true }),
+    })
+    const nav = vi.fn()
+    render(<ItemsPage path="/life/items" onNavigate={nav} />)
+    await user.click(await screen.findByRole('button', { name: /バーコードで探す/ }))
+    await user.type(await screen.findByLabelText('数字で入れる'), '4912345678904')
+    await user.click(screen.getByRole('button', { name: '決める' }))
+    expect(await screen.findByText('まだ登録されていない商品です')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '今ある日用品に紐づける' }))
+    await user.click(screen.getByRole('button', { name: 'ティッシュ' }))
+    await vi.waitFor(() => expect(nav).toHaveBeenCalledWith('/life/items/i1'))
+    expect(calls.find((c) => c.key.startsWith('POST'))?.body).toEqual({ jan: '4912345678904' })
+    // 在庫を変える呼び出しはしない
+    expect(calls.some((c) => c.key.includes('/count'))).toBe(false)
+  })
+
+  it('バーコード：チェックデジットの合わない数字は断る', async () => {
+    const user = userEvent.setup()
+    route({ 'GET /api/kondate/items': () => Response.json({ items: [base] }) })
+    render(<ItemsPage path="/life/items" onNavigate={vi.fn()} />)
+    await user.click(await screen.findByRole('button', { name: /バーコードで探す/ }))
+    await user.type(await screen.findByLabelText('数字で入れる'), '4901234567890')
+    await user.click(screen.getByRole('button', { name: '決める' }))
+    expect(await screen.findByText(/数字（8 桁か 13 桁）を確かめてください/)).toBeInTheDocument()
+  })
 })
