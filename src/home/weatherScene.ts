@@ -66,7 +66,7 @@ export function skyOf(scene: Scene, hour: number): string {
   // 晴れ・晴れ時々くもり：時刻の色
   if (hour >= 5 && hour < 10) return `${glow('#f3e2c6')}, linear-gradient(120deg, #f6ead8, #f3f4ea)`
   if (hour >= 16) return `${glow('#f1d2b4')}, linear-gradient(120deg, #f5dccb, #f4ecdf)`
-  return `${glow('#e0e8ce')}, linear-gradient(120deg, #dcebe2, #f1f6eb)`
+  return `${glow('#e6efd6')}, linear-gradient(170deg, #cbe6ec, #e4f1e7 72%)`
 }
 
 /** 背景が暗いか（文字の色を明るくする） */

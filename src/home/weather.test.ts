@@ -20,7 +20,7 @@ describe('天気の番号から演出へ', () => {
 
   it('背景は、晴れは時刻、雨・雪は天気の色。夜は暗い', () => {
     expect(skyOf(sceneOf(0, false), 7)).toContain('#f6ead8')
-    expect(skyOf(sceneOf(0, false), 12)).toContain('#dcebe2')
+    expect(skyOf(sceneOf(0, false), 12)).toContain('#cbe6ec')
     expect(skyOf(sceneOf(61, false), 12)).toContain('#b9c6cc')
     expect(skyOf(sceneOf(71, false), 12)).toContain('#b8c5d1')
     expect(skyOf(sceneOf(0, true), 22)).toContain('#1f2c44')

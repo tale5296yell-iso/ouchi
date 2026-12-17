@@ -13,6 +13,8 @@
  *   SHOTS_TIME=13:10    時刻（日本時間。SHOTS_HOUR より優先）
  *   SHOTS_SCENE=next-car  14:10 の連続する予約（15:30 から パパ）を足す
  *   SHOTS_SCENE=prep-done 明日の持ち物を全部チェック済みにする
+ *   SHOTS_SCENE=allergy   夕食にアレルギーの料理を入れる（主役が 1b の警告になる）
+ *   SHOTS_SCENE=midnight  日付をまたぐ予約（今日 22:00–明日 0:00）にする。SHOTS_TIME=23:10 と使う
  *   SHOTS_WIDTH=320     画面の幅
  *   SHOTS_TEXT=1.3      文字の拡大（端末の文字の大きさを上げたときの代わり）
  *   SHOTS_REDUCED=1     動きを減らす設定
@@ -209,8 +211,9 @@ const API = {
         mine: false,
         label: '車の予約あり',
         reservedBy: 'm2',
-        startAt: at(13, 30),
-        endAt: at(15, 30),
+        ...(process.env.SHOTS_SCENE === 'midnight'
+          ? { startAt: at(22), endAt: at(24) }
+          : { startAt: at(13, 30), endAt: at(15, 30) }),
       },
       ...(process.env.SHOTS_SCENE === 'next-car'
         ? [
@@ -347,7 +350,10 @@ const API = {
               rating: 'good',
               ingredients: [],
             },
-            ngMatches: [],
+            ngMatches:
+              process.env.SHOTS_SCENE === 'allergy'
+                ? [{ ngFoodId: 'n1', ngName: 'えび', severity: 'allergy', ingredientName: 'えび' }]
+                : [],
           },
           {
             position: 1,
