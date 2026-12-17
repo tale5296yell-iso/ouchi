@@ -1,4 +1,4 @@
-import { Plus } from 'lucide-react'
+import { Download, Plus } from 'lucide-react'
 import { useMemo } from 'react'
 import { Link } from 'react-router'
 
@@ -45,12 +45,20 @@ export function RecipesPage() {
 
 function ImportLink({ variant = 'default' }: { variant?: 'default' | 'outline' }) {
   return (
-    <Button asChild variant={variant}>
-      <Link to="/recipes/new">
-        <Plus aria-hidden />
-        レシピを登録
-      </Link>
-    </Button>
+    <span className="flex flex-wrap gap-2">
+      <Button asChild variant={variant}>
+        <Link to="/recipes/import">
+          <Download aria-hidden />
+          取り込む
+        </Link>
+      </Button>
+      <Button asChild variant="outline">
+        <Link to="/recipes/new">
+          <Plus aria-hidden />
+          レシピを登録
+        </Link>
+      </Button>
+    </span>
   )
 }
 

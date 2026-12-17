@@ -70,12 +70,26 @@ plan.get('/home', zValidator('query', z.object({ date: z.iso.date() })), async (
   const { date } = c.req.valid('query')
   const monday = startOfWeek(date)
   const sunday = addDays(monday, 6)
-  const [{ ngFoods, recipes }, p] = await Promise.all([context(c), loadPlan(c, monday, sunday)])
+  const [{ ngFoods, recipes }, p, shop] = await Promise.all([
+    context(c),
+    loadPlan(c, monday, sunday),
+    c.env.DB.prepare(
+      `SELECT COUNT(*) AS total, COALESCE(SUM(checked), 0) AS checked FROM kondate_shopping_items
+        WHERE family_id = ? AND list = 'buy' AND deleted_at_ms IS NULL`,
+    )
+      .bind(c.get('me').familyId)
+      .first<{ total: number; checked: number }>(),
+  ])
   const meals = SLOTS.map((slot) => {
     const { date: _d, slot: _s, ...rest } = buildSlot(p, recipes, ngFoods, date, slot)
     return { slot, ...rest }
   })
-  const body: HomeData = { date, meals, weekPlannedCount: countDishes(p, monday, sunday) }
+  const body: HomeData = {
+    date,
+    meals,
+    weekPlannedCount: countDishes(p, monday, sunday),
+    shopping: { total: shop?.total ?? 0, checked: shop?.checked ?? 0 },
+  }
   return c.json(body)
 })
 

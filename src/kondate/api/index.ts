@@ -1,8 +1,23 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { withFavorite } from '@/kondate/lib/recipeTags'
+import { wipeKondateDevice } from '@/kondate/scope'
 import { ApiError } from './client'
-import type { HomeData, MealChange, NgFood, RecipeInput, RecipeWithNg, WeekPlan } from './schema'
+import type {
+  AiUsage,
+  Budget,
+  ChatReply,
+  ChatRequest,
+  HomeData,
+  MealChange,
+  Member,
+  NgFood,
+  RecipeImage,
+  RecipeImportPreview,
+  RecipeInput,
+  RecipeWithNg,
+  WeekPlan,
+} from './schema'
 
 /*
  * こんだての画面から使う API（/api/kondate/*）。ログインはおうちの Cookie。
@@ -11,10 +26,17 @@ import type { HomeData, MealChange, NgFood, RecipeInput, RecipeWithNg, WeekPlan 
  */
 
 const TIMEOUT_MS = 15_000
+/** AI に写真を読ませる・相談するときは時間がかかる */
+const AI_TIMEOUT_MS = 90_000
 
 type ErrorBody = { error?: { code?: string; message?: string } }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  timeoutMs = TIMEOUT_MS,
+): Promise<T> {
   let res: Response
   try {
     res = await fetch(`/api/kondate${path}`, {
@@ -22,7 +44,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       credentials: 'same-origin',
       headers: body === undefined ? undefined : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     })
   } catch {
     throw new ApiError(
@@ -32,16 +54,42 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
   if (res.ok) return (await res.json()) as T
   const err = ((await res.json().catch(() => null)) as ErrorBody | null)?.error
-  if (res.status === 401) throw new ApiError(err?.message ?? 'ログインしてください', 'unauthorized')
+  if (res.status === 401 || err?.code === 'no_family') {
+    // ログインが切れた・家族から外れた：こんだての端末の控えを消す（4.8）
+    void wipeKondateDevice()
+    throw new ApiError(err?.message ?? 'ログインしてください', 'unauthorized')
+  }
   if (err?.code === 'kondate_closed') throw new ApiError(err.message ?? '', 'closed')
   throw new ApiError(err?.message ?? 'サーバーでエラーが起きました', 'server')
 }
 
+/** 画面の外（AI に頼むの会話など）から呼ぶ API */
+export const api = {
+  getWeekPlan: (weekStart: string) =>
+    request<WeekPlan>('GET', `/weeks/${encodeURIComponent(weekStart)}`),
+  sendChat: (req: ChatRequest) => request<ChatReply>('POST', '/chat', req, AI_TIMEOUT_MS),
+}
+
 export type KondateStatus = { enabled: boolean; ngConfirmed: boolean }
 export type KondateHousehold = {
+  /** 家族（おうちの members。こんだてで変えられるのは子どもの年齢だけ） */
+  members: Member[]
   ngFoods: NgFood[]
   noNgFoodsConfirmed: boolean
+  budget: Budget
+  onboarded: boolean
+  /** 設定・NG・材料の版。保存のときに送り、ほかの端末で変わっていたら 409 */
+  version: number
   memberCount: number
+}
+
+export type HouseholdSave = {
+  version: number
+  budget: Budget
+  noNgFoodsConfirmed: boolean
+  ngFoods: NgFood[]
+  ages: Record<string, number | null>
+  onboard?: boolean
 }
 
 export const queryKeys = {
@@ -95,10 +143,43 @@ export function useHousehold() {
   })
 }
 
+export function useSaveHousehold() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: HouseholdSave) => request<KondateHousehold>('PUT', '/household', body),
+    onSuccess: (saved) => {
+      qc.setQueryData(queryKeys.household, saved)
+      // NG が変わると、レシピ・献立・ホームの警告も変わる
+      qc.invalidateQueries({ queryKey: ['kondate'] })
+    },
+  })
+}
+
+export function useAiUsage() {
+  return useQuery({
+    queryKey: ['kondate', 'ai-usage'],
+    queryFn: () => request<AiUsage>('GET', '/ai/usage'),
+  })
+}
+
 export function useRecipes() {
   return useQuery({
     queryKey: queryKeys.recipes,
     queryFn: () => request<RecipeWithNg[]>('GET', '/recipes'),
+  })
+}
+
+export function useParseRecipe() {
+  return useMutation({
+    mutationFn: (text: string) =>
+      request<RecipeImportPreview>('POST', '/recipes/parse', { text }, AI_TIMEOUT_MS),
+  })
+}
+
+export function useParseRecipeImage() {
+  return useMutation({
+    mutationFn: (images: RecipeImage[]) =>
+      request<RecipeImportPreview>('POST', '/recipes/parse-image', { images }, AI_TIMEOUT_MS),
   })
 }
 

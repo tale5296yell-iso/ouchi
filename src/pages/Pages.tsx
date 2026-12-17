@@ -58,6 +58,17 @@ function AccountSection({ me, onSignedOut }: { me: Me; onSignedOut: () => void }
         disabled={busy}
         onClick={async () => {
           setBusy(true)
+          // まだ送れていない買い物の変更があれば、送るか・捨てるかを選んでもらう（kondate-merge.md の 4.8）
+          const { beforeLogout } = await import('@/kondate/logout')
+          const ok = await beforeLogout((n) =>
+            window.confirm(
+              `こんだての買い物リストに、まだ送れていない変更が${n}件あります。捨ててログアウトしますか？（「キャンセル」なら、ログアウトしません）`,
+            ),
+          ).catch(() => true)
+          if (!ok) {
+            setBusy(false)
+            return
+          }
           try {
             await logout()
           } finally {

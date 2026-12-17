@@ -16,7 +16,8 @@ export const MemberSchema = z.object({
   kind: z.enum(['adult', 'child']),
   /** 子どものときだけ。取り分けの提案に使う */
   age: z.number().int().min(0).max(17).nullable(),
-  color: MemberColorSchema,
+  /** おうちの members の色（#rrggbb） */
+  color: z.string(),
 })
 export type Member = z.infer<typeof MemberSchema>
 
@@ -150,6 +151,8 @@ export const HomeDataSchema = z.object({
   meals: z.array(TodayMealSchema),
   /** 今週（月〜日）の献立に入っている料理の数。0 なら「未設定」カードを出す */
   weekPlannedCount: z.number().int(),
+  /** 買い物リスト（いつでも用）の進み。ホームのカードに出す */
+  shopping: z.object({ total: z.number().int(), checked: z.number().int() }).optional(),
 })
 export type HomeData = z.infer<typeof HomeDataSchema>
 

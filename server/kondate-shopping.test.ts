@@ -1,0 +1,155 @@
+import type { ShoppingRow } from './kondate/shopping'
+import { api, invite, join, setup, setupFamily } from './test/login'
+
+/*
+ * 買い物の同期（K-3。docs/plans/kondate-merge.md の 4.7・4.8・4.13）
+ */
+
+async function family() {
+  const { env, db } = setup()
+  const admin = await setupFamily(env)
+  const spouse = (await join(env, await invite(env, admin))).cookie
+  const familyId = (db.prepare('SELECT id FROM families').get() as { id: string }).id
+  db.prepare(
+    `INSERT INTO kondate_settings (family_id, enabled_at, version, created_at, updated_at)
+     VALUES (?, 1, 1, 1, 1)`,
+  ).run(familyId)
+  const memberOf = (loginId: string) =>
+    (
+      db
+        .prepare('SELECT m.id FROM members m JOIN users u ON u.id = m.user_id WHERE u.login_id = ?')
+        .get(loginId) as { id: string }
+    ).id
+  const adminScope = { memberId: memberOf('iso'), familyId }
+  const spouseScope = { memberId: memberOf('hana'), familyId }
+  let n = 0
+  const op = (
+    scope: { memberId: string; familyId: string },
+    kind: string,
+    itemId: string,
+    payload: Record<string, unknown>,
+    createdAt: number,
+  ) => ({ opId: `op-${++n}`, itemId, kind, payload, createdAt, scope })
+  const push = async (cookie: string, ops: unknown[]) =>
+    (await (await api(env, cookie, '/kondate/shopping/ops', 'POST', { ops })).json()) as {
+      acceptedOpIds: string[]
+      rejectedOpIds: string[]
+      items: ShoppingRow[]
+    }
+  const pull = async (cookie: string, since = 0) =>
+    (await (await api(env, cookie, `/kondate/shopping/changes?since=${since}`)).json()) as {
+      items: ShoppingRow[]
+      cursor: number
+    }
+  return { env, db, admin, spouse, familyId, adminScope, spouseScope, op, push, pull }
+}
+
+const milk = {
+  list: 'buy',
+  name: '牛乳',
+  quantity: 1,
+  unit: '本',
+  section: 'dairy',
+  forRecipes: [],
+}
+
+describe('買い物の同期', () => {
+  it('足した品目が家族の別の人に届き、チェックした人は認証済みの本人になる', async () => {
+    const f = await family()
+    const T = 1_700_000_000_000
+    await f.push(f.admin, [f.op(f.adminScope, 'add', 's-1', milk, T)])
+    // 端末が別の人の ID を送っても、本人になる
+    const res = await f.push(f.spouse, [
+      f.op(f.spouseScope, 'check', 's-1', { checkedBy: f.adminScope.memberId }, T + 1),
+    ])
+    expect(res.items[0]?.checked).toBe(true)
+    expect(res.items[0]?.checkedBy).toBe(f.spouseScope.memberId)
+    const got = await f.pull(f.admin)
+    expect(got.items.map((i) => [i.name, i.checked])).toEqual([['牛乳', true]])
+    expect(got.cursor).toBeGreaterThan(0)
+    // 続きからなら何も来ない
+    expect((await f.pull(f.admin, got.cursor)).items).toEqual([])
+  })
+
+  it('同じミリ秒の後の時刻で、チェックと取り消しの順が守られる（秒に丸めない）', async () => {
+    const f = await family()
+    const T = 1_700_000_000_000
+    await f.push(f.admin, [
+      f.op(f.adminScope, 'add', 's-1', milk, T),
+      f.op(f.adminScope, 'check', 's-1', {}, T + 1),
+      f.op(f.adminScope, 'uncheck', 's-1', {}, T + 2),
+    ])
+    expect((await f.pull(f.admin)).items[0]?.checked).toBe(false)
+  })
+
+  it('来週用：一方が数量を2本にし、他方が古い表示からチェックの記録（add）を送っても、2本・購入済みが残る', async () => {
+    const f = await family()
+    const T = 1_700_000_000_000
+    const next = { ...milk, list: 'next' }
+    await f.push(f.admin, [f.op(f.adminScope, 'add', 'next|w|牛乳', next, T)])
+    await f.push(f.admin, [f.op(f.adminScope, 'update', 'next|w|牛乳', { quantity: 2 }, T + 10)])
+    // 古い表示（1本）のまま、チェックの記録を送る。送る順が入れ替わっても同じ
+    await f.push(f.spouse, [
+      f.op(f.spouseScope, 'add', 'next|w|牛乳', { ...next, checked: true }, T + 20),
+    ])
+    const item = (await f.pull(f.admin)).items[0]
+    expect(item?.quantity).toBe(2)
+    expect(item?.checked).toBe(true)
+  })
+
+  it('作った時の所属が違う送信待ちは、読まず書かず断る', async () => {
+    const f = await family()
+    const T = 1_700_000_000_000
+    const res = await f.push(f.admin, [
+      f.op(f.spouseScope, 'add', 's-1', milk, T),
+      f.op({ ...f.adminScope, familyId: 'f-other' }, 'add', 's-2', milk, T),
+      { opId: 'old', itemId: 's-3', kind: 'add', payload: milk, createdAt: T },
+    ])
+    expect(res.acceptedOpIds).toEqual([])
+    expect(res.rejectedOpIds).toEqual(['op-1', 'op-2', 'old'])
+    expect((await f.pull(f.admin)).items).toEqual([])
+  })
+
+  it('別の家族の品目は見えず、同じ ID でも別の家族の行は変わらない', async () => {
+    const f = await family()
+    f.db.exec(`
+      INSERT INTO families VALUES ('f2', 'よその家', 'Asia/Tokyo', 0, 0);
+      INSERT INTO kondate_shopping_items (family_id, id, list, name, unit, section, manual, checked,
+        created_at_ms, check_clock_ms, fields_clock_ms, seq)
+        VALUES ('f2', 's-1', 'buy', 'よその牛乳', '本', 'dairy', 1, 0, 1, 1, 1, 1);
+    `)
+    expect((await f.pull(f.admin)).items).toEqual([])
+    await f.push(f.admin, [f.op(f.adminScope, 'add', 's-1', milk, 1_700_000_000_000)])
+    const other = f.db
+      .prepare("SELECT name FROM kondate_shopping_items WHERE family_id = 'f2'")
+      .get()
+    expect(other).toEqual({ name: 'よその牛乳' })
+    expect((await f.pull(f.admin)).items.map((i) => i.name)).toEqual(['牛乳'])
+  })
+
+  it('読んでから書くまでの間に、ほかの書き込みが入っても、両方の変更が残る', async () => {
+    const f = await family()
+    const T = 1_700_000_000_000
+    await f.push(f.admin, [f.op(f.adminScope, 'add', 's-1', milk, T)])
+    // 夫の数量の変更を書く直前に、妻のチェックが入った、をまねる
+    const realBatch = f.env.DB.batch.bind(f.env.DB)
+    let once = true
+    f.env.DB.batch = async (stmts) => {
+      if (once) {
+        once = false
+        f.db
+          .prepare(
+            `UPDATE kondate_shopping_items SET checked = 1, check_clock_ms = ?, checked_by_member_id = ?
+              WHERE id = 's-1'`,
+          )
+          .run(T + 5, f.spouseScope.memberId)
+      }
+      return realBatch(stmts)
+    }
+    await f.push(f.admin, [f.op(f.adminScope, 'update', 's-1', { quantity: 3 }, T + 10)])
+    f.env.DB.batch = realBatch
+    const item = (await f.pull(f.admin)).items[0]
+    expect(item?.quantity).toBe(3)
+    expect(item?.checked).toBe(true)
+  })
+})

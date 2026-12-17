@@ -12,6 +12,10 @@ export type Bindings = {
   PRIVATE_ASSETS?: R2Bucket
   /** Web Push の送り手の鍵（VAPID。P-256 の JWK の文字列。秘密の値） */
   VAPID_KEY?: string
+  /** こんだての AI（Anthropic）の鍵（秘密の値。いそが入れる）。本番の公開先でだけ使う（server/kondate/ai.ts） */
+  ANTHROPIC_API_KEY?: string
+  /** こんだての AI の月の上限（円、家族ごと）。既定 1000 */
+  AI_MONTHLY_LIMIT_YEN?: string
 }
 
 /** 家族の中の本人（requireMember を通った後だけ） */
