@@ -1,6 +1,8 @@
 # AI レビューの入口（dev-kit のひな形）
 #
-# PR が「レビュー待ち」になったときに1回だけ、変更の大きさを見て、レビューを回すかを決める。
+# PR が「レビュー待ち」になったときと、その後のプッシュのたびに、PR 全体の変更の大きさを見て、レビューを回すかを決める。
+# 後からのプッシュでは、前より重いレベル（回さない → Codex → 両方）になったときだけ回す（2026-12-16。後から足した変更が
+# レビューを抜けないように）。回したレベルは PR のラベル ai-review:codex・ai-review:full に残す。
 #   文書だけ・小さい変更 → 回さない（CI だけ）
 #   ふつうの変更           → Codex だけ
 #   大きい・危ない所       → Codex と Claude
@@ -17,11 +19,12 @@ name: AI レビュー
 
 on:
   pull_request:
-    types: [opened, ready_for_review, reopened]
+    types: [opened, ready_for_review, reopened, synchronize]
 
 concurrency:
   group: ai-review-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  # 途中で止めると、ラベルだけ残ってレビューが消えるので、止めずに順に回す
+  cancel-in-progress: false
 
 jobs:
   gate:
@@ -31,7 +34,8 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      pull-requests: read
+      pull-requests: write
+      issues: write
     outputs:
       level: ${{ steps.decide.outputs.level }}
     steps:
@@ -42,12 +46,32 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          ACTION: ${{ github.event.action }}
           SMALL: ${{ vars.AI_REVIEW_SMALL_LINES || '30' }}
         run: |
           set -euo pipefail
           labels=$(gh pr view "$PR" --json labels --jq '.labels[].name')
           if grep -qx 'review:skip' <<<"$labels"; then echo "level=skip" >>"$GITHUB_OUTPUT"; echo "ラベルで skip"; exit 0; fi
-          if grep -qx 'review:full' <<<"$labels"; then echo "level=full" >>"$GITHUB_OUTPUT"; echo "ラベルで full"; exit 0; fi
+          rank() { case "$1" in full) echo 2 ;; codex) echo 1 ;; *) echo 0 ;; esac; }
+          prev=skip
+          if grep -qx 'ai-review:full' <<<"$labels"; then prev=full
+          elif grep -qx 'ai-review:codex' <<<"$labels"; then prev=codex
+          fi
+          # 決めたレベルで回すか（後からのプッシュでは、前より重いときだけ）。回すなら印のラベルを付ける
+          finish() {
+            local level=$1
+            if [ "$ACTION" = synchronize ] && [ "$(rank "$level")" -le "$(rank "$prev")" ]; then
+              echo "前に回したレベル（$prev）より重くないので、回さない（$level）"
+              level=skip
+            fi
+            if [ "$level" != skip ]; then
+              gh api "repos/$REPO/issues/$PR/labels" -f "labels[]=ai-review:$level" >/dev/null
+            fi
+            echo "level=$level" >>"$GITHUB_OUTPUT"
+            exit 0
+          }
+          if grep -qx 'review:full' <<<"$labels"; then echo "ラベルで full"; finish full; fi
 
           files=$(gh pr view "$PR" --json files --jq '.files[].path')
           lines=$(gh pr view "$PR" --json additions,deletions --jq '.additions + .deletions')
@@ -75,7 +99,7 @@ jobs:
           else level=codex
           fi
           echo "変えた行：$lines、文書だけ：$docs_only、危ない所：$risky → $level"
-          echo "level=$level" >>"$GITHUB_OUTPUT"
+          finish "$level"
 
   codex:
     name: Codex にレビューを頼む
