@@ -254,3 +254,27 @@ html[data-text-size="17"] .ui-art {
     display: none;
   }
 }
+
+/* 入力欄（予定・Todo のフォームなど）。生成りに近い白、細い枠、押すとタブの色の縁 */
+.ui-field {
+  min-height: 2.75rem;
+  width: 100%;
+  border-radius: 0.8rem;
+  border: 1px solid #e2ddd2;
+  background: #fdfcf9;
+  padding-inline: 0.75rem;
+}
+.ui-field:focus-visible {
+  outline: 2px solid var(--tab-strong);
+  outline-offset: 1px;
+  background: #fff;
+}
+textarea.ui-field {
+  padding-block: 0.5rem;
+}
+
+/* 端末の標準のチェック・丸の選択も、タブの色にそろえる */
+input[type="checkbox"]:not(.ui-check),
+input[type="radio"] {
+  accent-color: var(--tab-strong);
+}

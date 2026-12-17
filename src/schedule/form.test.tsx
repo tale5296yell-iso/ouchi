@@ -402,7 +402,9 @@ describe('車を使う', () => {
     await user.click(screen.getByRole('button', { name: '保存する' }))
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('車の予約が重なっています')
-    expect(alert).toHaveTextContent('14:30 – 16:30 はな')
+    // だれの予約と重なるかを、時間の帯で見せる
+    expect(alert).toHaveTextContent('はな14:30 – 16:30')
+    expect(alert).toHaveTextContent('この予定')
     expect(screen.getByLabelText('件名')).toHaveValue('スイミング')
     await user.click(screen.getByRole('button', { name: '車を予約せず予定だけ保存' }))
     await screen.findByRole('heading', { name: '2026年12月' })
@@ -787,5 +789,25 @@ describe('予定のタブのやること（3-3）', () => {
     await user.click(screen.getByRole('button', { name: 'もどる' }))
     await user.click(await screen.findByRole('button', { name: '12月20日（日）' }))
     expect(screen.queryByRole('region', { name: 'やること' })).not.toBeInTheDocument()
+  })
+})
+
+describe('重なりの文', () => {
+  it('重なっている時間と長さ', async () => {
+    const { overlapText } = await import('./EventForm')
+    const at = (h: number, m = 0) => S + h * 3600 + m * 60
+    const other = {
+      id: 'c',
+      mine: false,
+      label: '',
+      reservedBy: 'm2',
+      startAt: at(13, 30),
+      endAt: at(15, 30),
+    }
+    expect(overlapText([other], { startAt: at(14, 30), endAt: at(16, 30) })).toBe(
+      '14:30 – 15:30 の1時間',
+    )
+    expect(overlapText([other], { startAt: at(15), endAt: at(16) })).toBe('15:00 – 15:30 の30分')
+    expect(overlapText([other], null)).toBeNull()
   })
 })
