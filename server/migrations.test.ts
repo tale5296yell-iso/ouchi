@@ -79,11 +79,16 @@ describe('移行', () => {
       'notification_jobs',
       'notification_settings',
       'oauth_states',
+      'prep_items',
       'sessions',
       'todo_completions',
       'todo_items',
       'todos',
       'users',
+      'wake_choices',
+      'wake_settings',
+      'weather_cache',
+      'weather_settings',
     ])
   })
 

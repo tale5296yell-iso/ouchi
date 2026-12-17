@@ -3,6 +3,7 @@ export const KINDS: Record<string, { time: string | null }> = {
   event: { time: null },
   garbage_evening: { time: '20:00' },
   garbage_morning: { time: '07:00' },
+  prep_evening: { time: '21:00' },
 }
 
 export const TIME = /^([01]\d|2[0-3]):[0-5]\d$/

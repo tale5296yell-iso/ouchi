@@ -6,6 +6,7 @@ import { garbageJobStillDue } from '../garbage/notify'
 import { nowSec, randomToken } from '../lib/crypto'
 import { text } from '../lib/validate'
 import { eventJobStillDue } from '../notify/events'
+import { prepJobStillDue, prepMessage } from '../prep/notify'
 import { parseVapidKey, sendPush } from './webpush'
 
 /*
@@ -131,6 +132,7 @@ const MESSAGES: Record<string, { title: string; body: string; url: string }> = {
   event: { title: 'おうち', body: '予定の通知があります', url: '/schedule' },
   garbage_evening: { title: 'おうち', body: '明日はゴミの日です', url: '/' },
   garbage_morning: { title: 'おうち', body: '今日はゴミの日です', url: '/' },
+  prep_evening: { title: 'おうち', body: '明日の準備を確認してください', url: '/prep' },
 }
 
 /** 送り損ねてから、これより経った物は送らない（Cron が止まっていたときに、古い通知をまとめて送らない） */
@@ -147,6 +149,7 @@ async function stillDue(
   if (job.kind === 'event') return eventJobStillDue(db, job)
   if (job.kind === 'garbage_evening' || job.kind === 'garbage_morning')
     return garbageJobStillDue(db, job)
+  if (job.kind === 'prep_evening') return prepJobStillDue(db, job)
   return false
 }
 
@@ -186,7 +189,11 @@ export async function dispatchDue(
       .run()
     if (!claim.meta.changes) continue
 
-    const message = MESSAGES[job.kind]
+    const base = MESSAGES[job.kind]
+    const message =
+      base && job.kind === 'prep_evening'
+        ? { ...base, body: await prepMessage(env.DB, job.user_id, job.ref_id) }
+        : base
     const devices = await env.DB.prepare(
       'SELECT id, endpoint, p256dh, auth FROM devices WHERE user_id = ? AND disabled_at IS NULL',
     )
