@@ -93,20 +93,20 @@ describe('購入の反映', () => {
 
   it('10分以内にチェックを外すと戻し、もう一度チェックすると新しい購入で1回分だけ足す', async () => {
     const f = await family()
-    const { itemId, rowId } = await f.lowCount(0)
+    const { itemId, rowId } = await f.lowCount(1)
     const t = Date.now() - 10_000
     await f.check(f.admin, rowId, true, t)
     await f.check(f.admin, rowId, false, t + 1000)
     let r = await f.item(itemId)
-    expect(r.item).toMatchObject({ quantity: 0, inList: true })
+    expect(r.item).toMatchObject({ quantity: 1, inList: true })
     expect(r.purchases[0]?.undoneAt).not.toBeNull()
     // 取消の後に、別の端末から取消より前の古いチェックが届いても、足さない
     await f.check(f.spouse, rowId, true, t + 500)
-    expect((await f.item(itemId)).item.quantity).toBe(0)
+    expect((await f.item(itemId)).item.quantity).toBe(1)
     // 読み直した後のもう一度の完了は、新しい購入
     await f.check(f.spouse, rowId, true, t + 2000)
     r = await f.item(itemId)
-    expect(r.item.quantity).toBe(1)
+    expect(r.item.quantity).toBe(2)
     expect(r.purchases).toHaveLength(2)
     expect(f.active()).toBe(1)
   })
@@ -224,7 +224,7 @@ describe('購入の反映', () => {
     expect(f.active()).toBe(1)
   })
 
-  it('取消のときに、購入の間に自動で足された同じ日用品の行があれば、未購入を1行だけ残す', async () => {
+  it('取消のときに、購入の間に自動で足された同じ日用品の行があれば、そちらを残して未購入を1行にする（編集を失わない）', async () => {
     const f = await family()
     // 在庫0・目安1：買って1になっても目安以下なので、もう1行足される
     const { itemId, rowId } = await f.lowCount(0)
@@ -236,9 +236,10 @@ describe('購入の反映', () => {
           "SELECT id FROM kondate_shopping_items WHERE list = 'buy' AND stock_item_id = ? AND checked = 0 AND deleted_at_ms IS NULL",
         )
         .all(itemId) as { id: string }[]
-    expect(open()).toHaveLength(1)
+    const added = open()
+    expect(added).toHaveLength(1)
     await f.check(f.admin, rowId, false, t + 1000)
-    expect(open().map((r) => r.id)).toEqual([rowId])
+    expect(open().map((r) => r.id)).toEqual(added.map((r) => r.id))
     expect((await f.item(itemId)).item.quantity).toBe(0)
   })
 })
