@@ -5,6 +5,7 @@ import { z } from 'zod'
 import type { ShoppingOp } from '@/kondate/api/schema'
 import type { AppEnv } from '../env'
 import { nowSec } from '../lib/crypto'
+import { clearNeedsCheck } from './purchases'
 import { loadRows, syncOps } from './shopping'
 
 /*
@@ -51,6 +52,17 @@ export type StockItem = {
   inList: boolean
   /** 残り少ない（買い物リストに足す条件） */
   low: boolean
+  /** 購入の取消のときに在庫が変わっていた（「在庫を確かめてください」） */
+  needsCheck: boolean
+}
+
+export type Purchase = {
+  id: string
+  quantity: number
+  mode: ItemMode
+  purchasedAt: number
+  purchasedBy: string | null
+  undoneAt: number | null
 }
 
 type Row = {
@@ -65,6 +77,7 @@ type Row = {
   shopUrl: string | null
   version: number | null
   inList: number
+  needsCheck: number
 }
 
 /** 残り少ないか（SQL の LOW_SQL と同じ決まり） */
@@ -86,7 +99,9 @@ const OPEN_SQL = `SELECT 1 FROM kondate_shopping_items b
     AND b.checked = 0 AND b.deleted_at_ms IS NULL`
 
 const SELECT = `SELECT h.id, h.name, h.quantity, h.unit, d.mode, d.level, d.reorder_point AS reorderPoint,
-    d.location, d.shop_url AS shopUrl, d.version, EXISTS (${OPEN_SQL}) AS inList
+    d.location, d.shop_url AS shopUrl, d.version, EXISTS (${OPEN_SQL}) AS inList,
+    EXISTS (SELECT 1 FROM kondate_purchases p
+             WHERE p.family_id = h.family_id AND p.item_id = h.id AND p.needs_check = 1) AS needsCheck
   FROM kondate_shopping_items h
   LEFT JOIN kondate_item_details d ON d.family_id = h.family_id AND d.item_id = h.id
   WHERE h.family_id = ? AND h.list = 'home' AND h.deleted_at_ms IS NULL
@@ -106,6 +121,7 @@ function toItem(r: Row): StockItem {
     shopUrl: r.shopUrl,
     version: r.version,
     inList: Boolean(r.inList),
+    needsCheck: Boolean(r.needsCheck),
   }
   return { ...item, low: isLow({ ...item, quantity: r.quantity }) }
 }
@@ -162,9 +178,29 @@ items.get('/items', async (c) => {
 })
 
 items.get('/items/:id', async (c) => {
-  const item = await loadItem(c.env.DB, c.get('me').familyId, c.req.param('id'))
+  const { familyId } = c.get('me')
+  const item = await loadItem(c.env.DB, familyId, c.req.param('id'))
   if (!item) return notFound(c)
-  return c.json({ item })
+  // 購入の履歴（新しい順に30件。店舗・価格は持たない）
+  const { results } = await c.env.DB.prepare(
+    `SELECT p.id, p.quantity, p.mode, p.purchased_at AS purchasedAt, m.display_name AS purchasedBy,
+            p.undone_at AS undoneAt
+       FROM kondate_purchases p LEFT JOIN members m ON m.id = p.purchased_by_member_id AND m.family_id = p.family_id
+      WHERE p.family_id = ? AND p.item_id = ? ORDER BY p.purchased_at DESC LIMIT 30`,
+  )
+    .bind(familyId, item.id)
+    .all<Purchase>()
+  return c.json({ item, purchases: results })
+})
+
+/** 「在庫を確かめてください」を、確かめたとして消す */
+items.post('/items/:id/confirm', async (c) => {
+  const db = c.env.DB
+  const { familyId } = c.get('me')
+  const id = c.req.param('id')
+  if (!(await loadItem(db, familyId, id))) return notFound(c)
+  await clearNeedsCheck(db, familyId, id)
+  return c.json({ item: await loadItem(db, familyId, id) })
 })
 
 const Name = z.string().trim().min(1).max(60)
@@ -288,6 +324,7 @@ items.patch(
             .bind(...vals, familyId, id, b.version)
             .run()
     if (!res.meta.changes) return conflict(c)
+    if (b.level !== undefined) await clearNeedsCheck(db, familyId, id)
     if (b.name !== undefined && b.name !== cur.name) {
       await syncOps(db, familyId, [op(id, 'update', { name: b.name })])
     }
@@ -309,6 +346,7 @@ items.post(
     if (!cur) return notFound(c)
     const quantity = Math.min(9999, Math.max(0, cur.quantity + c.req.valid('json').delta))
     if (quantity !== cur.quantity) await syncOps(db, familyId, [op(id, 'update', { quantity })])
+    await clearNeedsCheck(db, familyId, id)
     await autoAddLow(db, familyId, [id])
     return c.json({ item: await loadItem(db, familyId, id) })
   },

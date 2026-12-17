@@ -6,6 +6,7 @@ import { SectionIdSchema, type ShoppingOp } from '@/kondate/api/schema'
 import { applyShoppingOp, type SyncedShoppingItem } from '@/kondate/lib/shoppingMerge'
 import type { AppEnv } from '../env'
 import { autoAddLow } from './items'
+import { reconcilePurchases } from './purchases'
 
 /*
  * 買い物リストの同期（K-3。旧 kondate-ui の server/routes/shopping.ts。kondate-merge.md の 4.7・4.8・4.11・4.13）。
@@ -233,12 +234,15 @@ shopping.post(
         },
       }))
     const after = await syncOps(db, me.familyId, sorted)
+    // 自動で足した日用品の行のチェックを、在庫に反映する・取り消す（5-2）
+    const touched = await reconcilePurchases(db, me.familyId, [...after.keys()])
     // 個数を減らした日用品は、残り少なければ買い物リストへ（5-1）
-    await autoAddLow(
-      db,
-      me.familyId,
-      [...after.values()].filter((r) => r.list === 'home').map((r) => r.id),
-    )
+    await autoAddLow(db, me.familyId, [
+      ...new Set([
+        ...[...after.values()].filter((r) => r.list === 'home').map((r) => r.id),
+        ...touched,
+      ]),
+    ])
     return c.json({
       acceptedOpIds: own.map((o) => o.opId),
       rejectedOpIds,

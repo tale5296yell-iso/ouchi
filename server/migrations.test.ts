@@ -72,6 +72,7 @@ describe('移行', () => {
       'kondate_item_details',
       'kondate_meal_entries',
       'kondate_ng_foods',
+      'kondate_purchases',
       'kondate_recipes',
       'kondate_settings',
       'kondate_shopping_items',

@@ -23,6 +23,7 @@ const base: StockItem = {
   version: 1,
   inList: false,
   low: false,
+  needsCheck: false,
 }
 
 describe('日用品', () => {
