@@ -209,7 +209,9 @@ kondate.patch(
     const now = nowSec()
     await db.batch([
       db
-        .prepare('UPDATE kondate_recipes SET tags = ?, updated_at = ? WHERE id = ? AND family_id = ?')
+        .prepare(
+          'UPDATE kondate_recipes SET tags = ?, updated_at = ? WHERE id = ? AND family_id = ?',
+        )
         .bind(JSON.stringify(tags), now, id, familyId),
       bumpVersion(db, familyId, now),
     ])

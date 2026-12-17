@@ -176,6 +176,32 @@ describe('レシピ', () => {
     expect(version(db, 'f2')).toBe(1)
   })
 
+  it('お気に入りはタグだけを変え、先に保存された材料を古い内容で戻さない', async () => {
+    const { env, admin, open } = await family()
+    open()
+    const saved = (await (
+      await api(env, admin, '/kondate/recipes', 'POST', egg)
+    ).json()) as RecipeWithNg
+    await api(env, admin, `/kondate/recipes/${saved.id}`, 'PUT', {
+      ...egg,
+      ingredients: [{ name: '豆腐', quantity: 1, unit: '丁', section: 'dairy' }],
+    })
+    const res = await api(env, admin, `/kondate/recipes/${saved.id}/favorite`, 'PATCH', {
+      on: true,
+    })
+    expect(res.status).toBe(200)
+    const fav = (await res.json()) as RecipeWithNg
+    expect(fav.tags).toContain('お気に入り')
+    expect(fav.ingredients.map((i) => i.name)).toEqual(['豆腐'])
+    const off = (await (
+      await api(env, admin, `/kondate/recipes/${saved.id}/favorite`, 'PATCH', { on: false })
+    ).json()) as RecipeWithNg
+    expect(off.tags).not.toContain('お気に入り')
+    expect(
+      (await api(env, admin, '/kondate/recipes/r-none/favorite', 'PATCH', { on: true })).status,
+    ).toBe(404)
+  })
+
   it('おかしな中身は 400', async () => {
     const { env, admin, open } = await family()
     open()
