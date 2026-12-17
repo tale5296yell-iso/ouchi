@@ -143,7 +143,7 @@ export function HomeHero() {
             />
           )}
         </div>
-        <div className="relative z-10 flex max-w-[56%] flex-col gap-1 self-start pb-1">
+        <div className="hero-main relative z-10 flex flex-col gap-1 self-start pb-1">
           <h1 id="home-hero-title" className={`font-semibold text-[0.875rem] ${sub}`}>
             <span className="sr-only">ホーム　</span>
             {date}
@@ -159,6 +159,7 @@ export function HomeHero() {
                 {l}
               </span>
             ))}
+            {hero.day && <span className="hero-line hero-day mt-0.5">{hero.day}</span>}
             {hero.big && (
               <span className="hero-line hero-line-big mt-0.5">
                 {hero.lead && <>{hero.lead} </>}
@@ -168,7 +169,15 @@ export function HomeHero() {
             )}
           </p>
           {hero.by && <p className={`font-semibold text-[0.875rem] ${sub}`}>{hero.by}</p>}
-          {hero.note && <p className={`font-semibold text-[0.8125rem] ${sub}`}>{hero.note}</p>}
+          {hero.note && (
+            <p className={`font-semibold text-[0.8125rem] ${sub}`}>
+              {hero.note.map((n) => (
+                <span key={n} className="inline-block">
+                  {n}
+                </span>
+              ))}
+            </p>
+          )}
         </div>
       </div>
 

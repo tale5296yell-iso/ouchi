@@ -77,7 +77,7 @@ describe('主役の選び方（pickHero）', () => {
       ...base({ car: { kind: 'ok', list: [late, after0] } }),
       now: day0 + 23 * 3600,
     })
-    expect(night.big).toBe('明日 0:00')
+    expect(night).toMatchObject({ day: '明日', big: '0:00', after: 'まで' })
     expect(night.support).toEqual({ label: '次の予約', value: '明日 0:00から　パパ' })
   })
 
@@ -98,7 +98,7 @@ describe('主役の選び方（pickHero）', () => {
       base({ car: { kind: 'error', current: undefined, lastAt: NOW * 1000 - 60_000 } }),
     )
     expect(error.lines.join('')).toBe('車の状況を確かめられません')
-    expect(error.note).toMatch(/^最後の確認/)
+    expect(error.note?.join('')).toMatch(/^最後の確認/)
     const cur = car({ startAt: NOW - 60, endAt: NOW + 600 })
     const fromCache = pickHero(base({ car: { kind: 'error', current: cur, lastAt: NOW * 1000 } }))
     expect(fromCache.kind).toBe('2')

@@ -39,6 +39,8 @@ export type HeroInput = {
 export type Hero = {
   kind: '1a' | '1b' | '2' | '3' | '6' | 'checking' | 'error'
   lines: string[]
+  /** 大きな数字の上に小さく出す日（日付をまたぐ予約の「明日」）。数字の行を短く保ち、家の絵と重ねない */
+  day?: string
   /** 大きな数字の前の短い言葉（「あと」など） */
   lead?: string
   big?: string
@@ -46,7 +48,8 @@ export type Hero = {
   /** 予約者（「予約者 ママ」「予約者 自分」） */
   by?: string
   /** 主役の下の小さな1行 */
-  note?: string
+  /** 文節のかたまり。狭い幅ではかたまりの間でだけ折る */
+  note?: string[]
   /** 補足カード（事実があるときだけ） */
   support?: { label: string; value: string }
   /** 背景の家の絵：予約中なら away */
@@ -87,7 +90,7 @@ export function pickHero(input: HeroInput): Hero {
       lines: ['車の予約が', '重なって', 'います'],
       big: String(input.conflicts),
       after: '件',
-      note: '予定のタブで、回ごとに決めてください',
+      note: ['予定のタブで、', '回ごとに', '決めてください'],
       away,
       tone: 'warn',
     }
@@ -97,7 +100,7 @@ export function pickHero(input: HeroInput): Hero {
     return {
       kind: '1b',
       lines: ['アレルギーに', '注意の料理が', 'あります'],
-      note: '今日のこんだてを確かめてください',
+      note: ['今日のこんだてを', '確かめてください'],
       away,
       tone: 'warn',
     }
@@ -121,11 +124,12 @@ export function pickHero(input: HeroInput): Hero {
     return {
       kind: '2',
       lines: ['車の予約は'],
-      big: at(current.endAt),
+      ...(jstDay(current.endAt) === jstDay(now) + 1 ? { day: '明日' } : {}),
+      big: hhmm(current.endAt),
       after: 'まで',
       by: `予約者 ${who(current)}`,
       support,
-      note: car.kind === 'ok' ? undefined : '最新の予約を確かめています',
+      note: car.kind === 'ok' ? undefined : ['最新の予約を', '確かめています'],
       away,
       tone: 'normal',
     }
@@ -137,7 +141,7 @@ export function pickHero(input: HeroInput): Hero {
     return {
       kind: 'error',
       lines: ['車の状況を', '確かめ', 'られません'],
-      note: car.lastAt ? `最後の確認 ${hhmm(Math.floor(car.lastAt / 1000))}` : undefined,
+      note: car.lastAt ? [`最後の確認 ${hhmm(Math.floor(car.lastAt / 1000))}`] : undefined,
       away,
       tone: 'normal',
     }

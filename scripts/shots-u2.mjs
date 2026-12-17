@@ -61,6 +61,31 @@ export const SCENES = [
     env: { SHOTS_TIME: '14:10', SHOTS_SCENE: 'next-car', SHOTS_WIDTH: '320', SHOTS_TEXT: '1.3' },
   },
   {
+    id: '1310-w320-text',
+    label: '13:10 幅320px・文字1.3倍',
+    env: { SHOTS_TIME: '13:10', SHOTS_WIDTH: '320', SHOTS_TEXT: '1.3' },
+  },
+  {
+    id: '1310-allergy',
+    label: '13:10 アレルギーの警告',
+    env: { SHOTS_TIME: '13:10', SHOTS_SCENE: 'allergy' },
+  },
+  {
+    id: '1310-allergy-w320-text',
+    label: '13:10 アレルギーの警告・幅320px・文字1.3倍',
+    env: { SHOTS_TIME: '13:10', SHOTS_SCENE: 'allergy', SHOTS_WIDTH: '320', SHOTS_TEXT: '1.3' },
+  },
+  {
+    id: '2310-midnight',
+    label: '23:10 日付をまたぐ予約（〜明日 0:00）',
+    env: { SHOTS_TIME: '23:10', SHOTS_SCENE: 'midnight' },
+  },
+  {
+    id: '2310-midnight-w320-text',
+    label: '23:10 日付をまたぐ予約・幅320px・文字1.3倍',
+    env: { SHOTS_TIME: '23:10', SHOTS_SCENE: 'midnight', SHOTS_WIDTH: '320', SHOTS_TEXT: '1.3' },
+  },
+  {
     id: '2010-reduced',
     label: '20:10 動きを減らす設定',
     env: { SHOTS_TIME: '20:10', SHOTS_REDUCED: '1' },

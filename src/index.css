@@ -327,9 +327,19 @@ input[type="radio"] {
   box-shadow: 0 6px 14px #385d4312;
   backdrop-filter: blur(6px);
 }
+/* 主役の文の大きさ。主役の列は、この大きさで6文字＋余白より狭くしない（幅320px・文字1.3倍でも「車の予約まで」が折れない） */
+.hero-main {
+  --hero-head: clamp(1.25rem, 5.6vw, 1.5rem);
+  max-width: max(56%, calc(6.6 * var(--hero-head)));
+}
 .hero-head {
-  font-size: clamp(1.25rem, 5.6vw, 1.5rem);
+  font-size: var(--hero-head, clamp(1.25rem, 5.6vw, 1.5rem));
   line-height: 1.38;
+}
+/* 日付をまたぐ予約の「明日」。大きな数字の上に小さく独立させる */
+.hero-day {
+  font-size: 0.8em;
+  line-height: 1.2;
 }
 /* 主役の1行。行の途中で改行しない（詰まったときだけ折る） */
 .hero-line {
