@@ -216,4 +216,21 @@ describe('ホームの「今日」', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('完了にできませんでした')
     expect(other).not.toBeChecked()
   })
+
+  it('日付をまたいで回が変わっていたら、前の回を完了にせず読み直す', async () => {
+    const user = userEvent.setup()
+    let key = 'D'
+    const calls = serve({
+      'GET /api/todos': () =>
+        Response.json({
+          todos: [todo({ id: 'c', title: '歯みがき', repeat: 'daily', occurrenceKey: key })],
+        }),
+    })
+    render(<HomeToday />)
+    const box = await screen.findByRole('checkbox', { name: /歯みがき/ })
+    key = 'D2'
+    await user.click(box)
+    expect(await screen.findByRole('alert')).toHaveTextContent('更新されていました')
+    expect(calls.some((c) => c.key.includes('/complete'))).toBe(false)
+  })
 })
