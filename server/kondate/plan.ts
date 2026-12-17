@@ -152,6 +152,23 @@ plan.post(
     const p = await loadPlan(c, dates[0] as string, dates[dates.length - 1] as string)
     const before = new Map([...p].map(([k, v]) => [k, v.map((e) => e)]))
 
+    // 画面が読んだ枠の中身（base）が保存済みと違えば、ほかの端末が先に変えている。上書きせず読み直してもらう
+    for (const ch of changes) {
+      if (!ch.base) continue
+      const current = (before.get(planKey(ch.date, ch.slot)) ?? []).map((e) =>
+        dishKey({ recipeId: e.recipeId, freeText: e.freeText }),
+      )
+      const seen = ch.base.filter((d) => d.recipeId || d.freeText).map(dishKey)
+      if (current.length !== seen.length || current.some((k, i) => k !== seen[i])) {
+        return apiError(
+          c,
+          409,
+          'conflict',
+          'ほかの端末で献立が変わりました。読み直してから、もう一度入れてください',
+        )
+      }
+    }
+
     // 新しく入る料理を照合する（移動・コピー・追加・取り消し・直接の呼び出しのすべて）
     const blocked: string[] = []
     for (const ch of changes) {

@@ -39,6 +39,7 @@ const change = (slot: PlanSlot, dishes: MealDish[]): MealChange => ({
   date: slot.date,
   slot: slot.slot,
   dishes,
+  base: dishesOf(slot),
 })
 
 function names(titles: string[]): string {

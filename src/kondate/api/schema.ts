@@ -189,6 +189,8 @@ export const MealChangeSchema = z.object({
   slot: MealSlotSchema,
   dishes: z.array(MealDishSchema).max(MAX_DISHES).optional(),
   entry: MealDishSchema.nullable().optional(),
+  /** 画面が読んだときの、その枠の料理。あれば、保存済みの中身と違うとき（ほかの端末が先に変えた）は断る（409） */
+  base: z.array(MealDishSchema).max(MAX_DISHES).optional(),
 })
 export type MealChange = z.infer<typeof MealChangeSchema>
 
