@@ -1,6 +1,7 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 
 import { ApiError, api } from '@/lib/api'
+import { ReminderSelect } from '@/notify/ReminderPicker'
 import {
   DAY,
   dateInput,
@@ -210,6 +211,21 @@ export function EventForm({
   const [version, setVersion] = useState(event?.version)
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
   const [confirmDelete, setConfirmDelete] = useState(false)
+  /** 自分への通知（予定の全体。この回だけ・この回以降の編集では出さない）。saved は保存済みの値 */
+  const withReminder = mode === 'event'
+  const [reminder, setReminder] = useState<{ saved: number | null; value: number | null } | null>(
+    event ? null : { saved: null, value: null },
+  )
+  useEffect(() => {
+    if (!event || !withReminder) return
+    let live = true
+    api<{ minutesBefore: number | null }>(`/notify/reminders/${event.id}`)
+      .then((r) => live && setReminder({ saved: r.minutesBefore, value: r.minutesBefore }))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [event, withReminder])
   const id = useId()
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }))
 
@@ -280,6 +296,13 @@ export function EventForm({
             body: { ...body, version, confirm },
           })
         : await api<{ event: DetailedEvent }>('/events', { method: 'POST', body })
+      if (reminder && reminder.value !== reminder.saved) {
+        // 通知は予定とは別に保存する。失敗しても予定の保存は取り消さない（後で選び直せる）
+        await api(`/notify/reminders/${r.event.id}`, {
+          method: 'PUT',
+          body: { minutesBefore: reminder.value },
+        }).catch(() => {})
+      }
       onSaved(r.event)
     } catch (e) {
       fail(e)
@@ -475,6 +498,14 @@ export function EventForm({
             </label>
           ))}
         </fieldset>
+      )}
+
+      {withReminder && reminder && (
+        <ReminderSelect
+          allDay={draft.allDay}
+          value={reminder.value}
+          onChange={(v) => setReminder({ ...reminder, value: v })}
+        />
       )}
 
       {!once && <CarSection draft={draft} setDraft={setDraft} />}

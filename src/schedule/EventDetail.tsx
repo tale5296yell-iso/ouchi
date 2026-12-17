@@ -1,3 +1,4 @@
+import { ReminderPicker } from '@/notify/ReminderPicker'
 import type { Todo } from '@/todo/types'
 import { dayLabel, timeLabel, ymdOf } from './date'
 import type { DetailedEvent, Member } from './types'
@@ -71,7 +72,12 @@ export function EventDetail({
           </ul>
         </section>
       )}
-      <p className="text-ink/70 text-sm">変えられるのは、登録した人だけです。</p>
+      <div className="rounded-2xl bg-white p-4 shadow-sm">
+        <ReminderPicker eventId={e.id} allDay={e.allDay} />
+      </div>
+      <p className="text-ink/70 text-sm">
+        変えられるのは、登録した人だけです（通知は自分の分だけ決められます）。
+      </p>
       <button
         type="button"
         onClick={onBack}

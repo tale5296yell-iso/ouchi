@@ -220,7 +220,70 @@ describe('予定の編集と削除', () => {
     expect(screen.queryByLabelText('件名')).not.toBeInTheDocument()
     expect(screen.getByText('はな')).toBeInTheDocument()
     expect(screen.getByText(/タオル/)).toBeInTheDocument()
-    expect(screen.getByText('変えられるのは、登録した人だけです。')).toBeInTheDocument()
+    expect(screen.getByText(/変えられるのは、登録した人だけです/)).toBeInTheDocument()
+  })
+})
+
+describe('自分への通知', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  })
+
+  it('新しい予定で選ぶと、保存の後に通知を保存する', async () => {
+    const user = userEvent.setup()
+    const calls = serve({
+      'POST /api/events': () => Response.json({ event: mine() }, { status: 201 }),
+      'PUT /api/notify/reminders/e1': () => Response.json({ minutesBefore: 15 }),
+    })
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await screen.findByText('この日の予定はありません。')
+    await user.click(screen.getByRole('button', { name: '予定を追加' }))
+    await user.type(screen.getByLabelText('件名'), '歯医者')
+    await user.selectOptions(screen.getByLabelText('自分への通知'), '15分前')
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    await screen.findByRole('heading', { name: '2026年12月' })
+    const keys = calls.map((c) => c.key)
+    expect(keys.indexOf('PUT /api/notify/reminders/e1')).toBeGreaterThan(
+      keys.indexOf('POST /api/events'),
+    )
+    expect(calls.find((c) => c.key === 'PUT /api/notify/reminders/e1')?.body).toEqual({
+      minutesBefore: 15,
+    })
+  })
+
+  it('選ばなければ、通知は保存しない。終日の予定は前の日の21時などを選べる', async () => {
+    const user = userEvent.setup()
+    const calls = serve({
+      'POST /api/events': () => Response.json({ event: mine() }, { status: 201 }),
+    })
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await screen.findByText('この日の予定はありません。')
+    await user.click(screen.getByRole('button', { name: '予定を追加' }))
+    await user.type(screen.getByLabelText('件名'), '遠足')
+    await user.click(screen.getByLabelText('終日'))
+    expect(screen.getByRole('option', { name: '前の日の21時' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    await screen.findByRole('heading', { name: '2026年12月' })
+    expect(calls.some((c) => c.key.includes('/notify/'))).toBe(false)
+  })
+
+  it('家族の予定の詳細で、自分の分を選ぶとすぐ保存する', async () => {
+    const user = userEvent.setup()
+    const calls = serve(
+      {
+        'GET /api/notify/reminders/e1': () => Response.json({ minutesBefore: null }),
+        'PUT /api/notify/reminders/e1': () => Response.json({ minutesBefore: 30 }),
+      },
+      [mine({ mine: false, version: undefined, ownerMemberId: 'm2' })],
+    )
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(await screen.findByRole('button', { name: /スイミング/ }))
+    await user.selectOptions(await screen.findByLabelText('自分への通知'), '30分前')
+    await screen.findByText('保存しました')
+    expect(calls.find((c) => c.key === 'PUT /api/notify/reminders/e1')?.body).toEqual({
+      minutesBefore: 30,
+    })
   })
 })
 
