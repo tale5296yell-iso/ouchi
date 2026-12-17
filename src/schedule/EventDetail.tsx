@@ -1,3 +1,4 @@
+import type { Todo } from '@/todo/types'
 import { dayLabel, timeLabel, ymdOf } from './date'
 import type { DetailedEvent, Member } from './types'
 
@@ -8,10 +9,13 @@ import type { DetailedEvent, Member } from './types'
 export function EventDetail({
   event: e,
   members,
+  todos = [],
   onBack,
 }: {
   event: DetailedEvent
   members: Map<string, Member>
+  /** この予定に紐づくやること（見る人に見える物だけ） */
+  todos?: Todo[]
   onBack: () => void
 }) {
   const day = ymdOf(e.startAt)
@@ -52,6 +56,21 @@ export function EventDetail({
           </div>
         )}
       </dl>
+      {todos.length > 0 && (
+        <section aria-labelledby="event-todos" className="flex flex-col gap-2">
+          <h3 id="event-todos" className="font-bold">
+            この予定のやること
+          </h3>
+          <ul className="flex flex-col gap-1 rounded-2xl bg-white p-4 shadow-sm">
+            {todos.map((t) => (
+              <li key={t.id} className={t.done ? 'text-ink/50 line-through' : ''}>
+                {t.title}
+                <span className="sr-only">{t.done ? '（完了）' : '（未完了）'}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <p className="text-ink/70 text-sm">変えられるのは、登録した人だけです。</p>
       <button
         type="button"

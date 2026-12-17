@@ -657,3 +657,67 @@ describe('繰り返しの車', () => {
     })
   })
 })
+
+describe('予定のタブのやること（3-3）', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  })
+
+  const todo = (over: Record<string, unknown>) => ({
+    id: 't1',
+    mine: true,
+    kind: 'shared',
+    ownerMemberId: 'm1',
+    assigneeMemberId: null,
+    title: '持ち物の準備',
+    memo: null,
+    priority: 1,
+    dueAt: null,
+    repeat: null,
+    showOnCalendar: false,
+    version: 1,
+    items: [],
+    done: null,
+    occurrenceKey: 'once',
+    eventId: null,
+    eventTitle: null,
+    ...over,
+  })
+
+  it('カレンダーに出す Todo は期限の日に、予定に紐づく Todo はその予定の日に出る', async () => {
+    const user = userEvent.setup()
+    serve(
+      {
+        'GET /api/todos': () =>
+          Response.json({
+            todos: [
+              todo({
+                id: 'a',
+                title: '給食費',
+                showOnCalendar: true,
+                dueAt: S + 23 * 3600 + 59 * 60,
+              }),
+              todo({ id: 'b', title: '水着を用意', eventId: 'e1', eventTitle: 'スイミング' }),
+              todo({ id: 'c', title: '出さない物', dueAt: S + 3600 }),
+            ],
+          }),
+      },
+      [mine({ mine: false, version: undefined, ownerMemberId: 'm2' })],
+    )
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    const box = await screen.findByRole('region', { name: 'やること' })
+    expect(box).toHaveTextContent('給食費')
+    expect(box).toHaveTextContent('水着を用意')
+    expect(box).not.toHaveTextContent('出さない物')
+    // 予定の詳細にも、その予定のやることが出る
+    await user.click(screen.getByRole('button', { name: /スイミング/ }))
+    expect(screen.getByRole('region', { name: 'この予定のやること' })).toHaveTextContent(
+      '水着を用意',
+    )
+    // 別の日には出ない
+    await user.click(screen.getByRole('button', { name: 'もどる' }))
+    await user.click(await screen.findByRole('button', { name: '12月20日（日）' }))
+    expect(screen.queryByRole('region', { name: 'やること' })).not.toBeInTheDocument()
+  })
+})

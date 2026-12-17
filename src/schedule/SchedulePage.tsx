@@ -1,7 +1,8 @@
-import { ChevronLeft, ChevronRight, Lock, Plus, Repeat } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Lock, Plus, Repeat } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { ApiError, api } from '@/lib/api'
+import type { Todo } from '@/todo/types'
 import { CarConflicts } from './CarConflicts'
 import { loadMonth, saveMonth } from './cache'
 import {
@@ -61,6 +62,18 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
   const [selected, setSelected] = useState<Ymd>(today)
   const [data, setData] = useState<Data>({ status: 'loading' })
   const [reload, setReload] = useState(0)
+  // やること（カレンダーに出す物と、予定に紐づく物）。読めなくても予定は出す
+  const [todos, setTodos] = useState<Todo[]>([])
+  useEffect(() => {
+    void reload
+    let alive = true
+    api<{ todos: Todo[] }>('/todos')
+      .then((r) => alive && setTodos(r.todos))
+      .catch(() => alive && setTodos([]))
+    return () => {
+      alive = false
+    }
+  }, [reload])
   const grid = monthGrid(month.y, month.m)
 
   useEffect(() => {
@@ -119,6 +132,14 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
     .filter((e) => overlapsDay(e, selected))
     .sort((a, b) => Number(b.allDay) - Number(a.allDay))
   const dayCars = (data.status === 'ok' ? data.cars : []).filter((r) => overlapsDay(r, selected))
+  const dayEventIds = new Set(dayEvents.map((e) => e.id))
+  const dayTodos = todos.filter(
+    (t) =>
+      (t.showOnCalendar &&
+        t.dueAt !== null &&
+        overlapsDay({ startAt: t.dueAt, endAt: t.dueAt + 1 }, selected)) ||
+      (t.eventId !== null && dayEventIds.has(t.eventId)),
+  )
 
   const backToMonth = (day?: Ymd) => {
     if (day) {
@@ -212,7 +233,12 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
   }
   if (view.kind === 'detail') {
     return (
-      <EventDetail event={view.event} members={members} onBack={() => setView({ kind: 'month' })} />
+      <EventDetail
+        event={view.event}
+        members={members}
+        todos={todos.filter((t) => t.eventId === view.event.id)}
+        onBack={() => setView({ kind: 'month' })}
+      />
     )
   }
 
@@ -363,6 +389,39 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
           </ul>
         )}
       </section>
+
+      {dayTodos.length > 0 && (
+        <section aria-labelledby="day-todo-title" className="flex flex-col gap-3">
+          <h2 id="day-todo-title" className="text-lg">
+            やること
+          </h2>
+          <ul className="flex flex-col gap-2">
+            {dayTodos.map((t) => (
+              <li key={t.id} className="flex items-center gap-3 rounded-2xl bg-white p-4 shadow-sm">
+                <span
+                  aria-hidden
+                  className={`grid size-6 shrink-0 place-items-center rounded-full border-2 ${
+                    t.done ? 'border-todo-strong bg-todo-strong text-white' : 'border-ink/30'
+                  }`}
+                >
+                  {t.done && <Check className="size-4" strokeWidth={3} />}
+                </span>
+                <span className="min-w-0">
+                  <span
+                    className={`line-clamp-2 break-words ${t.done ? 'text-ink/50 line-through' : ''}`}
+                  >
+                    {t.title}
+                  </span>
+                  <span className="sr-only">{t.done ? '（完了）' : '（未完了）'}</span>
+                  {t.eventTitle && dayEventIds.has(t.eventId ?? '') && (
+                    <span className="block text-ink/60 text-xs">予定：{t.eventTitle}</span>
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {data.status === 'ok' && (
         <section aria-labelledby="car-title" className="flex flex-col gap-3">

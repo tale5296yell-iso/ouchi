@@ -219,3 +219,73 @@ describe('変更・サブタスク・削除', () => {
     expect((await api(env, admin, '/todos')).headers.get('cache-control')).toBe('no-store')
   })
 })
+
+describe('予定への紐づけ（3-3）', () => {
+  const T = Date.UTC(2027, 0, 10, 5, 0) / 1000
+
+  async function event(env: TestEnv, cookie: string, visibility: string) {
+    const res = await api(env, cookie, '/events', 'POST', {
+      title: `${visibility}の歯医者`,
+      startAt: T,
+      endAt: T + 3600,
+      visibility,
+    })
+    return ((await res.json()) as { event: Json }).event
+  }
+
+  it('家族には、内容まで共有の予定への紐づけだけを返す', async () => {
+    const { env, admin, spouse } = await family()
+    for (const v of ['full', 'busy', 'private']) {
+      const ev = await event(env, admin, v)
+      await create(env, admin, { title: `準備（${v}）`, eventId: ev.id })
+    }
+    const mine = await list(env, admin)
+    expect(mine.map((t) => t.eventTitle).sort()).toEqual([
+      'busyの歯医者',
+      'fullの歯医者',
+      'privateの歯医者',
+    ])
+    const theirs = await list(env, spouse)
+    expect(theirs.map((t) => [t.title, t.eventId === null, t.eventTitle])).toEqual(
+      expect.arrayContaining([
+        ['準備（full）', false, 'fullの歯医者'],
+        ['準備（busy）', true, null],
+        ['準備（private）', true, null],
+      ]),
+    )
+    const text = JSON.stringify(theirs)
+    expect(text).not.toContain('busyの歯医者')
+    expect(text).not.toContain('privateの歯医者')
+  })
+
+  it('後から予定を非公開にすると、家族の Todo から予定をたどれなくなる', async () => {
+    const { env, admin, spouse } = await family()
+    const ev = await event(env, admin, 'full')
+    await create(env, admin, { title: '準備', eventId: ev.id })
+    expect((await list(env, spouse))[0]?.eventTitle).toBe('fullの歯医者')
+    await api(env, admin, `/events/${ev.id}`, 'PATCH', { version: 1, visibility: 'private' })
+    expect((await list(env, spouse))[0]).toMatchObject({ eventId: null, eventTitle: null })
+  })
+
+  it('見えない予定には紐づけられない。家族が編集しても、見えない紐づけは外れない', async () => {
+    const { env, admin, spouse, db } = await family()
+    const hidden = await event(env, admin, 'busy')
+    const bad = await api(env, spouse, '/todos', 'POST', {
+      kind: 'shared',
+      title: 'x',
+      eventId: hidden.id,
+    })
+    expect(bad.status).toBe(400)
+    const t = await create(env, admin, { title: '準備', eventId: hidden.id })
+    await api(env, spouse, `/todos/${t.id}`, 'PATCH', { version: 1, title: '準備（変更）' })
+    expect(db.prepare('SELECT event_id AS e FROM todos').get()).toEqual({ e: hidden.id })
+  })
+
+  it('消された予定への紐づけは、本人にも返さない', async () => {
+    const { env, admin } = await family()
+    const ev = await event(env, admin, 'full')
+    await create(env, admin, { title: '準備', eventId: ev.id })
+    await api(env, admin, `/events/${ev.id}?version=1`, 'DELETE')
+    expect((await list(env, admin))[0]).toMatchObject({ eventId: null, eventTitle: null })
+  })
+})

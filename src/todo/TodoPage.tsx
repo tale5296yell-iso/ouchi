@@ -1,4 +1,13 @@
-import { Check, History, ListChecks, Lock, Plus, Repeat as RepeatIcon, User } from 'lucide-react'
+import {
+  CalendarDays,
+  Check,
+  History,
+  ListChecks,
+  Lock,
+  Plus,
+  Repeat as RepeatIcon,
+  User,
+} from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { ApiError, api } from '@/lib/api'
@@ -262,6 +271,12 @@ function TodoRow({
             <span className="inline-flex items-center gap-0.5">
               <ListChecks aria-hidden className="size-3" />
               {sub}
+            </span>
+          )}
+          {t.eventTitle && (
+            <span className="inline-flex min-w-0 items-center gap-0.5">
+              <CalendarDays aria-hidden className="size-3 shrink-0" />
+              <span className="truncate">予定：{t.eventTitle}</span>
             </span>
           )}
           {t.done && doneBy && <span>{doneBy.displayName}が完了</span>}
