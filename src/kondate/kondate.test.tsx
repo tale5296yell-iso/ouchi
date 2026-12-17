@@ -53,7 +53,7 @@ describe('こんだてのタブ', () => {
     expect(calls.map((c) => c.key)).toEqual(['GET /api/kondate/status'])
   })
 
-  it('一覧から詳細を開くと、アレルギーの材料が目立ち、献立などは準備中', async () => {
+  it('一覧から詳細を開くと、アレルギーの材料が目立ち、買い物・AI は準備中', async () => {
     const user = userEvent.setup()
     route({
       'GET /api/kondate/status': () => Response.json({ enabled: true, ngConfirmed: false }),
@@ -70,8 +70,10 @@ describe('こんだてのタブ', () => {
     expect(screen.getAllByText(/卵/).length).toBeGreaterThan(0)
 
     const nav = screen.getByRole('navigation', { name: 'こんだての中の切り替え' })
-    await user.click(within(nav).getByRole('link', { name: '献立' }))
-    expect(await screen.findByText(/献立は、おうちに移している途中です/)).toBeInTheDocument()
+    await user.click(within(nav).getByRole('link', { name: '買い物' }))
+    expect(
+      await screen.findByText(/買い物リストは、おうちに移している途中です/),
+    ).toBeInTheDocument()
   })
 
   it('新しいレシピを登録できる（何人前は家族の人数から始まる）', async () => {
@@ -98,5 +100,37 @@ describe('こんだてのタブ', () => {
       ingredients: [{ name: '卵' }],
     })
     expect(window.location.pathname).toBe('/kondate/recipes/r-new')
+  })
+
+  it('献立の画面に今週の料理が出て、アレルギーの料理は目立つ', async () => {
+    const { startOfWeek, today, addDays } = await import('./lib/date')
+    const monday = startOfWeek(today())
+    const empty = (date: string, slot: 'lunch' | 'dinner') => ({
+      date,
+      slot,
+      dishes: [],
+      entry: null,
+      recipe: null,
+      ngMatches: [],
+    })
+    const days = Array.from({ length: 7 }, (_, i) => {
+      const date = addDays(monday, i)
+      return { date, lunch: empty(date, 'lunch'), dinner: empty(date, 'dinner') }
+    })
+    const entry = { date: today(), slot: 'dinner', position: 0, recipeId: 'r-1', freeText: null }
+    const day = days.find((d) => d.date === today())
+    if (day) {
+      day.dinner = {
+        ...day.dinner,
+        dishes: [{ position: 0, entry, recipe: oyakodon, ngMatches: oyakodon.ngMatches }],
+      } as never
+    }
+    route({
+      'GET /api/kondate/status': () => Response.json({ enabled: true, ngConfirmed: true }),
+      [`GET /api/kondate/weeks/${monday}`]: () => Response.json({ weekStart: monday, days }),
+    })
+    open('/kondate/plan')
+    render(<KondateApp />)
+    expect((await screen.findAllByText('親子丼')).length).toBeGreaterThan(0)
   })
 })

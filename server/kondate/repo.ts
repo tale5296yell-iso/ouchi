@@ -1,5 +1,5 @@
 import type { Ingredient, NgFood, Recipe, RecipeWithNg } from '@/kondate/api/schema'
-import { findNgMatches, hasAllergy } from '@/kondate/lib/allergen'
+import { findNgMatches } from '@/kondate/lib/allergen'
 
 /*
  * こんだての D1 の読み書きのうち、複数のルートで使うもの（旧 kondate-ui の server/repo.ts）。
@@ -104,17 +104,4 @@ export async function loadRecipe(db: D1Database, familyId: string, id: string) {
 /** NG の照合はサーバーで行う（守ること 6。画面だけに頼らない） */
 export function withNg(recipe: Recipe, ngFoods: NgFood[]): RecipeWithNg {
   return { ...recipe, ngMatches: findNgMatches(recipe.ingredients, ngFoods) }
-}
-
-/**
- * 献立に入れてよいか（K-2 の献立の書き込みで使う。4.7・4.12）。
- * NG が未設定・未確認なら 'ng_unconfirmed'、アレルギーに当たれば 'allergy'、よければ null。
- */
-export function mealBlockReason(
-  settings: Pick<KondateSettings, 'ngConfirmedAt'>,
-  ngFoods: NgFood[],
-  ingredients: Ingredient[],
-): 'ng_unconfirmed' | 'allergy' | null {
-  if (ngFoods.length === 0 && settings.ngConfirmedAt === null) return 'ng_unconfirmed'
-  return hasAllergy(findNgMatches(ingredients, ngFoods)) ? 'allergy' : null
 }

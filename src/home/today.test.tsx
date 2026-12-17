@@ -37,6 +37,7 @@ const todo = (over: Record<string, unknown>) => ({
 
 function serve(over: Record<string, () => Response> = {}) {
   return route({
+    'GET /api/kondate/status': () => Response.json({ enabled: false, ngConfirmed: false }),
     'GET /api/events': () =>
       Response.json({
         events: [
@@ -143,10 +144,42 @@ describe('ホームの「今日」', () => {
   it('こんだてへのリンクは別のタブで開く', async () => {
     serve()
     render(<HomeToday />)
-    const link = screen.getByRole('link', { name: /こんだてを開く/ })
+    const link = await screen.findByRole('link', { name: /こんだてを開く/ })
     expect(link).toHaveAttribute('href', KONDATE_URL)
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  })
+
+  it('こんだてを使い始めた家族には、今日の昼と夜を出し、押すとこんだてのタブへ移る', async () => {
+    const user = userEvent.setup()
+    const dish = (name: string, allergy: boolean) => ({
+      position: 0,
+      entry: { date: '2026-12-17', slot: 'dinner', position: 0, recipeId: 'r1', freeText: null },
+      recipe: { id: 'r1', name, emoji: '🍳' },
+      ngMatches: allergy
+        ? [{ ngFoodId: 'n', ngName: '卵', severity: 'allergy', ingredientName: '卵' }]
+        : [],
+    })
+    serve({
+      'GET /api/kondate/status': () => Response.json({ enabled: true, ngConfirmed: true }),
+      'GET /api/kondate/home': () =>
+        Response.json({
+          date: '2026-12-17',
+          weekPlannedCount: 1,
+          meals: [
+            { slot: 'lunch', dishes: [] },
+            { slot: 'dinner', dishes: [dish('親子丼', true)] },
+          ],
+        }),
+    })
+    const nav = vi.fn()
+    render(<HomeToday onNavigate={nav} />)
+    await user.click(await screen.findByRole('button', { name: /親子丼/ }))
+    expect(nav).toHaveBeenCalledWith('/kondate/recipes/r1')
+    expect(screen.getByLabelText('アレルギー')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /まだ決まっていません/ }))
+    expect(nav).toHaveBeenCalledWith('/kondate/plan')
+    expect(screen.queryByRole('link', { name: /こんだてを開く/ })).not.toBeInTheDocument()
   })
 
   it('予定・Todo のタブへ移れる', async () => {

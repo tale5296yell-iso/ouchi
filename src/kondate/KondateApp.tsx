@@ -6,6 +6,7 @@ import { KONDATE_URL } from '@/home/HomeToday'
 import { useKondateStatus } from '@/kondate/api'
 import { Skeleton } from '@/kondate/components/ui/skeleton'
 import { Toaster } from '@/kondate/components/ui/sonner'
+import { PlanPage } from '@/kondate/features/plan/PlanPage'
 import { RecipeDetailPage } from '@/kondate/features/recipes/RecipeDetailPage'
 import { RecipeEditPage, RecipeNewPage } from '@/kondate/features/recipes/RecipeEditPage'
 import { RecipesPage } from '@/kondate/features/recipes/RecipesPage'
@@ -15,7 +16,7 @@ import { cn } from '@/kondate/lib/utils'
  * こんだてのタブの中身（docs/plans/kondate-merge.md の 4.1・4.12）。
  * - こんだての画面は react-router で切り替える。使うのはこのタブの中だけ（基準は /kondate）
  * - 利用開始の印が無い家族には、案内と、今のこんだてのアプリへのリンクだけを出す（4.13）
- * - K-1 はレシピだけ。献立・買い物・AI は「準備中」
+ * - K-2 までにできたのはレシピと献立。買い物・AI は「準備中」
  */
 
 const SECTIONS = [
@@ -75,7 +76,7 @@ function Gate() {
         <Route path="recipes/new" element={<RecipeNewPage />} />
         <Route path="recipes/:id" element={<RecipeDetailPage />} />
         <Route path="recipes/:id/edit" element={<RecipeEditPage />} />
-        <Route path="plan" element={<Preparing what="献立" />} />
+        <Route path="plan" element={<PlanPage />} />
         <Route path="shopping" element={<Preparing what="買い物リスト" />} />
         <Route path="chat" element={<Preparing what="AI に頼む" />} />
         <Route path="*" element={<Navigate to="/recipes" replace />} />

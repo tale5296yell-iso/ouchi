@@ -1,5 +1,4 @@
 import type { RecipeInput, RecipeWithNg } from '@/kondate/api/schema'
-import { mealBlockReason } from './kondate/repo'
 import { api, invite, join, setup, setupFamily } from './test/login'
 
 /*
@@ -213,21 +212,5 @@ describe('レシピ', () => {
       (await api(env, admin, '/kondate/recipes', 'POST', { ...egg, name: 'あ'.repeat(101) }))
         .status,
     ).toBe(400)
-  })
-})
-
-describe('献立に入れてよいか（K-2 で使う判定）', () => {
-  const ing = egg.ingredients
-  it('NG が未設定で、なしの確認も無ければ断る', () => {
-    expect(mealBlockReason({ ngConfirmedAt: null }, [], ing)).toBe('ng_unconfirmed')
-  })
-  it('なしを確かめていれば通す', () => {
-    expect(mealBlockReason({ ngConfirmedAt: 1 }, [], ing)).toBeNull()
-  })
-  it('アレルギーに当たれば断り、苦手だけなら通す', () => {
-    const allergy = [{ id: 'n', name: '卵', severity: 'allergy' as const }]
-    const dislike = [{ id: 'n', name: '卵', severity: 'dislike' as const }]
-    expect(mealBlockReason({ ngConfirmedAt: null }, allergy, ing)).toBe('allergy')
-    expect(mealBlockReason({ ngConfirmedAt: null }, dislike, ing)).toBeNull()
   })
 })
