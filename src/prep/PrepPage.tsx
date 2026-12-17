@@ -30,7 +30,7 @@ type Wake = {
 }
 type Weather = { area: string | null; areaName?: string; days: DayForecast[] | null }
 
-const card = 'flex flex-col gap-2 rounded-2xl bg-white p-4 shadow-sm'
+const card = 'flex flex-col gap-2 ui-card p-4'
 const field = 'min-h-11 rounded-xl border border-ink/20 bg-white px-3'
 const button = 'min-h-11 rounded-xl border border-ink/20 px-4 font-bold disabled:opacity-50'
 
@@ -192,7 +192,7 @@ function wakeText(w: Wake): string {
 
 function Quick({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="flex min-h-20 flex-col gap-1 rounded-2xl bg-white p-3 shadow-sm">
+    <div className="flex min-h-20 flex-col gap-1 ui-card p-3">
       <h2 className="text-ink/70 text-sm">{title}</h2>
       <p className="break-words font-bold">{children}</p>
     </div>

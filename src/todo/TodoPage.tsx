@@ -150,7 +150,7 @@ export function TodoPage() {
       )}
       {data.status === 'loading' && <p className="text-ink/70">読み込んでいます…</p>}
       {data.status === 'error' && (
-        <div className="flex flex-col gap-2 rounded-2xl bg-white p-4 shadow-sm">
+        <div className="flex flex-col gap-2 ui-card p-4">
           <p role="alert">やることを読み込めませんでした。{data.message}</p>
           <button
             type="button"
@@ -212,7 +212,7 @@ function TodoRow({
   const doneBy = members.find((m) => m.id === t.done?.by)
   const sub = t.items.length ? `${t.items.filter((i) => i.done).length}/${t.items.length}` : ''
   return (
-    <div className="flex items-start gap-3 rounded-2xl bg-white p-3 shadow-sm">
+    <div className="flex items-start gap-3 ui-card p-3">
       <button
         type="button"
         onClick={onToggle}

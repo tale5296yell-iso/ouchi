@@ -50,7 +50,7 @@ export function App() {
             <KondateApp scope={meState.scope} offline />
           </Suspense>
         ) : (
-          <section className="flex flex-col gap-3 rounded-2xl bg-white p-4 shadow-sm">
+          <section className="flex flex-col gap-3 ui-card p-4">
             <p role="alert">圏外のため、ここは開けません。電波のある所で開き直してください。</p>
             <p>買い物リストは、こんだてのタブから見られます。</p>
             <button

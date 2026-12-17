@@ -3,10 +3,7 @@ export function HomePrep({ onOpen, now = Date.now() }: { onOpen: () => void; now
   const hour = new Date(now + 9 * 3600 * 1000).getUTCHours()
   if (hour < 17) return null
   return (
-    <section
-      aria-labelledby="home-prep"
-      className="flex flex-col gap-2 rounded-2xl bg-white p-4 shadow-sm"
-    >
+    <section aria-labelledby="home-prep" className="flex flex-col gap-2 ui-card p-4">
       <h2 id="home-prep" className="text-lg">
         明日の準備
       </h2>

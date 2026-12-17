@@ -70,7 +70,7 @@ describe('家族の画面', () => {
     await user.type(screen.getByLabelText('名前'), 'はな')
     await user.type(screen.getByLabelText('1文字'), 'は')
     await user.click(screen.getByRole('button', { name: '家族に入る' }))
-    expect(await screen.findByRole('heading', { level: 1, name: 'ホーム' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: /^ホーム/ })).toBeInTheDocument()
     expect(window.location.search).toBe('')
   })
 

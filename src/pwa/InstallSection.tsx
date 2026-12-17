@@ -46,7 +46,7 @@ export function InstallHintCard() {
   if (dismissed || installed || isStandalone() || !isTouchDevice()) return null
 
   return (
-    <section className="flex flex-col gap-3 rounded-2xl bg-white p-4 shadow-sm">
+    <section className="flex flex-col gap-3 ui-card p-4">
       <h2 className="text-lg">ホーム画面に追加すると、アプリのように開けます</h2>
       <GuideNow />
       <button

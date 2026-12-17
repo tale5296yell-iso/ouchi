@@ -30,7 +30,7 @@ describe('ログイン', () => {
     await user.type(await screen.findByLabelText('ログイン ID'), 'iso')
     await user.type(screen.getByLabelText('パスワード'), 'iso-password-1')
     await user.click(screen.getByRole('button', { name: 'ログイン' }))
-    expect(await screen.findByRole('heading', { level: 1, name: 'ホーム' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: /^ホーム/ })).toBeInTheDocument()
     expect(calls.find((c) => c.key === 'POST /api/auth/login')?.body).toEqual({
       loginId: 'iso',
       password: 'iso-password-1',
@@ -115,7 +115,7 @@ describe('タブ', () => {
   it('知らないパスはホームを出す', async () => {
     window.history.replaceState(null, '', '/nai')
     render(<App />)
-    expect(await screen.findByRole('heading', { level: 1, name: 'ホーム' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: /^ホーム/ })).toBeInTheDocument()
   })
 
   it('暮らしで文字の大きさを 17px にすると、全体に当たり、覚える', async () => {

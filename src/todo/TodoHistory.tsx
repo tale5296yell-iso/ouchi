@@ -80,10 +80,7 @@ export function TodoHistory({ members, onBack }: { members: Member[]; onBack: ()
       {rows && rows.length > 0 && (
         <ul className="flex flex-col gap-2">
           {rows.map((r) => (
-            <li
-              key={`${r.todoId}:${r.occurrenceKey}`}
-              className="rounded-2xl bg-white p-3 shadow-sm"
-            >
+            <li key={`${r.todoId}:${r.occurrenceKey}`} className="ui-card p-3">
               <p className="break-words font-bold">{r.title}</p>
               <p className="text-ink/70 text-sm">
                 {dayLabel(ymdOf(r.completedAt))} {hhmm(r.completedAt)} {name(r.completedBy)}

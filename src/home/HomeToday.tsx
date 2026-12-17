@@ -51,7 +51,7 @@ function Failed({ what, onRetry }: { what: string; onRetry: () => void }) {
   )
 }
 
-const card = 'flex flex-col gap-2 rounded-2xl bg-white p-4 shadow-sm'
+const card = 'flex flex-col gap-2 ui-card p-4'
 
 export function HomeToday({ onNavigate }: { onNavigate?: (path: string) => void }) {
   const now = Math.floor(Date.now() / 1000)
