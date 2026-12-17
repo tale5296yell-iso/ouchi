@@ -22,6 +22,7 @@ type Target = {
   by: string | null
   purchaseId: string | null
   purchasedAt: number | null
+  deleted: number
 }
 
 const COUNTER = (db: D1Database, familyId: string) => [
@@ -42,12 +43,13 @@ export async function reconcilePurchases(db: D1Database, familyId: string, ids: 
     const { results } = await db
       .prepare(
         `SELECT b.id, b.stock_item_id AS itemId, b.checked, b.quantity, b.checked_by_member_id AS by,
+                b.deleted_at_ms IS NOT NULL AS deleted,
                 p.id AS purchaseId, p.purchased_at AS purchasedAt
            FROM kondate_shopping_items b
            LEFT JOIN kondate_purchases p
              ON p.family_id = b.family_id AND p.shopping_item_id = b.id AND p.undone_at IS NULL
           WHERE b.family_id = ? AND b.list = 'buy' AND b.stock_item_id IS NOT NULL
-            AND b.deleted_at_ms IS NULL AND b.id IN (${part.map(() => '?').join(',')})`,
+            AND b.id IN (${part.map(() => '?').join(',')})`,
       )
       .bind(familyId, ...part)
       .all<Target>()
@@ -60,6 +62,7 @@ export async function reconcilePurchases(db: D1Database, familyId: string, ids: 
       await purchase(db, familyId, t, now)
       touched.push(t.itemId)
     } else if (
+      !t.deleted &&
       !t.checked &&
       t.purchaseId &&
       t.purchasedAt !== null &&
@@ -88,8 +91,7 @@ async function purchase(db: D1Database, familyId: string, t: Target, now: number
            JOIN kondate_item_details d ON d.family_id = h.family_id AND d.item_id = h.id
           WHERE h.family_id = ? AND h.id = ? AND h.list = 'home' AND h.deleted_at_ms IS NULL
             AND EXISTS (SELECT 1 FROM kondate_shopping_items b
-                         WHERE b.family_id = h.family_id AND b.id = ? AND b.checked = 1
-                           AND b.deleted_at_ms IS NULL)
+                         WHERE b.family_id = h.family_id AND b.id = ? AND b.checked = 1)
          ON CONFLICT DO NOTHING`,
       )
       .bind(id, t.id, qty, t.by, now, familyId, t.itemId, t.id),
@@ -173,6 +175,16 @@ async function undo(
                            AND p.after_version = kondate_item_details.version)`,
       )
       .bind(purchaseId, now, familyId, itemId, purchaseId, now),
+    // 購入の間に自動で足された同じ日用品の未購入の行は、取り消した行に統合する（未購入を1行だけ残す）
+    db
+      .prepare(
+        `UPDATE kondate_shopping_items
+            SET deleted_at_ms = ?, fields_clock_ms = MAX(fields_clock_ms + 1, ?), seq = ${SEQ}
+          WHERE family_id = ? AND stock_item_id = ? AND list = 'buy' AND checked = 0
+            AND deleted_at_ms IS NULL AND id != ?
+            AND EXISTS (SELECT 1 FROM kondate_purchases WHERE id = ? AND undone_at = ?)`,
+      )
+      .bind(nowMs, nowMs, familyId, itemId, shoppingId, purchaseId, now),
   ])
 }
 
