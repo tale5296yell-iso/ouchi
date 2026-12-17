@@ -1,0 +1,255 @@
+import { zValidator } from '@hono/zod-validator'
+import { type Context, Hono } from 'hono'
+import { z } from 'zod'
+
+import { SectionIdSchema, type ShoppingOp } from '@/kondate/api/schema'
+import { applyShoppingOp, type SyncedShoppingItem } from '@/kondate/lib/shoppingMerge'
+import type { AppEnv } from '../env'
+
+/*
+ * 買い物リストの同期（K-3。旧 kondate-ui の server/routes/shopping.ts。kondate-merge.md の 4.7・4.8・4.11・4.13）。
+ * - POST /shopping/ops：端末の送信待ちを受け取り、品目ごとに新しい方を残す。触った品目の今の行を返す
+ * - GET /shopping/changes?since=：seq（家族ごとの通し番号）が since より大きい品目（消した印も含む）
+ * おうちで足した守り：
+ * - 送信待ちには、作った時の所属（memberId・familyId）が付く。今のログインの所属と違えば、読まず書かず断る
+ *   （rejectedOpIds。端末は捨てる）。宛先の家族はサーバーが決める
+ * - チェックした人は、認証済みの本人（おうちの members の ID）。端末の値は使わない
+ * - 保存は、読んだ行の時刻を条件にした条件付きの書き込み。ほかの書き込みと競合したら読み直して当て直す
+ * - 在庫を自動で増やさない（4.11。段階5で）
+ */
+export const shopping = new Hono<AppEnv>()
+
+const apiError = (c: Context, status: 400, code: string, message: string) =>
+  c.json({ error: { code, message } }, status)
+
+const PAGE = 500
+const MAX_RETRY = 3
+
+/** 端末から届く変更1件。payload は中身を確かめてから使う */
+const OpSchema = z.object({
+  opId: z.string().min(1).max(100),
+  itemId: z.string().min(1).max(200),
+  kind: z.enum(['check', 'uncheck', 'add', 'update', 'delete']),
+  payload: z
+    .object({
+      list: z.enum(['buy', 'home', 'next']).optional(),
+      name: z.string().max(60).optional(),
+      quantity: z.number().finite().nullable().optional(),
+      unit: z.string().max(20).optional(),
+      section: SectionIdSchema.optional(),
+      forRecipes: z.array(z.string().max(100)).max(20).optional(),
+      manual: z.boolean().optional(),
+      checked: z.boolean().optional(),
+      checkedAt: z.number().nullable().optional(),
+      createdAt: z.number().optional(),
+    })
+    .passthrough(),
+  createdAt: z.number(),
+  /** 送信待ちを作った時の所属（4.13） */
+  scope: z.object({ memberId: z.string(), familyId: z.string() }).optional(),
+})
+
+type Row = {
+  id: string
+  list: SyncedShoppingItem['list']
+  name: string
+  quantity: number | null
+  unit: string
+  section: SyncedShoppingItem['section']
+  forRecipes: string
+  manual: number
+  checked: number
+  checkedBy: string | null
+  checkedAt: number | null
+  createdAt: number
+  checkClock: number
+  fieldsClock: number
+  deletedAt: number | null
+  seq: number
+}
+
+export type ShoppingRow = SyncedShoppingItem & { seq: number }
+
+const COLUMNS = `id, list, name, quantity, unit, section, for_recipes AS forRecipes, manual, checked,
+  checked_by_member_id AS checkedBy, checked_at_ms AS checkedAt, created_at_ms AS createdAt,
+  check_clock_ms AS checkClock, fields_clock_ms AS fieldsClock, deleted_at_ms AS deletedAt, seq`
+
+function toItem(r: Row): ShoppingRow {
+  let forRecipes: string[] = []
+  try {
+    const v = JSON.parse(r.forRecipes) as unknown
+    if (Array.isArray(v)) forRecipes = v.filter((x): x is string => typeof x === 'string')
+  } catch {
+    // 壊れた値は空として扱う
+  }
+  return {
+    ...r,
+    forRecipes,
+    manual: Boolean(r.manual),
+    checked: Boolean(r.checked),
+  }
+}
+
+async function loadRows(db: D1Database, familyId: string, ids: string[]) {
+  const out = new Map<string, ShoppingRow>()
+  // D1 は1文の値が100個までなので分ける
+  for (let i = 0; i < ids.length; i += 90) {
+    const part = ids.slice(i, i + 90)
+    const { results } = await db
+      .prepare(
+        `SELECT ${COLUMNS} FROM kondate_shopping_items
+          WHERE family_id = ? AND id IN (${part.map(() => '?').join(',')})`,
+      )
+      .bind(familyId, ...part)
+      .all<Row>()
+    for (const r of results) out.set(r.id, toItem(r))
+  }
+  return out
+}
+
+function values(item: SyncedShoppingItem) {
+  return [
+    item.list,
+    item.name,
+    item.quantity,
+    item.unit,
+    item.section,
+    JSON.stringify(item.forRecipes),
+    item.manual ? 1 : 0,
+    item.checked ? 1 : 0,
+    item.checkedBy,
+    item.checkedAt,
+    item.createdAt,
+    item.checkClock,
+    item.fieldsClock,
+    item.deletedAt,
+  ]
+}
+
+/** 変更を当てた結果を、読んだ行の時刻を条件にして書く。書けなかった品目の ID を返す */
+async function write(
+  db: D1Database,
+  familyId: string,
+  changed: Map<string, SyncedShoppingItem>,
+  before: Map<string, ShoppingRow>,
+): Promise<string[]> {
+  const items = [...changed.values()]
+  if (items.length === 0) return []
+  const seq = `(SELECT v FROM kondate_counters WHERE family_id = ? AND k = 'shop')`
+  const statements = [
+    db
+      .prepare("INSERT OR IGNORE INTO kondate_counters (family_id, k, v) VALUES (?, 'shop', 0)")
+      .bind(familyId),
+    ...items.flatMap((item) => {
+      const old = before.get(item.id)
+      const bump = db
+        .prepare("UPDATE kondate_counters SET v = v + 1 WHERE family_id = ? AND k = 'shop'")
+        .bind(familyId)
+      const upsert = old
+        ? db
+            .prepare(
+              `UPDATE kondate_shopping_items
+                  SET list = ?, name = ?, quantity = ?, unit = ?, section = ?, for_recipes = ?,
+                      manual = ?, checked = ?, checked_by_member_id = ?, checked_at_ms = ?,
+                      created_at_ms = ?, check_clock_ms = ?, fields_clock_ms = ?, deleted_at_ms = ?,
+                      seq = ${seq}
+                WHERE family_id = ? AND id = ? AND check_clock_ms = ? AND fields_clock_ms = ?
+                  AND deleted_at_ms IS ?`,
+            )
+            .bind(
+              ...values(item),
+              familyId,
+              familyId,
+              item.id,
+              old.checkClock,
+              old.fieldsClock,
+              old.deletedAt,
+            )
+        : db
+            .prepare(
+              `INSERT INTO kondate_shopping_items
+                 (list, name, quantity, unit, section, for_recipes, manual, checked,
+                  checked_by_member_id, checked_at_ms, created_at_ms, check_clock_ms, fields_clock_ms,
+                  deleted_at_ms, seq, family_id, id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${seq}, ?, ?)
+               ON CONFLICT (family_id, id) DO NOTHING`,
+            )
+            .bind(...values(item), familyId, familyId, item.id)
+      return [bump, upsert]
+    }),
+  ]
+  const results = await db.batch(statements)
+  // 0 番は数の行。品目ごとに [数を進める, 書く] の2文
+  return items.filter((_, i) => !results[2 + i * 2]?.meta.changes).map((item) => item.id)
+}
+
+shopping.post(
+  '/shopping/ops',
+  zValidator('json', z.object({ ops: z.array(OpSchema).max(500) }), (r, c) => {
+    if (!r.success) return apiError(c, 400, 'bad_request', '送った内容が正しくありません')
+  }),
+  async (c) => {
+    const db = c.env.DB
+    const me = c.get('me')
+    const { ops } = c.req.valid('json')
+
+    // 作った時の所属が今のログインと違う送信待ちは、読まず書かず断る（別の所属では再送しない）
+    const own = ops.filter(
+      (o) => o.scope?.memberId === me.memberId && o.scope.familyId === me.familyId,
+    )
+    const rejectedOpIds = ops.filter((o) => !own.includes(o)).map((o) => o.opId)
+
+    // チェックした人は、認証済みの本人にする（端末の値は使わない）
+    const sorted: ShoppingOp[] = [...own]
+      .sort((a, b) => a.createdAt - b.createdAt)
+      .map((o) => ({
+        ...o,
+        payload: {
+          ...o.payload,
+          checkedBy:
+            o.kind === 'check' || (o.kind === 'add' && o.payload.checked) ? me.memberId : null,
+        },
+      }))
+    const ids = [...new Set(sorted.map((o) => o.itemId))]
+
+    let pending = ids
+    for (let attempt = 0; attempt < MAX_RETRY && pending.length > 0; attempt++) {
+      const current = await loadRows(db, me.familyId, pending)
+      const now = Date.now()
+      const changed = new Map<string, SyncedShoppingItem>()
+      for (const op of sorted.filter((o) => pending.includes(o.itemId))) {
+        const prev = changed.get(op.itemId) ?? current.get(op.itemId) ?? null
+        const next = applyShoppingOp(prev, op, now)
+        if (next && next !== prev) changed.set(op.itemId, next)
+      }
+      // 競合した品目（ほかの書き込みが先に入った）だけ、読み直して当て直す
+      pending = await write(db, me.familyId, changed, current)
+    }
+
+    const after = await loadRows(db, me.familyId, ids)
+    return c.json({
+      acceptedOpIds: own.map((o) => o.opId),
+      rejectedOpIds,
+      items: [...after.values()],
+    })
+  },
+)
+
+shopping.get(
+  '/shopping/changes',
+  zValidator('query', z.object({ since: z.coerce.number().int().min(0) }), (r, c) => {
+    if (!r.success) return apiError(c, 400, 'bad_request', '送った内容が正しくありません')
+  }),
+  async (c) => {
+    const { since } = c.req.valid('query')
+    const { results } = await c.env.DB.prepare(
+      `SELECT ${COLUMNS} FROM kondate_shopping_items
+        WHERE family_id = ? AND seq > ? ORDER BY seq LIMIT ?`,
+    )
+      .bind(c.get('me').familyId, since, PAGE)
+      .all<Row>()
+    const items = results.map(toItem)
+    const cursor = items.length > 0 ? (items[items.length - 1]?.seq ?? since) : since
+    return c.json({ items, cursor, more: items.length === PAGE })
+  },
+)

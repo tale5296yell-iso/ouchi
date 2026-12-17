@@ -11,6 +11,7 @@ import { nowSec } from '../lib/crypto'
 import { household } from './household'
 import { plan } from './plan'
 import { bumpVersion, loadNgFoods, loadRecipe, loadRecipes, loadSettings, withNg } from './repo'
+import { shopping } from './shopping'
 
 /*
  * こんだての API（/api/kondate/*。docs/plans/kondate-merge.md の 4.1・4.7・4.13）。
@@ -56,6 +57,7 @@ const requireOpen = createMiddleware<AppEnv>(async (c, next) => {
 kondate.use('*', requireOpen)
 kondate.route('/', plan)
 kondate.route('/', household)
+kondate.route('/', shopping)
 
 const MAX_RECIPES = 2000
 
