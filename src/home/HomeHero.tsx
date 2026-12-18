@@ -131,7 +131,7 @@ export function HomeHero({
     <>
       <section
         aria-labelledby="home-hero-title"
-        className={`hero-sky -mx-5 -mt-1 relative isolate overflow-hidden rounded-b-[1.9rem] px-5 pt-[calc(1.1rem+env(safe-area-inset-top))] pb-5 ${
+        className={`hero-sky -mx-5 -mt-1 relative isolate overflow-hidden rounded-b-[1.9rem] px-5 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-3 ${
           night ? 'text-[#f6f2e7]' : 'text-[#193c34]'
         }`}
         style={{ background: skyOf(scene, hour) }}
@@ -170,13 +170,13 @@ export function HomeHero({
           </span>
         </div>
 
-        {/* 舞台：左に主役、右下に家と車（下端を丘に接地させる。文字を拡大して舞台が伸びても浮かない） */}
-        <div className="relative mt-3 flex min-h-[10.5rem] items-end">
+        {/* 左右のうち高い方に合わせて伸び、絵の下端は丘に接する。 */}
+        <div className="hero-stage relative mt-1.5 grid items-end">
           <span aria-hidden className={`hero-mound ${night ? 'is-night' : ''}`} />
           <SeasonAccent now={now} night={night} />
           <div
             aria-hidden={broken[state] ? true : undefined}
-            className="-right-[8%] absolute bottom-[-0.35rem] z-0 aspect-[3/2] w-[62%]"
+            className="-mr-[15%] relative z-0 col-start-2 row-start-1 aspect-[3/2] w-[115%] max-w-56 justify-self-end"
           >
             {!broken[state] && (
               <img
@@ -188,7 +188,7 @@ export function HomeHero({
               />
             )}
           </div>
-          <div className="hero-main relative z-10 flex flex-col gap-1 self-start pb-1">
+          <div className="hero-main relative z-10 col-start-1 row-start-1 flex min-w-0 flex-col gap-1 self-start pb-1">
             <h1 id="home-hero-title" className={`font-semibold text-[0.875rem] ${sub}`}>
               <span className="sr-only">ホーム　</span>
               {date}
@@ -276,7 +276,7 @@ export function HomeHero({
               </>
             )
             const cls =
-              'hero-glass relative z-10 mt-3 flex min-h-[3.5rem] w-full items-center gap-3 rounded-[1.15rem] px-4 py-2.5 text-left text-ink'
+              'hero-glass relative z-10 mt-2 flex min-h-[3.5rem] w-full items-center gap-3 rounded-[1.15rem] px-4 py-2 text-left text-ink'
             return openSupport ? (
               <button type="button" onClick={openSupport} className={`${cls} hero-press`}>
                 {body}
