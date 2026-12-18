@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import type { PlanDish, TodayMeal } from '@/kondate/api/schema'
 import { Card, Section } from '@/ui/ui'
+import { MealArt } from './MealArt'
 import type { HomeMeals } from './useHomeMeals'
 
 /*
@@ -150,6 +151,7 @@ function HomeKondateBody({ state, onNavigate }: Props) {
           onClick={() => onNavigate('/kondate/plan')}
           className="meal-plan-empty flex min-h-11 w-full items-center gap-2 text-left text-kondate-strong"
         >
+          <MealArt />
           <span className="min-w-0 flex-1">
             <span className="block text-sm">昼・夜ともに未定</span>
             <span className="block font-bold">献立を決める</span>
@@ -171,7 +173,9 @@ function HomeKondateBody({ state, onNavigate }: Props) {
         >
           <ShoppingBasket aria-hidden className="size-[20px] shrink-0" />
           <span className="min-w-0 flex-1 font-bold">買い物リスト</span>
-          <span>{remaining > 0 ? `あと${remaining}品` : '購入済み'}</span>
+          <span className="meal-remaining">
+            {remaining > 0 ? `あと${remaining}品` : '購入済み'}
+          </span>
           <ChevronRight aria-hidden className="size-5 shrink-0" />
         </button>
       )}
@@ -183,7 +187,7 @@ function HomeKondateBody({ state, onNavigate }: Props) {
 export function HomeKondate(props: Props) {
   return (
     <Section id="home-kondate" title="今日のこんだて">
-      <Card className="flex flex-col gap-2 p-[16px]">
+      <Card className="home-meal-card flex flex-col gap-2 p-[16px]">
         <HomeKondateBody {...props} />
       </Card>
     </Section>

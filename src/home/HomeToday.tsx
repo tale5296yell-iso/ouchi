@@ -1,13 +1,14 @@
+import { Clock3, LockKeyhole, Plus, Repeat2, UsersRound } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
 import type { Navigate } from '@/app/usePath'
 import { inFamilyOrder } from '@/family/memberOrder'
 
 import { api } from '@/lib/api'
-import { DAY, dateInput, startOfDay, timeLabel, ymdOf } from '@/schedule/date'
+import { DAY, dateInput, hhmm, startOfDay, timeLabel, ymdOf } from '@/schedule/date'
 import { isDetailed, type Member } from '@/schedule/types'
 import { useDisplay } from '@/settings/display'
-import { dueLabel, groupTodos } from '@/todo/group'
+import { dueLabel, END_OF_DAY, groupTodos } from '@/todo/group'
 import type { Todo } from '@/todo/types'
 import { Card, Note, Row, Section, SectionAction } from '@/ui/ui'
 import { HomeKondate } from './HomeKondate'
@@ -39,14 +40,16 @@ function MemberName({ member }: { member: Member }) {
 
 const MAX_TODOS = 5
 
-type Load<T> = { status: 'loading' } | { status: 'error' } | { status: 'ok'; value: T }
+type Load<T> =
+  | { status: 'loading' }
+  | { status: 'error' }
+  | { status: 'ok'; value: T; revision: number }
 
 function useLoad<T>(path: string, reload: number): Load<T> {
   const [s, setS] = useState<Load<T>>({ status: 'loading' })
   const generation = useRef(0)
   const shown = useRef<string | null>(null)
   useEffect(() => {
-    void reload
     const mine = ++generation.current
     // 同じ道筋の取り直し（3分ごと・画面に戻ったとき）は、読めている中身を出したまま裏で取り直す。
     // 道筋が変わったとき（日付が変わった）は読み込み中にする
@@ -55,7 +58,7 @@ function useLoad<T>(path: string, reload: number): Load<T> {
       .then((v) => {
         if (mine !== generation.current) return
         shown.current = path
-        setS({ status: 'ok', value: v })
+        setS({ status: 'ok', value: v, revision: reload })
       })
       .catch(() => {
         if (mine !== generation.current) return
@@ -103,7 +106,12 @@ export function HomeToday({
   const retry = () => setReload((n) => n + 1)
   // 画面に戻ったとき・通信が戻ったとき・日付が変わったとき・3分ごとに取り直す（U2-0）
   const events = schedule.events.filter((e) => e.startAt < from + DAY && e.endAt > from)
-  const todos = useLoad<{ todos: Todo[] }>('/todos', reload + tick)
+  const revision = reload + tick
+  const lastRequest = useRef(revision)
+  useEffect(() => {
+    lastRequest.current = revision
+  }, [revision])
+  const todos = useLoad<{ todos: Todo[] }>('/todos', revision)
   const family = useLoad<{ members: Member[] }>('/family', reload)
   const members = family.status === 'ok' ? family.value.members : []
   const byId = (id: string | null) => members.find((m) => m.id === id)
@@ -117,20 +125,27 @@ export function HomeToday({
   useEffect(() => {
     if (settled) onSettledRef.current?.()
   }, [settled])
-  const [done, setDone] = useState<Record<string, boolean>>({})
+  // 保存後に始めた再取得からは、別の端末で取り消した結果も含めて一覧を優先する。
+  const [done, setDone] = useState<Record<string, number | undefined>>({})
+  const [pending, setPending] = useState<Record<string, boolean | undefined>>({})
+  const saved = (t: Todo) => {
+    const confirmedAt = done[doneKey(t)]
+    return todos.status === 'ok' && confirmedAt !== undefined && confirmedAt >= todos.revision
+  }
   const [todoError, setTodoError] = useState<string | null>(null)
 
   const complete = async (t: Todo) => {
     const k = doneKey(t)
-    const next = !done[k]
-    setDone((d) => ({ ...d, [k]: next }))
+    if (pending[k] !== undefined) return
+    const wasDone = saved(t)
+    const next = !wasDone
+    setPending((p) => ({ ...p, [k]: next }))
     setTodoError(null)
     try {
       // 保存の前に最新の回を確かめる（日付をまたいで、前日の回のキーで書き換えないため）
       const latest = await api<{ todos: Todo[] }>('/todos')
       const cur = latest.todos.find((x) => x.id === t.id)
-      if (!cur || cur.occurrenceKey !== t.occurrenceKey) {
-        setDone((d) => ({ ...d, [k]: !next }))
+      if (!cur || cur.occurrenceKey !== t.occurrenceKey || Boolean(cur.done) !== wasDone) {
         setReload((n) => n + 1)
         setTodoError('やることが更新されていました。もう一度確かめてください。')
         return
@@ -139,9 +154,14 @@ export function HomeToday({
         method: 'POST',
         body: { key: t.occurrenceKey },
       })
+      const confirmedAt = lastRequest.current
+      setDone((d) => ({ ...d, [k]: next ? confirmedAt : undefined }))
+      // 取消前に読み直した一覧では完了行が隠れるので、重なったときだけ取り直す。
+      if (!next && todos.status === 'ok' && confirmedAt !== todos.revision) retry()
     } catch (e) {
-      setDone((d) => ({ ...d, [k]: !next }))
       setTodoError((e as Error).message)
+    } finally {
+      setPending((p) => ({ ...p, [k]: undefined }))
     }
   }
 
@@ -216,30 +236,44 @@ export function HomeToday({
       )}
     </Section>
   )
+  // 省略した行も含め、今日の一覧に載る物だけを数える。
+  const groups = todos.status === 'ok' ? groupTodos(todos.value.todos, now) : null
+  const list = groups
+    ? [...groups.overdue, ...groups.today, ...groups.repeating.filter((t) => t.repeat === 'daily')]
+    : []
+  const saving = list.some((t) => pending[doneKey(t)] !== undefined)
+  const left = list.filter((t) => !saved(t)).length
   const todoSection = (
     <Section
       key="todo"
       id="home-todos"
       title="やること"
       action={
-        onNavigate && (
-          <SectionAction icon="add" onClick={() => onNavigate('/todo')}>
-            追加
-          </SectionAction>
-        )
+        <>
+          {list.length > 0 && (
+            <span className="home-todo-left" data-done={!saving && left === 0} aria-live="polite">
+              {saving ? '保存中…' : left ? `あと${left}件` : 'すべて完了'}
+            </span>
+          )}
+          {onNavigate && (
+            <button
+              type="button"
+              className="home-todo-add"
+              onClick={() => onNavigate('/todo?new=1', { fromHome: true })}
+            >
+              <span>
+                <Plus aria-hidden size={16} strokeWidth={2.5} />
+                追加
+              </span>
+            </button>
+          )}
+        </>
       }
     >
       {todos.status === 'loading' && <Note>読み込んでいます…</Note>}
       {todos.status === 'error' && <Failed what="やること" onRetry={retry} />}
       {todos.status === 'ok' &&
         (() => {
-          const g = groupTodos(todos.value.todos, now)
-          // 期限切れ・今日まで・毎日のくりかえし（今日の回が未完了）
-          const list = [
-            ...g.overdue,
-            ...g.today,
-            ...g.repeating.filter((t) => t.repeat === 'daily'),
-          ]
           // 緊急・期限切れは通常の2件とは別に残す。完了直後に隠すと取り消せなくなる。
           let normal = 0
           const visible =
@@ -250,7 +284,7 @@ export function HomeToday({
                 : list.filter((t) => {
                     if (t.priority === 3 || (t.dueAt !== null && t.dueAt < now)) return true
                     normal += 1
-                    return normal <= 2 || done[doneKey(t)]
+                    return normal <= 2 || saved(t) || pending[doneKey(t)] !== undefined
                   })
           const hidden = list.length - visible.length
           if (list.length === 0)
@@ -261,49 +295,68 @@ export function HomeToday({
             )
           return (
             <>
-              <Card as="ul">
+              <Card as="ul" className="home-todo-list">
                 {visible.map((t) => {
-                  const checked = Boolean(done[doneKey(t)])
+                  const requested = pending[doneKey(t)]
+                  const checked = requested ?? saved(t)
                   const assignee = t.assigneeMemberId ? byId(t.assigneeMemberId) : undefined
+                  const personal = t.kind === 'personal'
+                  const overdue = t.dueAt !== null && t.dueAt < now
+                  const When = t.repeat ? Repeat2 : Clock3
+                  const when =
+                    t.dueAt === null
+                      ? '毎日'
+                      : t.dueAt < from
+                        ? dueLabel(t.dueAt)
+                        : t.dueAt - from === END_OF_DAY
+                          ? '今日まで'
+                          : `${hhmm(t.dueAt)} まで`
                   return (
                     <li key={t.id}>
-                      <Row
-                        aside={
-                          <span
-                            className={
-                              t.dueAt !== null && t.dueAt < now ? 'text-todo-strong' : undefined
-                            }
-                          >
-                            {assignee ? (
-                              <MemberName member={assignee} />
-                            ) : (
-                              !t.assigneeMemberId && '家族'
-                            )}
-                          </span>
-                        }
-                      >
-                        <label className="flex min-h-11 items-center gap-3">
-                          <input
-                            type="checkbox"
-                            className="ui-check"
-                            checked={checked}
-                            onChange={() => void complete(t)}
-                          />
-                          <span
-                            className={`line-clamp-2 min-w-0 break-words ${checked ? 'text-muted-foreground line-through' : ''}`}
-                          >
+                      <label className="home-task" data-complete={checked}>
+                        <input
+                          type="checkbox"
+                          className="ui-check"
+                          checked={checked}
+                          aria-disabled={requested !== undefined}
+                          onChange={() => void complete(t)}
+                        />
+                        <span className="home-task-copy">
+                          <span className="home-task-title">
                             {t.priority === 3 && (
                               <span className="mr-1 rounded bg-todo-strong px-1.5 text-on-strong text-xs">
                                 緊急
                               </span>
                             )}
                             {t.title}
-                            <span className="sr-only">
-                              （{t.dueAt !== null ? dueLabel(t.dueAt) : '毎日'}）
-                            </span>
                           </span>
-                        </label>
-                      </Row>
+                          <span className="home-task-time" data-late={overdue && !checked}>
+                            <When aria-hidden size={14} />
+                            {overdue && !checked && '期限切れ・'}
+                            {when}
+                          </span>
+                        </span>
+                        <span className="home-task-who" data-member={!!assignee}>
+                          {assignee ? (
+                            <>
+                              <MemberAvatar member={assignee} size="medium" />
+                              <span>{assignee.displayName}</span>
+                            </>
+                          ) : personal ? (
+                            <>
+                              <LockKeyhole aria-hidden size={15} />
+                              自分だけ
+                            </>
+                          ) : t.assigneeMemberId ? (
+                            '担当あり'
+                          ) : (
+                            <>
+                              <UsersRound aria-hidden size={16} />
+                              家族
+                            </>
+                          )}
+                        </span>
+                      </label>
                     </li>
                   )
                 })}
@@ -316,6 +369,14 @@ export function HomeToday({
                     onClick={() => setExpanded(true)}
                   >
                     ほか {hidden} 件をすべて見る
+                  </button>
+                ) : onNavigate ? (
+                  <button
+                    type="button"
+                    className="min-h-11 self-start font-bold text-home-strong text-sm"
+                    onClick={() => onNavigate('/todo', { fromHome: true })}
+                  >
+                    ほか {hidden} 件をTodoで見る
                   </button>
                 ) : (
                   <Note>ほか {hidden} 件</Note>

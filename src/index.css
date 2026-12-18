@@ -4,6 +4,7 @@
 @import "./dark.css";
 @import "./home/tonight.css";
 @import "./home/homeKondate.css";
+@import "./home/lower.css";
 @import "./home/timeline.css";
 @import "./home/season.css";
 @import "./schedule/day-timeline.css";

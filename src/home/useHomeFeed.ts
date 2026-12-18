@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import type { Me } from '@/auth/useMe'
-import { dateInput } from '@/schedule/date'
+import { DAY, dateInput } from '@/schedule/date'
 import { useRefreshTick } from './useHomeData'
 import { useHomeMeals } from './useHomeMeals'
 import { useHomeSchedule } from './useHomeSchedule'
+import { useTonight } from './useTonight'
+import { jstHour } from './weatherScene'
 
 const nowSec = () => Math.floor(Date.now() / 1000)
 
@@ -32,7 +34,11 @@ export function useHomeFeed(me: Me, onMismatch: () => void, initiallyExpanded = 
   const { tick } = useRefreshTick(date)
   const schedule = useHomeSchedule(me, date, tick, onMismatch)
   const meals = useHomeMeals(me, date, tick)
-  return { now, tick, schedule, meals, expanded, setExpanded }
+  // 下部の進捗と、20時以降に上部で操作する持ち物は同じ一覧を使う。
+  const tomorrow = me.member ? dateInput(now + DAY) : null
+  const tonightDate = jstHour(now) >= 20 ? tomorrow : null
+  const prep = useTonight(tomorrow, tick, me.member?.id, !!tonightDate)
+  return { now, tick, schedule, meals, prep, tonightDate, expanded, setExpanded }
 }
 
 export type HomeFeed = ReturnType<typeof useHomeFeed>
