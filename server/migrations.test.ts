@@ -5,7 +5,7 @@ import { migratedSqlite } from './test/d1'
 
 /*
  * migrations/ の SQL を順に SQLite（D1 と同じ方言）に当て、表の決まりが効くかを確かめる。
- * 本物の D1 には、仮公開と本番の公開の前に wrangler が当てる（.github/workflows/preview.yml・deploy.yml）。
+ * 本番 D1 への移行は本人が許可した本番公開時だけ。仮公開では適用しない。
  */
 const dir = path.resolve(import.meta.dirname, '../migrations')
 
