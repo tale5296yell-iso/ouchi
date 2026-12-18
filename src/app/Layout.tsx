@@ -74,7 +74,10 @@ export function Layout({ tab, onNavigate, children, title }: Props) {
         </header>
       )}
 
-      <main className="mx-auto flex w-full max-w-md flex-1 flex-col gap-5 overflow-x-clip px-5 pt-1 pb-[calc(6.5rem+env(safe-area-inset-bottom))]">
+      <main
+        key={tab.id}
+        className="tab-content mx-auto flex w-full max-w-md flex-1 flex-col gap-5 overflow-x-clip px-5 pt-1 pb-[calc(6.5rem+env(safe-area-inset-bottom))]"
+      >
         {children}
       </main>
 

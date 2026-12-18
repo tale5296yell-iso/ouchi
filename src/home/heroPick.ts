@@ -52,6 +52,8 @@ export type HeroInput = {
   events?: HeroEvent[]
   /** 取得成功・1件以上のときだけ渡す。0 は保存済みの完了。 */
   prepRemaining?: number
+  /** 持ち物が主役のままチェックを保存中。警告・予約中・未確認を優先する。 */
+  prepPending?: boolean
 }
 
 /**
@@ -182,8 +184,9 @@ export function pickHero(input: HeroInput): Hero {
       tone: 'normal',
     }
   }
-  // 3 次の予約まで60分以内
-  if (next && next.startAt - now <= SOON_SEC) {
+  // 3 次の予約まで60分以内。夜の準備の保存中だけ、4 から 3 への切り替えを待つ。
+  const tonight = jstHour(now) >= 20 && input.prepRemaining !== undefined
+  if (next && next.startAt - now <= SOON_SEC && !(tonight && input.prepPending)) {
     const min = Math.max(1, Math.ceil((next.startAt - now) / 60))
     return {
       kind: '3',
@@ -199,7 +202,7 @@ export function pickHero(input: HeroInput): Hero {
     }
   }
   // 4 翌日の準備。取得中の車の空きは推測しない。
-  if (jstHour(now) >= 20 && input.prepRemaining !== undefined) {
+  if (tonight) {
     const first = tomorrowEvent(input.events ?? [], now)
     return {
       kind: '4',

@@ -202,6 +202,7 @@ describe('ホーム専用の予定と車の読み取り', () => {
     fireEvent(window, new Event('offline'))
     await act(async () => finish(Response.json(schedule)))
     expect(result.current).toMatchObject({ ...checking, status: 'error' })
+    expect(result.current.lastAt).toEqual(expect.any(Number))
     fireEvent(window, new Event('online'))
     await waitFor(() =>
       expect(result.current).toMatchObject({ status: 'ok', events: [], pairs: [] }),

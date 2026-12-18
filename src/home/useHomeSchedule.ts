@@ -27,6 +27,7 @@ export type HomeSchedule = {
   events: EventView[]
   cars: CarView[]
   pairs: { event: EventView; car: CarView }[]
+  lastAt: number | null
   retry: () => void
 }
 
@@ -35,7 +36,7 @@ export function isHomeRecurring(event: EventView) {
   return event.mine && (('recurring' in event && event.recurring === true) || !!event.rrule)
 }
 
-type Data = Omit<HomeSchedule, 'retry'>
+type Data = Omit<HomeSchedule, 'retry' | 'lastAt'>
 const checking: Data = { status: 'checking', events: [], cars: [], pairs: [] }
 const failed: Data = { ...checking, status: 'error' }
 
@@ -63,9 +64,19 @@ export function useHomeSchedule(
 ): HomeSchedule {
   const [attempt, retry] = useReducer((n: number) => n + 1, 0)
   const generation = useRef(0)
+  // 最後に確認できた時刻だけを残す。前回の予定・車や空きは復元しない。
+  const [last, setLast] = useState<{ scope: string; at: number } | null>(null)
+  const scope = JSON.stringify([
+    me.user.id,
+    me.member?.family.id,
+    me.member?.id,
+    me.member?.role,
+    date,
+  ])
   const [unconfirmed, setUnconfirmed] = useState<Me | null>(null)
   const waiting = me === unconfirmed
   const recheck = useEffectEvent(() => {
+    setLast(null)
     setUnconfirmed(me)
     onMismatch()
   })
@@ -112,10 +123,9 @@ export function useHomeSchedule(
           recheck()
           return
         }
-        setResult({
-          request,
-          data: response.date === request.date ? resolve(response, serial) : failed,
-        })
+        const data = response.date === request.date ? resolve(response, serial) : failed
+        if (data.status === 'ok') setLast({ scope, at: Date.now() })
+        setResult({ request, data })
       })
       .catch((error) => {
         if (!active) return
@@ -132,7 +142,11 @@ export function useHomeSchedule(
       window.removeEventListener('offline', offline)
       document.removeEventListener('visibilitychange', hide)
     }
-  }, [request])
+  }, [request, scope])
 
-  return { ...(result?.request === request ? result.data : checking), retry }
+  return {
+    ...(result?.request === request ? result.data : checking),
+    retry,
+    lastAt: last?.scope === scope ? last.at : null,
+  }
 }

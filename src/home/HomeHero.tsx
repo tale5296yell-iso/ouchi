@@ -1,5 +1,5 @@
 import { Check, ChevronRight, House } from 'lucide-react'
-import { type ReactNode, useMemo, useState } from 'react'
+import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { jstLabels } from '@/app/Layout'
 import type { Navigate } from '@/app/usePath'
@@ -11,6 +11,8 @@ import { type CarConflict, isDetailed, type Member } from '@/schedule/types'
 import type { SheetTarget } from './HomeSheets'
 import { HomeTonight } from './HomeTonight'
 import { type HeroCarState, type HeroTarget, pickHero, tomorrowEvent } from './heroPick'
+import { MemberAvatar } from './MemberAvatar'
+import { SeasonAccent } from './SeasonAccent'
 import { useFresh } from './useHomeData'
 import { useTonight } from './useTonight'
 import { WeatherCanvas } from './WeatherCanvas'
@@ -67,7 +69,7 @@ export function HomeHero({
     schedule.status === 'ok'
       ? { kind: 'ok', list: cars }
       : schedule.status === 'error'
-        ? { kind: 'error', current: undefined, lastAt: null }
+        ? { kind: 'error', current: undefined, lastAt: schedule.lastAt }
         : { kind: 'checking', current: undefined }
   const conflicts =
     conflictsFresh.status === 'ok'
@@ -83,6 +85,7 @@ export function HomeHero({
     allDay: e.allDay,
     title: isDetailed(e) ? e.title : null,
   }))
+  const wasPrep = useRef(false)
   const hero = pickHero({
     now,
     car,
@@ -91,7 +94,14 @@ export function HomeHero({
     nameOf,
     events: visibleEvents,
     prepRemaining: remaining,
+    prepPending: prep.pending !== null && wasPrep.current,
   })
+  useLayoutEffect(() => {
+    wasPrep.current = hero.kind === '4'
+  }, [hero.kind])
+  const target = hero.target
+  const driver = target?.kind === 'car' ? cars.find((c) => c.id === target.id)?.reservedBy : null
+  const driverMember = driver ? members.find((m) => m.id === driver) : undefined
   /** 押した先を開く。開けない（見つからない・つなぐ先が無い）ときは押せない見た目にする */
   const opener = (t: HeroTarget | undefined): (() => void) | undefined => {
     if (!t) return undefined
@@ -169,6 +179,7 @@ export function HomeHero({
         {/* 舞台：左に主役、右下に家と車（下端を丘に接地させる。文字を拡大して舞台が伸びても浮かない） */}
         <div className="relative mt-3 flex min-h-[10.5rem] items-end">
           <span aria-hidden className={`hero-mound ${night ? 'is-night' : ''}`} />
+          <SeasonAccent now={now} night={night} />
           <div
             aria-hidden={broken[state] ? true : undefined}
             className="-right-[8%] absolute bottom-[-0.35rem] z-0 aspect-[3/2] w-[62%]"
@@ -219,6 +230,11 @@ export function HomeHero({
               </span>
               {hero.by && (
                 <span className={`mt-1 line-clamp-2 block font-semibold text-[0.875rem] ${sub}`}>
+                  {driverMember && (
+                    <span className="mr-1 inline-block">
+                      <MemberAvatar member={driverMember} size="small" />
+                    </span>
+                  )}
                   {hero.by}
                 </span>
               )}

@@ -23,7 +23,17 @@ import type { SheetTarget } from './HomeSheets'
 export { KONDATE_URL } from './HomeKondate'
 
 import { HomeTimeline } from './HomeTimeline'
+import { MemberAvatar } from './MemberAvatar'
 import type { HomeFeed } from './useHomeFeed'
+
+function MemberName({ member }: { member: Member }) {
+  return (
+    <span className="flex max-w-[32vw] items-center gap-1.5">
+      <MemberAvatar member={member} size="small" />
+      <span className="min-w-0 wrap-anywhere">{member.displayName}</span>
+    </span>
+  )
+}
 
 const MAX_TODOS = 5
 
@@ -171,7 +181,15 @@ export function HomeToday({
                 return (
                   <li key={`${e.id}:${e.startAt}`}>
                     <Row
-                      aside={who.length > 0 ? who.map((m) => m.displayName).join('・') : undefined}
+                      aside={
+                        who.length > 0 ? (
+                          <span className="flex max-w-[32vw] flex-col gap-1">
+                            {who.map((m) => (
+                              <MemberName key={m.id} member={m} />
+                            ))}
+                          </span>
+                        ) : undefined
+                      }
                       onClick={
                         onOpenSheet
                           ? () => onOpenSheet({ kind: 'event', event: e, members, now })
@@ -223,7 +241,7 @@ export function HomeToday({
                 <Card as="ul">
                   {list.slice(0, MAX_TODOS).map((t) => {
                     const checked = Boolean(done[doneKey(t)])
-                    const who = t.assigneeMemberId ? byId(t.assigneeMemberId)?.displayName : '家族'
+                    const assignee = t.assigneeMemberId ? byId(t.assigneeMemberId) : undefined
                     return (
                       <li key={t.id}>
                         <Row
@@ -233,7 +251,11 @@ export function HomeToday({
                                 t.dueAt !== null && t.dueAt < now ? 'text-todo-strong' : undefined
                               }
                             >
-                              {who ?? ''}
+                              {assignee ? (
+                                <MemberName member={assignee} />
+                              ) : (
+                                !t.assigneeMemberId && '家族'
+                              )}
                             </span>
                           }
                         >
