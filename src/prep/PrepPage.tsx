@@ -478,14 +478,14 @@ function SchoolItems({
           {available.map((s) => {
             const label = `${nameOf(s.memberId) ?? '家族'}の${s.title}`
             return (
-              <div key={`${s.kind}:${s.memberId}`} className="flex items-center gap-3">
-                <div className="min-w-0 flex-1 break-words">
+              <div key={`${s.kind}:${s.memberId}`} className="flex flex-wrap items-center gap-2">
+                <div className="min-w-0 grow basis-40 break-words">
                   <p className="font-semibold">{label}</p>
                   <Note>{s.kind === 'lunch' ? '遠足に必要ですか？' : '雨や雪に備えて'}</Note>
                 </div>
                 <Button
                   variant="soft"
-                  className="shrink-0 self-center"
+                  className="grow self-center"
                   aria-label={`${label}を足す`}
                   disabled={busy}
                   onClick={() =>
