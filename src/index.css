@@ -468,3 +468,91 @@ input[type="radio"] {
 .sheet-tone-schedule {
   background: linear-gradient(180deg, #e2ebf4 0, #f3f6f8 5.5rem, #fffdf8 11rem);
 }
+
+/* 夜の持ち物（U2-2）：残数の数字の入れ替え（0.2秒）と、準備できたときの弾み（0.3秒）。動きを減らす設定では止める */
+.hero-num-swap {
+  display: inline-block;
+  animation: hero-num-swap 0.2s ease-out;
+}
+@keyframes hero-num-swap {
+  from {
+    opacity: 0;
+    transform: translateY(0.25em);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.hero-done-pop {
+  animation: hero-done-pop 0.3s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+@keyframes hero-done-pop {
+  from {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-num-swap,
+  .hero-done-pop {
+    animation: none;
+  }
+}
+
+/* 夜の「明日の準備」の欄（U2-2。src/home/HomeTonight.tsx）：夜の上部とつながる紺の夜空 */
+.tonight-card {
+  background: linear-gradient(160deg, #2c3553 0%, #333d5e 55%, #3c3f5c 100%);
+  box-shadow:
+    0 10px 24px -12px #1c2440aa,
+    inset 0 1px 0 #ffffff14;
+}
+.tonight-stars {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.55;
+  background-image:
+    radial-gradient(1.2px 1.2px at 12% 18%, #fff 50%, transparent 51%),
+    radial-gradient(1px 1px at 78% 12%, #fff 50%, transparent 51%),
+    radial-gradient(1.4px 1.4px at 90% 42%, #f3d98b 50%, transparent 51%),
+    radial-gradient(1px 1px at 55% 8%, #fff 50%, transparent 51%),
+    radial-gradient(1px 1px at 34% 30%, #ffffffaa 50%, transparent 51%);
+}
+.tonight-bar {
+  background: linear-gradient(90deg, #f3d98b, #f0b86a);
+  transition: width 0.3s ease;
+}
+.tonight-bar.is-done {
+  background: linear-gradient(90deg, #8fd3b0, #f3d98b);
+}
+.tonight-row {
+  background: #ffffff10;
+  border: 1px solid #ffffff14;
+  transition: background 0.2s ease;
+}
+.tonight-row.is-checked {
+  background: #ffffff08;
+}
+.tonight-check {
+  --tab-strong: #e0a85a;
+  border-color: #c4cadb;
+  background: transparent;
+}
+.tonight-check:checked {
+  background: #e0a85a;
+}
+.tonight-done {
+  background: linear-gradient(120deg, #ffffff1c, #f3d98b26);
+  border: 1px solid #f3d98b40;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tonight-bar,
+  .tonight-row {
+    transition: none;
+  }
+}

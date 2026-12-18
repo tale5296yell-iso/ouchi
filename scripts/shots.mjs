@@ -319,6 +319,20 @@ const API = {
         title: '折りたたみ傘',
         checked: process.env.SHOTS_SCENE === 'prep-done',
       },
+      {
+        id: 'p4',
+        memberId: 'm3',
+        kind: 'submit',
+        title: '遠足のしおり（記名して提出）',
+        checked: process.env.SHOTS_SCENE === 'prep-done',
+      },
+      {
+        id: 'p5',
+        memberId: 'm1',
+        kind: 'item',
+        title: '印鑑',
+        checked: process.env.SHOTS_SCENE === 'prep-done',
+      },
     ],
   },
   '/api/prep/wake': {
@@ -465,6 +479,14 @@ await context.route('**/api/**', (route) => {
     })
   if (url.pathname.startsWith('/api/assets/'))
     return route.fulfill({ status: 200, contentType: 'image/png', body: BLANK })
+  // 明日の持ち物のチェック（U2-2）：本物の API と同じく、保存した値を次の取得で返す
+  if (route.request().method() === 'PATCH' && url.pathname.startsWith('/api/prep/items/')) {
+    const id = url.pathname.split('/').pop()
+    const item = API['/api/prep/items'].items.find((i) => i.id === id)
+    if (!item) return route.fulfill({ status: 404, json: { error: { code: 'not_found' } } })
+    item.checked = Boolean(route.request().postDataJSON()?.checked)
+    return route.fulfill({ status: 200, json: { ok: true } })
+  }
   let body = API[url.pathname]
   // 予定と車は、頼まれた期間に重なる物だけ（本物の API と同じ）
   const from = Number(url.searchParams.get('from'))

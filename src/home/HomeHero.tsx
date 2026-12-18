@@ -1,4 +1,4 @@
-import { ChevronRight, House } from 'lucide-react'
+import { Check, ChevronRight, House } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 
 import { jstLabels } from '@/app/Layout'
@@ -16,6 +16,7 @@ import {
 import type { SheetTarget } from './HomeSheets'
 import { type HeroCarState, type HeroTarget, pickHero } from './heroPick'
 import { carStatus, useFresh, useRefreshTick } from './useHomeData'
+import type { Tonight } from './useTonight'
 import { WeatherCanvas } from './WeatherCanvas'
 import { iconOf, iconSrc, isNightHour, jstHour, sceneLabel, sceneOf, skyOf } from './weatherScene'
 
@@ -34,9 +35,12 @@ const nowSec = () => Math.floor(Date.now() / 1000)
 export function HomeHero({
   onNavigate,
   onOpenSheet,
+  tonight,
 }: {
   onNavigate?: Navigate
   onOpenSheet?: (t: SheetTarget) => void
+  /** 夜の明日の持ち物（主役 4。U2-2） */
+  tonight?: Tonight
 } = {}) {
   const [now, setNow] = useState(nowSec)
   const [broken, setBroken] = useState<Record<string, boolean>>({})
@@ -108,17 +112,21 @@ export function HomeHero({
       allDay: e.allDay,
       title: isDetailed(e) ? e.title : null,
     })),
+    prep:
+      tonight?.night && tonight.known && tonight.total > 0
+        ? { total: tonight.total, remaining: tonight.remaining }
+        : null,
   })
   const cars = carsFresh.status === 'ok' ? carsFresh.value.reservations : []
   /** 押した先を開く。開けない（見つからない・つなぐ先が無い）ときは押せない見た目にする */
   const opener = (t: HeroTarget | undefined): (() => void) | undefined => {
     if (!t) return undefined
     if (t.kind === 'conflicts') return onNavigate && (() => onNavigate('/schedule'))
-    if (t.kind === 'kondate')
+    if (t.kind === 'kondate' || t.kind === 'prep') {
+      const id = t.kind === 'kondate' ? 'home-kondate' : 'home-tonight'
       return () =>
-        document
-          .getElementById('home-kondate')
-          ?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+        document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    }
     if (!onOpenSheet) return undefined
     if (t.kind === 'car') {
       const c = cars.find((r) => r.id === t.id)
@@ -209,6 +217,14 @@ export function HomeHero({
                 hero.tone === 'warn' ? (night ? 'text-[#ffd2b8]' : 'text-[#9a3b16]') : ''
               }`}
             >
+              {hero.tone === 'done' && (
+                <span
+                  aria-hidden
+                  className="hero-done-pop mb-1.5 grid size-9 place-items-center rounded-full bg-linear-135 from-[#3a9a76] to-[#1b624f] text-white shadow-[0_4px_10px_-3px_#1b624f99]"
+                >
+                  <Check className="size-5" strokeWidth={3} />
+                </span>
+              )}
               {hero.lines.map((l) => (
                 <span key={l} className="hero-line">
                   {l}
@@ -218,13 +234,18 @@ export function HomeHero({
               {hero.big && (
                 <span className="hero-line hero-line-big mt-0.5">
                   {hero.lead && <>{hero.lead} </>}
-                  <b className="hero-num">{hero.big}</b>
+                  <b key={hero.big} className="hero-num hero-num-swap">
+                    {hero.big}
+                  </b>
                   {hero.after && <> {hero.after}</>}
                 </span>
               )}
             </span>
             {hero.by && (
-              <span className={`mt-1 line-clamp-2 block font-semibold text-[0.875rem] ${sub}`}>
+              // 空白の所でだけ折る（「チェ／ック済み」のように言葉の途中で折らない。詰まったときだけ折る）
+              <span
+                className={`mt-1 line-clamp-2 block font-semibold text-[0.875rem] [overflow-wrap:anywhere] [word-break:keep-all] ${sub}`}
+              >
                 {hero.by}
               </span>
             )}

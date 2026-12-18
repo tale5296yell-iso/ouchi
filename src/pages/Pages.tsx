@@ -9,6 +9,8 @@ import { HomeGarbage } from '@/garbage/HomeGarbage'
 import { HomeHero } from '@/home/HomeHero'
 import { HomeSheets, type SheetTarget } from '@/home/HomeSheets'
 import { HomeToday } from '@/home/HomeToday'
+import { HomeTonight } from '@/home/HomeTonight'
+import { useTonight } from '@/home/useTonight'
 import { ItemsPage } from '@/items/ItemsPage'
 import { BackToLife, LifeMenu } from '@/life/LifeMenu'
 import { NotifySettings } from '@/notify/NotifySettings'
@@ -27,6 +29,8 @@ function Card({ children }: { children: React.ReactNode }) {
 
 export function HomePage({ me, onNavigate }: { me: Me; onNavigate?: Navigate }) {
   const [sheet, setSheet] = useState<SheetTarget | null>(null)
+  // 夜（20時から）の明日の持ち物。主役 4 と「明日の準備」の欄で同じ状態を使う（U2-2）
+  const tonight = useTonight()
   // 予定の編集・追加から戻る操作で戻ったときだけ、離れたときの位置に戻す（一覧が描けた後。9章）
   const [restoreTo] = useState(takeHomeScroll)
   const [restored, setRestored] = useState(false)
@@ -53,8 +57,9 @@ export function HomePage({ me, onNavigate }: { me: Me; onNavigate?: Navigate }) 
       <h2 className="sr-only">
         {me.member.displayName}さん、おかえりなさい（{me.member.family.name}）
       </h2>
-      <HomeHero onNavigate={onNavigate} onOpenSheet={setSheet} />
+      <HomeHero onNavigate={onNavigate} onOpenSheet={setSheet} tonight={tonight} />
       {onNavigate && <CarConflictNotice onOpen={() => onNavigate('/schedule')} />}
+      {tonight.night && <HomeTonight tonight={tonight} onNavigate={onNavigate} />}
       <HomeToday onNavigate={onNavigate} onOpenSheet={setSheet} onSettled={onSettled} />
       <HomeGarbage />
       {onNavigate && <HomePrep onOpen={() => onNavigate('/prep')} />}

@@ -136,6 +136,16 @@ export const SCENES = [
     afterOnly: true,
   },
   {
+    id: '2010-w320-text',
+    label: '20:10 夜の持ち物・幅320px・文字1.3倍',
+    env: { SHOTS_TIME: '20:10', SHOTS_WIDTH: '320', SHOTS_TEXT: '1.3' },
+  },
+  {
+    id: '2010-done-w320-text',
+    label: '20:10 準備完了・幅320px・文字1.3倍',
+    env: { SHOTS_TIME: '20:10', SHOTS_SCENE: 'prep-done', SHOTS_WIDTH: '320', SHOTS_TEXT: '1.3' },
+  },
+  {
     id: '2010-reduced',
     label: '20:10 動きを減らす設定',
     env: { SHOTS_TIME: '20:10', SHOTS_REDUCED: '1' },
