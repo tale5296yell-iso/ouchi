@@ -5,6 +5,7 @@ import type { Navigate } from '@/app/usePath'
 import { api } from '@/lib/api'
 import { DAY, dateInput, startOfDay, timeLabel, ymdOf } from '@/schedule/date'
 import { isDetailed, type Member } from '@/schedule/types'
+import { useDisplay } from '@/settings/display'
 import { dueLabel, groupTodos } from '@/todo/group'
 import type { Todo } from '@/todo/types'
 import { Card, Note, Row, Section, SectionAction } from '@/ui/ui'
@@ -93,7 +94,8 @@ export function HomeToday({
   onSettled?: () => void
   feed: HomeFeed
 }) {
-  const { now, tick, schedule } = feed
+  const { now, tick, schedule, expanded, setExpanded } = feed
+  const { first, size } = useDisplay()
   const today = ymdOf(now)
   const from = startOfDay(today)
   const [reload, setReload] = useState(0)
@@ -104,7 +106,11 @@ export function HomeToday({
   const family = useLoad<{ members: Member[] }>('/family', reload)
   const members = family.status === 'ok' ? family.value.members : []
   const byId = (id: string | null) => members.find((m) => m.id === id)
-  const settled = schedule.status !== 'checking' && todos.status !== 'loading'
+  const settled =
+    schedule.status !== 'checking' &&
+    todos.status !== 'loading' &&
+    family.status !== 'loading' &&
+    (first !== 'dinner' || feed.meals.status !== 'loading')
   const onSettledRef = useRef(onSettled)
   onSettledRef.current = onSettled
   useEffect(() => {
@@ -138,165 +144,193 @@ export function HomeToday({
     }
   }
 
-  return (
-    <>
-      <Section
-        id="home-events"
-        title="今日の予定"
-        action={
-          onNavigate && (
-            <SectionAction
-              icon="add"
-              onClick={() => onNavigate(`/schedule?d=${dateInput(from)}&new=1`, { fromHome: true })}
-            >
-              追加
-            </SectionAction>
-          )
-        }
-      >
-        <HomeTimeline
-          pairs={schedule.pairs}
-          cars={schedule.cars}
-          members={members}
-          now={now}
-          onOpenSheet={onOpenSheet}
-        />
-        {schedule.status === 'checking' && <Note>読み込んでいます…</Note>}
-        {schedule.status === 'error' && <Failed what="今日の予定" onRetry={schedule.retry} />}
-        {schedule.status === 'ok' && events.length === 0 && (
-          <Card padded>
-            <p className="text-ink/70">今日の予定はありません。</p>
-          </Card>
-        )}
-        {schedule.status === 'ok' && events.length > 0 && (
-          <Card as="ul">
-            {[...events]
-              .sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.startAt - b.startAt)
-              .map((e) => {
-                const who = isDetailed(e)
-                  ? (e.memberIds.length ? e.memberIds : e.ownerMemberId ? [e.ownerMemberId] : [])
-                      .map(byId)
-                      .filter((m): m is Member => Boolean(m))
-                  : []
-                return (
-                  <li key={`${e.id}:${e.startAt}`}>
-                    <Row
-                      aside={
-                        who.length > 0 ? (
-                          <span className="flex max-w-[32vw] flex-col gap-1">
-                            {who.map((m) => (
-                              <MemberName key={m.id} member={m} />
-                            ))}
-                          </span>
-                        ) : undefined
-                      }
-                      onClick={
-                        onOpenSheet
-                          ? () => onOpenSheet({ kind: 'event', event: e, members, now })
-                          : undefined
-                      }
-                    >
-                      <span className="line-clamp-2 break-words font-bold">
-                        {isDetailed(e) ? e.title : '予定あり'}
-                      </span>
-                      <span className="text-ink/65 text-sm">{timeLabel(e, today)}</span>
-                    </Row>
-                  </li>
-                )
-              })}
-          </Card>
-        )}
-      </Section>
-
-      <Section
-        id="home-todos"
-        title="やること"
-        action={
-          onNavigate && (
-            <SectionAction icon="add" onClick={() => onNavigate('/todo')}>
-              追加
-            </SectionAction>
-          )
-        }
-      >
-        {todos.status === 'loading' && <Note>読み込んでいます…</Note>}
-        {todos.status === 'error' && <Failed what="やること" onRetry={retry} />}
-        {todos.status === 'ok' &&
-          (() => {
-            const g = groupTodos(todos.value.todos, now)
-            // 期限切れ・今日まで・毎日のくりかえし（今日の回が未完了）
-            const list = [
-              ...g.overdue,
-              ...g.today,
-              ...g.repeating.filter((t) => t.repeat === 'daily'),
-            ]
-            if (list.length === 0)
+  const eventSection = (
+    <Section
+      key="schedule"
+      id="home-events"
+      title="今日の予定"
+      action={
+        onNavigate && (
+          <SectionAction
+            icon="add"
+            onClick={() => onNavigate(`/schedule?d=${dateInput(from)}&new=1`, { fromHome: true })}
+          >
+            追加
+          </SectionAction>
+        )
+      }
+    >
+      <HomeTimeline
+        pairs={schedule.pairs}
+        cars={schedule.cars}
+        members={members}
+        now={now}
+        onOpenSheet={onOpenSheet}
+      />
+      {schedule.status === 'checking' && <Note>読み込んでいます…</Note>}
+      {schedule.status === 'error' && <Failed what="今日の予定" onRetry={schedule.retry} />}
+      {schedule.status === 'ok' && events.length === 0 && (
+        <Card padded>
+          <p className="text-ink/70">今日の予定はありません。</p>
+        </Card>
+      )}
+      {schedule.status === 'ok' && events.length > 0 && (
+        <Card as="ul">
+          {[...events]
+            .sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.startAt - b.startAt)
+            .map((e) => {
+              const who = isDetailed(e)
+                ? (e.memberIds.length ? e.memberIds : e.ownerMemberId ? [e.ownerMemberId] : [])
+                    .map(byId)
+                    .filter((m): m is Member => Boolean(m))
+                : []
               return (
-                <Card padded>
-                  <p className="text-ink/70">今日のやることはありません。</p>
-                </Card>
+                <li key={`${e.id}:${e.startAt}`}>
+                  <Row
+                    aside={
+                      who.length > 0 ? (
+                        <span className="flex max-w-[32vw] flex-col gap-1">
+                          {who.map((m) => (
+                            <MemberName key={m.id} member={m} />
+                          ))}
+                        </span>
+                      ) : undefined
+                    }
+                    onClick={
+                      onOpenSheet
+                        ? () => onOpenSheet({ kind: 'event', event: e, members, now })
+                        : undefined
+                    }
+                  >
+                    <span className="line-clamp-2 break-words font-bold">
+                      {isDetailed(e) ? e.title : '予定あり'}
+                    </span>
+                    <span className="text-ink/65 text-sm">{timeLabel(e, today)}</span>
+                  </Row>
+                </li>
               )
-            return (
-              <>
-                <Card as="ul">
-                  {list.slice(0, MAX_TODOS).map((t) => {
-                    const checked = Boolean(done[doneKey(t)])
-                    const assignee = t.assigneeMemberId ? byId(t.assigneeMemberId) : undefined
-                    return (
-                      <li key={t.id}>
-                        <Row
-                          aside={
-                            <span
-                              className={
-                                t.dueAt !== null && t.dueAt < now ? 'text-todo-strong' : undefined
-                              }
-                            >
-                              {assignee ? (
-                                <MemberName member={assignee} />
-                              ) : (
-                                !t.assigneeMemberId && '家族'
-                              )}
-                            </span>
-                          }
-                        >
-                          <label className="flex min-h-11 items-center gap-3">
-                            <input
-                              type="checkbox"
-                              className="ui-check"
-                              checked={checked}
-                              onChange={() => void complete(t)}
-                            />
-                            <span
-                              className={`line-clamp-2 min-w-0 break-words ${checked ? 'text-ink/45 line-through' : ''}`}
-                            >
-                              {t.priority === 3 && (
-                                <span className="mr-1 rounded bg-todo-strong px-1.5 text-white text-xs">
-                                  緊急
-                                </span>
-                              )}
-                              {t.title}
-                              <span className="sr-only">
-                                （{t.dueAt !== null ? dueLabel(t.dueAt) : '毎日'}）
-                              </span>
-                            </span>
-                          </label>
-                        </Row>
-                      </li>
-                    )
-                  })}
-                </Card>
-                {list.length > MAX_TODOS && <Note>ほか {list.length - MAX_TODOS} 件</Note>}
-              </>
-            )
-          })()}
-        {todoError && (
-          <p role="alert" className="text-sm">
-            完了にできませんでした（{todoError}）
-          </p>
-        )}
-      </Section>
-
-      <HomeKondate state={feed.meals} onNavigate={onNavigate} />
-    </>
+            })}
+        </Card>
+      )}
+    </Section>
   )
+  const todoSection = (
+    <Section
+      key="todo"
+      id="home-todos"
+      title="やること"
+      action={
+        onNavigate && (
+          <SectionAction icon="add" onClick={() => onNavigate('/todo')}>
+            追加
+          </SectionAction>
+        )
+      }
+    >
+      {todos.status === 'loading' && <Note>読み込んでいます…</Note>}
+      {todos.status === 'error' && <Failed what="やること" onRetry={retry} />}
+      {todos.status === 'ok' &&
+        (() => {
+          const g = groupTodos(todos.value.todos, now)
+          // 期限切れ・今日まで・毎日のくりかえし（今日の回が未完了）
+          const list = [
+            ...g.overdue,
+            ...g.today,
+            ...g.repeating.filter((t) => t.repeat === 'daily'),
+          ]
+          // 緊急・期限切れは通常の2件とは別に残す。完了直後に隠すと取り消せなくなる。
+          let normal = 0
+          const visible =
+            size === 'normal'
+              ? list.slice(0, MAX_TODOS)
+              : expanded
+                ? list
+                : list.filter((t) => {
+                    if (t.priority === 3 || (t.dueAt !== null && t.dueAt < now)) return true
+                    normal += 1
+                    return normal <= 2 || done[doneKey(t)]
+                  })
+          const hidden = list.length - visible.length
+          if (list.length === 0)
+            return (
+              <Card padded>
+                <p className="text-ink/70">今日のやることはありません。</p>
+              </Card>
+            )
+          return (
+            <>
+              <Card as="ul">
+                {visible.map((t) => {
+                  const checked = Boolean(done[doneKey(t)])
+                  const assignee = t.assigneeMemberId ? byId(t.assigneeMemberId) : undefined
+                  return (
+                    <li key={t.id}>
+                      <Row
+                        aside={
+                          <span
+                            className={
+                              t.dueAt !== null && t.dueAt < now ? 'text-todo-strong' : undefined
+                            }
+                          >
+                            {assignee ? (
+                              <MemberName member={assignee} />
+                            ) : (
+                              !t.assigneeMemberId && '家族'
+                            )}
+                          </span>
+                        }
+                      >
+                        <label className="flex min-h-11 items-center gap-3">
+                          <input
+                            type="checkbox"
+                            className="ui-check"
+                            checked={checked}
+                            onChange={() => void complete(t)}
+                          />
+                          <span
+                            className={`line-clamp-2 min-w-0 break-words ${checked ? 'text-ink/45 line-through' : ''}`}
+                          >
+                            {t.priority === 3 && (
+                              <span className="mr-1 rounded bg-todo-strong px-1.5 text-white text-xs">
+                                緊急
+                              </span>
+                            )}
+                            {t.title}
+                            <span className="sr-only">
+                              （{t.dueAt !== null ? dueLabel(t.dueAt) : '毎日'}）
+                            </span>
+                          </span>
+                        </label>
+                      </Row>
+                    </li>
+                  )
+                })}
+              </Card>
+              {hidden > 0 &&
+                (size === 'small' ? (
+                  <button
+                    type="button"
+                    className="min-h-11 self-start px-2 font-bold text-home-strong underline underline-offset-4"
+                    onClick={() => setExpanded(true)}
+                  >
+                    ほか {hidden} 件をすべて見る
+                  </button>
+                ) : (
+                  <Note>ほか {hidden} 件</Note>
+                ))}
+            </>
+          )
+        })()}
+      {todoError && (
+        <p role="alert" className="text-sm">
+          完了にできませんでした（{todoError}）
+        </p>
+      )}
+    </Section>
+  )
+  const dinner = <HomeKondate key="dinner" state={feed.meals} onNavigate={onNavigate} />
+  // DOMの順も画面にそろえ、時間軸は予定と一緒に動かす。
+  if (first === 'dinner') return [dinner, eventSection, todoSection]
+  if (first === 'todo') return [todoSection, eventSection, dinner]
+  return [eventSection, todoSection, dinner]
 }
