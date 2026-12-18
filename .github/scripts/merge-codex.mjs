@@ -94,7 +94,8 @@ export function codexEvidence({
       }
       for (const l of lines) {
         if (!byBot(l) || l.original_commit_id === head || l.in_reply_to_id != null) continue
-        if (!earlier.has(l.pull_request_review_id) || !minor.test(l.body.trimStart())) return 'findings'
+        if (!earlier.has(l.pull_request_review_id) || !minor.test(l.body.trimStart()))
+          return 'findings'
       }
     }
     for (const l of lines) {
