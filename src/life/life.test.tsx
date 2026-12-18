@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { tabFromPath, titleOfPath } from '@/app/tabs'
@@ -13,7 +13,10 @@ afterEach(() => vi.unstubAllGlobals())
 describe('暮らしの入口', () => {
   it('持ち物の残りと明日のゴミを出し、各画面へ移る', async () => {
     const user = userEvent.setup()
-    route({
+    const calls = route({
+      'GET /api/kondate/items': () => Response.json({ items: [{ low: true }, { low: false }] }),
+      'GET /api/kondate/home?date=2027-01-10': () =>
+        Response.json({ date: '2027-01-10', shopping: { total: 9, checked: 2 } }),
       'GET /api/prep/items': () =>
         Response.json({ items: [{ checked: true }, { checked: false }, { checked: false }] }),
       'GET /api/garbage': () =>
@@ -33,11 +36,81 @@ describe('暮らしの入口', () => {
     expect(nav).toHaveBeenCalledWith('/prep')
     await user.click(screen.getByRole('button', { name: /ゴミ出し/ }))
     expect(nav).toHaveBeenCalledWith('/life/garbage')
+    await user.click(screen.getByRole('button', { name: /明日の持ち物.*3点のうち1点準備済み/ }))
+    expect(nav).toHaveBeenLastCalledWith('/prep')
+    await user.click(screen.getByRole('button', { name: /日用品.*残り少ない1品/ }))
+    expect(nav).toHaveBeenLastCalledWith('/life/items')
+    await user.click(screen.getByRole('button', { name: /買い物リスト.*いつでも あと7品/ }))
+    expect(nav).toHaveBeenLastCalledWith('/kondate/shopping?tab=buy')
+    expect(calls).toHaveLength(4)
     await user.click(screen.getByRole('button', { name: /家族・通知・文字/ }))
     expect(nav).toHaveBeenCalledWith('/life/settings')
     await user.click(screen.getByRole('button', { name: '使い方ガイド' }))
     expect(nav).toHaveBeenCalledWith('/life/guide')
     expect(titleOfPath('/life/guide')).toBe('使い方ガイド')
+  })
+
+  it('未設定の項目は追加へ誘導し、こんだて利用前を買い物の完了扱いにしない', async () => {
+    route({
+      'GET /api/prep/items': () => Response.json({ items: [] }),
+      'GET /api/garbage': () => Response.json({ days: [], rules: [] }),
+      'GET /api/kondate/items': () => Response.json({ items: [] }),
+      'GET /api/kondate/home': () =>
+        Response.json({ error: { code: 'kondate_closed' } }, { status: 403 }),
+    })
+    render(<LifeMenu onNavigate={vi.fn()} tomorrow="2027-01-11" />)
+    expect(await screen.findByText('収集日を設定')).toBeVisible()
+    expect(screen.getByText('持ち物を追加')).toBeVisible()
+    expect(screen.getByText('日用品を登録')).toBeVisible()
+    expect(screen.getByText('こんだての利用前')).toBeVisible()
+  })
+
+  it('通信失敗や不完全な集計は残り0にせず、成功したカードは開ける', async () => {
+    const user = userEvent.setup()
+    const nav = vi.fn()
+    const fail = () => Response.json({}, { status: 500 })
+    route({
+      'GET /api/prep/items': fail,
+      'GET /api/garbage': fail,
+      'GET /api/kondate/items': () => Response.json({ items: [{ low: false }] }),
+      'GET /api/kondate/home': () => Response.json({ date: '2027-01-10' }),
+    })
+    render(<LifeMenu onNavigate={nav} tomorrow="2027-01-11" />)
+    expect(await screen.findAllByText('取得できません')).toHaveLength(3)
+    await user.click(screen.getByRole('button', { name: /日用品.*残り少ない物なし/ }))
+    expect(nav).toHaveBeenCalledWith('/life/items')
+    expect(screen.queryByText(/そろっています|収集なし|購入済み/)).toBeNull()
+  })
+
+  it('日本時間で日付が変わったら明日の表示を入れ替え、前の集計を残さない', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2027-01-10T23:59:59+09:00'))
+      const calls = route({
+        'GET /api/prep/items?date=2027-01-11': () => Response.json({ items: [{ checked: true }] }),
+        'GET /api/prep/items?date=2027-01-12': () => Response.json({ items: [{ checked: false }] }),
+        'GET /api/garbage': () =>
+          Response.json({
+            days: [{ date: '2027-01-11', names: ['資源ゴミ'] }],
+            rules: [{ id: 'g' }],
+          }),
+        'GET /api/kondate/items': () => Response.json({ items: [] }),
+        'GET /api/kondate/home': () =>
+          Response.json({ date: '2027-01-10', shopping: { total: 2, checked: 2 } }),
+      })
+      render(<LifeMenu onNavigate={vi.fn()} tomorrow="2027-01-11" />)
+      await act(() => vi.advanceTimersByTimeAsync(500))
+      expect(screen.getByText('持ち物はそろっています')).toBeVisible()
+      expect(screen.getByText('いつでも 購入済み')).toBeVisible()
+      expect(screen.getByText('明日は資源ゴミ')).toBeVisible()
+      await act(() => vi.advanceTimersByTimeAsync(1000))
+      expect(screen.getByText('持ち物はあと1つです')).toBeVisible()
+      expect(screen.getByText('明日は収集なし')).toBeVisible()
+      expect(screen.queryByText('いつでも 購入済み')).toBeNull()
+      expect(calls).toHaveLength(8)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('明日の準備は暮らしのタブの中の画面で、見出しを持つ', () => {

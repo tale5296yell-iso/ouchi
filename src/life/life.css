@@ -1,0 +1,77 @@
+.life-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: relative;
+  isolation: isolate;
+  padding: 1rem 1.15rem;
+  min-height: 9.5rem;
+  gap: 0.5rem;
+  border-radius: 1.3rem;
+  background:
+    radial-gradient(ellipse 48% 110% at 85% 70%, var(--tab-header) 35%, transparent 85%),
+    linear-gradient(125deg, var(--tab-selected), var(--card));
+  border: 1px solid color-mix(in srgb, var(--tab-base) 25%, var(--card));
+}
+.life-hero-art {
+  pointer-events: none;
+  width: 35%;
+  flex-shrink: 0;
+  position: relative;
+}
+.life-hero-art::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 86% 7% 3%;
+  border-radius: 50%;
+  background-color: color-mix(in srgb, var(--tab-strong) 16%, transparent);
+}
+.life-hero-art img {
+  width: 100%;
+  height: 7rem;
+  object-fit: contain;
+}
+.life-grid {
+  display: grid;
+  gap: 0.75rem;
+}
+.life-grid .ui-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  padding: 0.65rem 0.85rem 0.85rem;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, currentColor 9%, var(--card)),
+    var(--card) 85%
+  );
+  border-color: color-mix(in srgb, currentColor 14%, var(--card));
+  text-align: left;
+}
+.life-grid button:active,
+.life-hero:active {
+  box-shadow: inset 0 0 0 2px currentColor;
+}
+@media (max-width: 359px) {
+  .life-grid {
+    gap: 0.5rem;
+  }
+  .life-grid .ui-card {
+    padding: 0.6rem;
+  }
+}
+@media (max-width: 340px) {
+  .life-hero-art {
+    display: none;
+  }
+  .life-hero {
+    min-height: auto;
+  }
+}
+
+/* 文字が大きいときは1列で、見出しの途切れを防ぐ。 */
+.life-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+}
