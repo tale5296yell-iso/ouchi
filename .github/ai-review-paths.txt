@@ -11,6 +11,6 @@ server/auth*
 server/*share*
 server/*google*
 server/ai/*
-.github/ai-review-paths.txt
+.github/*
 server/*asset*
 scripts/check-assets.mjs
