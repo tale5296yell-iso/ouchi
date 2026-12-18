@@ -1,3 +1,4 @@
+// ai-fix:review-mode-v1
 // 実行元は ai-fix.yml。PR の中のコードを実行せず、基点の版からこの2ファイルを読む。
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
@@ -8,13 +9,13 @@ import { codexResult, decideFix } from './ai-fix-guard.mjs'
 const actions = 'github-actions[bot]'
 const human = '人の確認待ち'
 const mask = (text) => text.replaceAll('@', '＠')
-const marker = /^<!-- ai-fix:v2 ([12]) ([0-9a-f]{40}) (-|[0-9a-f]{40}) -->/
+const marker = /^<!-- ai-fix:v2 ([12]) ([0-9a-f]{40}) (-|[0-9a-f]{40}) -->(?=\n|$)/
 
 export function history(comments) {
   return comments
     .flatMap((c) => {
       const m = c.user.login === actions && c.user.type === 'Bot' && c.body.match(marker)
-      return m ? [{ round: Number(m[1]), head: m[2], id: c.id }] : []
+      return m ? [{ round: Number(m[1]), head: m[2], next: m[3], id: c.id }] : []
     })
     .sort((a, b) => a.round - b.round)
 }
@@ -84,6 +85,9 @@ export async function run(stage, env, event, request = api, pause = sleep) {
   const out = (name, value) => appendFileSync(env.GITHUB_OUTPUT, name + '=' + value + '\n')
   const limit = Number(env.MAX_ROUNDS)
   const collector = env.COLLECT === 'true'
+  // 旧ワークフローの呼び出しや、担当と入口が異なる入力では何もしない。
+  const mode = env.REVIEW_MODE
+  if (collector ? !['claude', 'full'].includes(mode) : mode !== 'codex') return
   const getPull = () => request(pr)
   const current = (pull) =>
     pull.state === 'open' &&
@@ -94,6 +98,14 @@ export async function run(stage, env, event, request = api, pause = sleep) {
     pull.head.ref === event.pull_request.head.ref &&
     !pull.labels.some((l) => ['review:skip', human].includes(l.name))
   const full = (pull) => pull.labels.some((l) => ['ai-review:full', 'review:full'].includes(l.name))
+  const matchesMode = (p, attempts) => {
+    if (full(p)) return mode === 'full'
+    if (!p.head.ref.startsWith('codex/')) return mode === 'codex'
+    // Codex 作で Codex の投稿を受けるのは、初回の自動修正後に再確認を依頼した版だけ。
+    if (attempts.some((a) => a.round === 1 && a.next === head))
+      return mode === 'codex' && p.labels.some((l) => l.name === 'ai-review:codex')
+    return mode === 'claude' && p.labels.some((l) => l.name === 'ai-review:claude')
+  }
   const stop = (reason) => {
     const p = getPull()
     if (
@@ -153,7 +165,7 @@ export async function run(stage, env, event, request = api, pause = sleep) {
       last.head !== head ||
       last.round !== Number(env.ROUND) ||
       !pull.labels.some((l) => l.name === 'AIの直し-v2-' + last.round) ||
-      full(pull) !== collector
+      !matchesMode(pull, log)
     )
       throw Error('予約後に状態が変わりました')
     const next = env.NEXT_SHA || '-'
@@ -183,12 +195,11 @@ export async function run(stage, env, event, request = api, pause = sleep) {
     out('hold', reason ? 'yes' : 'no')
     return
   }
-  // 両者確認は、先に届いた単独イベントをここで除外する。
-  if (!collector && full(pull)) return
-  if (collector && !full(pull)) return stop('両者の確認指定が変わりました。')
+  if (mode !== 'full' && full(pull)) return
+  if (mode === 'full' && !full(pull)) return stop('両者の確認指定が変わりました。')
   const source = collector ? 'collector' : 'review'
-  const mode = collector ? 'full' : 'codex'
   const attempts = history(comments())
+  if (!matchesMode(pull, attempts)) return
   const decide = (p, results) =>
     decideFix({ repo, number, pull: p, head, mode, source, results, attempts, limit })
   const pre = decide(pull, {})
@@ -197,10 +208,11 @@ export async function run(stage, env, event, request = api, pause = sleep) {
 
   const results = {}
   if (collector) results.claude = claudeResult(env.CLAUDE_RESULT, head)
+  if (mode === 'claude' && results.claude.failed) return stop('Claude の単独確認を完了できません。')
   let lines = []
   let sawReceipt = false
   // 最終の照会で初めて報告が届いたときも、1回だけ猶予を設ける。
-  const polls = collector ? 40 : 3
+  const polls = mode === 'claude' ? 0 : collector ? 40 : 3
   for (let i = 0; i < polls || (i === polls && sawReceipt); i++) {
     if (i) await pause(collector ? 15000 : 3000)
     if (!current(getPull())) return
@@ -237,7 +249,7 @@ export async function run(stage, env, event, request = api, pause = sleep) {
     }
   }
   const fresh = getPull()
-  if (full(fresh) !== collector || !current(fresh)) return
+  if (!current(fresh) || !matchesMode(fresh, attempts)) return
   const decision = decide(fresh, results)
   if (decision.action === 'skip') return
   if (decision.action !== 'fix') return stop(decision.reason)

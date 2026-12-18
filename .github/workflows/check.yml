@@ -50,3 +50,13 @@ jobs:
           else echo "::error::ロックファイルがありません"; exit 1; fi
       - name: 確認
         run: ${{ env.CHECK_COMMAND }}
+      - name: 確認した組 ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }}
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          # 浅い取得でも、実際に検査したマージコミットの親を直接読める。
+          test "$(git cat-file -p HEAD | sed -n '2,3p')" = "$(printf 'parent %s\n' "$BASE" "$HEAD_SHA")"
