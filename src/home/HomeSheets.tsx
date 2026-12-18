@@ -23,6 +23,7 @@ import {
   type Member,
 } from '@/schedule/types'
 import { Sheet } from '@/ui/Sheet'
+import { MemberAvatar } from './MemberAvatar'
 import { isHomeRecurring } from './useHomeSchedule'
 
 /*
@@ -83,18 +84,6 @@ function Phrases({ text, sep = '・' }: { text: string; sep?: string }) {
         </span>
       ))}
     </>
-  )
-}
-
-function Avatar({ member }: { member: Member }) {
-  return (
-    <span
-      aria-hidden
-      className="grid size-7 shrink-0 place-items-center rounded-full font-bold text-[0.75rem] text-white shadow-[0_1px_2px_#0002] ring-2 ring-[#fffdf8]"
-      style={{ background: member.color }}
-    >
-      {member.shortLabel}
-    </span>
   )
 }
 
@@ -275,7 +264,7 @@ function EventSheetBody({
             <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5">
               {who.map((m) => (
                 <span key={m.id} className="inline-flex items-center gap-1.5">
-                  <Avatar member={m} />
+                  <MemberAvatar size="large" member={m} />
                   {m.displayName}
                 </span>
               ))}
@@ -458,7 +447,7 @@ function CarSheetBody({
       <dl className="mt-4 divide-y divide-ink/[0.07] rounded-[1.3rem] border border-ink/[0.06] bg-white px-4 shadow-[0_2px_10px_-4px_#33503f1f]">
         <Fact icon={<UserRound className="size-[1.05rem]" />} label="予約した人">
           <span className="mt-0.5 inline-flex items-center gap-1.5">
-            {reserver && <Avatar member={reserver} />}
+            {reserver && <MemberAvatar size="large" member={reserver} />}
             {car.mine ? '自分' : (reserver?.displayName ?? '家族')}
           </span>
         </Fact>

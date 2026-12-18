@@ -468,3 +468,18 @@ input[type="radio"] {
 .sheet-tone-schedule {
   background: linear-gradient(180deg, #e2ebf4 0, #f3f6f8 5.5rem, #fffdf8 11rem);
 }
+
+/* タブを移ったときだけ短く現れる。シートと戻る操作の位置は変えない。 */
+@media (prefers-reduced-motion: no-preference) {
+  .tab-content {
+    animation: tab-arrive 160ms ease-out;
+  }
+}
+@keyframes tab-arrive {
+  from {
+    opacity: 0.82;
+  }
+  to {
+    opacity: 1;
+  }
+}

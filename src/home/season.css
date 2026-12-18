@@ -1,0 +1,27 @@
+/* 丘の前、家と車の画像の後ろ。舞台が文字拡大で伸びても接地点は動かさない。 */
+.season-garden {
+  position: absolute;
+  right: -4%;
+  bottom: 0;
+  width: min(21%, 5rem);
+  height: auto;
+  pointer-events: none;
+}
+.season-garden.is-night {
+  filter: brightness(0.75) saturate(0.8);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .season-crown {
+    transform-origin: 49px 84px;
+    animation: garden-breeze 3.6s ease-in-out;
+  }
+}
+@keyframes garden-breeze {
+  30% {
+    transform: rotate(2deg);
+  }
+  65% {
+    transform: rotate(-1deg);
+  }
+}

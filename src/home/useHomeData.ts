@@ -39,14 +39,12 @@ export function useRefreshTick(day: string) {
       clearInterval(id)
     }
   }, [bump])
-  // 日付が変わったら取り直す（最初の描画では取り直さない）
-  const firstDay = useRef(day)
-  useEffect(() => {
-    if (day !== firstDay.current) {
-      firstDay.current = day
-      bump()
-    }
-  }, [day, bump])
+  // 日付と更新番号を同じ描画で切り替え、新しい日付での二重取得を防ぐ。
+  const [seenDay, setSeenDay] = useState(day)
+  if (seenDay !== day) {
+    setSeenDay(day)
+    bump()
+  }
   return { tick, refresh: bump }
 }
 

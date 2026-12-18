@@ -10,6 +10,7 @@ import {
   type Member,
 } from '@/schedule/types'
 import { relationText, type SheetTarget } from './HomeSheets'
+import { MemberAvatar } from './MemberAvatar'
 import './timeline.css'
 
 type Pair = { event: EventView; car: CarView }
@@ -63,7 +64,13 @@ function scale(slots: Span[], day: number) {
   return { from, to, position, label, step }
 }
 
-type Row = { slot: DetailedEvent | CarView; title: string; label: string; open: () => void }
+type Row = {
+  slot: DetailedEvent | CarView
+  title: string
+  member?: Member
+  label: string
+  open: () => void
+}
 
 export function HomeTimeline({ pairs, cars, members, now, onOpenSheet }: Props) {
   const day = startOfDay(ymdOf(now))
@@ -79,10 +86,11 @@ export function HomeTimeline({ pairs, cars, members, now, onOpenSheet }: Props) 
       open: () => onOpenSheet?.({ kind: 'event', event, members, now }),
     })
   function addCar(slot: CarView, label: string) {
-    const name = members.find((m) => m.id === slot.reservedBy)?.displayName
+    const member = members.find((m) => m.id === slot.reservedBy)
     rows.push({
       slot,
-      title: name ?? (slot.mine ? '自分' : '家族'),
+      member,
+      title: slot.mine ? '自分' : (member?.displayName ?? '家族'),
       label,
       open: () => onOpenSheet?.({ kind: 'car', car: slot, cars, events: [], members, now }),
     })
@@ -158,7 +166,7 @@ function Timeline({
           <span className="timeline-now" style={{ left: `${position(now)}%` }} />
         )}
       </div>
-      {rows.map(({ slot, title, label: kind, open }) => {
+      {rows.map(({ slot, title, member, label: kind, open }) => {
         const event = 'title' in slot
         const Icon = event ? CalendarDays : CarFront
         const start = Math.max(day, slot.startAt)
@@ -174,7 +182,11 @@ function Timeline({
             >
               <span className="timeline-info font-semibold text-sm">
                 <span className="flex items-center gap-1">
-                  <Icon aria-hidden className="size-4 shrink-0" />
+                  {member ? (
+                    <MemberAvatar member={member} size="small" />
+                  ) : (
+                    <Icon aria-hidden className="size-4 shrink-0" />
+                  )}
                   {kind}
                 </span>
                 <span className="min-w-0 truncate font-bold text-base text-ink">{title}</span>
