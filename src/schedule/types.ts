@@ -63,7 +63,13 @@ export type BusyEvent = {
 
 export type EventView = DetailedEvent | BusyEvent
 
-export type Member = { id: string; displayName: string; color: string; shortLabel: string }
+export type Member = {
+  id: string
+  displayName: string
+  color: string
+  shortLabel: string
+  avatarKey?: string | null
+}
 
 export function isDetailed(e: EventView): e is DetailedEvent {
   return 'title' in e

@@ -1,6 +1,7 @@
 import { CalendarDays, Check, ListChecks, Lock, Plus, Repeat as RepeatIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
+import { MemberAvatar } from '@/home/MemberAvatar'
 import { ApiError, api } from '@/lib/api'
 import type { Member } from '@/schedule/types'
 import { dueLabel, GROUP_LABELS, type Groups, groupTodos } from './group'
@@ -271,8 +272,17 @@ function TodoRow({
             {t.done && doneBy && <span>{doneBy.displayName}が完了</span>}
           </p>
         </span>
-        <span className="shrink-0 pt-0.5 text-muted-foreground text-sm">
-          {assignee ? assignee.displayName : t.kind === 'personal' ? '' : '家族'}
+        <span className="inline-flex max-w-[38%] shrink-0 items-center gap-1 pt-0.5 text-muted-foreground text-sm">
+          {assignee ? (
+            <>
+              <MemberAvatar member={assignee} size="small" />
+              <span className="wrap-anywhere">{assignee.displayName}</span>
+            </>
+          ) : t.kind === 'personal' ? (
+            ''
+          ) : (
+            '家族'
+          )}
         </span>
       </button>
     </div>

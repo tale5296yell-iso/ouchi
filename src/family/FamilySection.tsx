@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import type { Me } from '@/auth/useMe'
-import { api } from '@/lib/api'
+import { MemberAvatar } from '@/home/MemberAvatar'
+import { ApiError, api } from '@/lib/api'
+import { AvatarPicker } from './AvatarPicker'
 import { MEMBER_COLORS } from './colors'
-import { MemberBadge, ProfileFields, type ProfileValue } from './ProfileFields'
+import { ProfileFields, type ProfileValue } from './ProfileFields'
 
-type Member = {
+type Member = ProfileValue & {
   id: string
   role: 'admin' | 'adult' | 'child'
-  displayName: string
-  color: string
-  shortLabel: string
   hasAccount: boolean
 }
 type Invitation = { id: string; role: string; expiresAt: number }
@@ -30,6 +29,7 @@ export function FamilySection({ me, onChanged }: { me: Me; onChanged: () => void
 
   const load = useCallback(async () => {
     try {
+      setError(null)
       const fam = await api<{ members: Member[] }>('/family')
       setMembers(fam.members)
       if (isAdmin)
@@ -48,15 +48,16 @@ export function FamilySection({ me, onChanged }: { me: Me; onChanged: () => void
   return (
     <section className="flex flex-col gap-4">
       <h2 className="text-lg">家族</h2>
+      {error && <p role="alert">{error}</p>}
       <ul className="flex flex-col gap-3">
         {members.map((m) => {
           const canEdit = m.id === me.member?.id || isAdmin
           return (
             <li key={m.id} className="flex flex-col gap-2">
               <div className="flex items-center gap-3">
-                <MemberBadge color={m.color} shortLabel={m.shortLabel} />
+                <MemberAvatar member={m} size="choice" />
                 <div className="flex min-w-0 flex-1 flex-col">
-                  <span className="font-bold">{m.displayName}</span>
+                  <span className="wrap-anywhere font-bold">{m.displayName}</span>
                   <span className="text-sm text-ink/70">
                     {ROLE[m.role]}
                     {!m.hasAccount && '・アカウントなし'}
@@ -69,8 +70,10 @@ export function FamilySection({ me, onChanged }: { me: Me; onChanged: () => void
                 )}
               </div>
               {editing === m.id && (
-                <EditMember
+                <MemberForm
                   member={m}
+                  members={members}
+                  reload={load}
                   onDone={async (changed) => {
                     setEditing(null)
                     if (changed) {
@@ -84,82 +87,111 @@ export function FamilySection({ me, onChanged }: { me: Me; onChanged: () => void
           )
         })}
       </ul>
-      {isAdmin && <AddChild members={members} onAdded={load} />}
+      {isAdmin &&
+        (editing === 'new' ? (
+          <MemberForm
+            members={members}
+            reload={load}
+            onDone={async (changed) => {
+              setEditing(null)
+              if (changed) await load()
+            }}
+          />
+        ) : (
+          <button
+            type="button"
+            className={`${button} self-start`}
+            onClick={() => setEditing('new')}
+          >
+            子どもを足す
+          </button>
+        ))}
       {isAdmin && <Invite invites={invites} onChanged={load} />}
     </section>
   )
 }
 
-function EditMember({ member, onDone }: { member: Member; onDone: (changed: boolean) => void }) {
-  const [value, setValue] = useState<ProfileValue>(member)
+function MemberForm({
+  member,
+  members,
+  reload,
+  onDone,
+}: {
+  member?: Member
+  members: Member[]
+  reload: () => Promise<void>
+  onDone: (changed: boolean) => void
+}) {
+  const [value, setValue] = useState<ProfileValue>(() => {
+    if (member) {
+      const { displayName, shortLabel, color, avatarKey } = member
+      return { displayName, shortLabel, color, avatarKey }
+    }
+    const unused = MEMBER_COLORS.find((c) => !members.some((m) => m.color === c.value))
+    return { displayName: '', shortLabel: '', color: (unused ?? MEMBER_COLORS[0]).value }
+  })
+  const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   return (
     <form
-      className="flex flex-col gap-3 rounded-xl bg-(--tab-selected) p-3"
       onSubmit={async (e) => {
         e.preventDefault()
+        if (saving) return
+        setSaving(true)
+        setError(null)
         try {
-          await api(`/family/members/${member.id}`, { method: 'PATCH', body: value })
+          // 絵を選んだときは1文字を重ねて入力させない。既存の略字は残す。
+          const body = { ...value }
+          if (body.avatarKey) {
+            const text = body.shortLabel.trim() || body.displayName.trim()
+            body.shortLabel =
+              typeof Intl.Segmenter === 'function'
+                ? (new Intl.Segmenter('ja').segment(text).containing(0)?.segment ?? '')
+                : (Array.from(text)[0] ?? '')
+          }
+          if (member) {
+            if (member.avatarKey === body.avatarKey) delete body.avatarKey
+            await api(`/family/members/${member.id}`, { method: 'PATCH', body })
+          } else await api('/family/members', { method: 'POST', body: { ...body, role: 'child' } })
           onDone(true)
         } catch (err) {
+          if (err instanceof ApiError && err.status === 409) {
+            await reload()
+            setValue((v) => ({ ...v, avatarKey: member?.avatarKey ?? null }))
+          }
           setError((err as Error).message)
+          setSaving(false)
         }
       }}
     >
-      <ProfileFields value={value} onChange={setValue} idPrefix={`edit-${member.id}`} />
-      {error && <p role="alert">{error}</p>}
-      <div className="flex gap-2">
-        <button type="submit" className={primary}>
-          保存
-        </button>
-        <button type="button" className={button} onClick={() => onDone(false)}>
-          やめる
-        </button>
-      </div>
-    </form>
-  )
-}
-
-function AddChild({ members, onAdded }: { members: Member[]; onAdded: () => Promise<void> }) {
-  const unused = MEMBER_COLORS.find((c) => !members.some((m) => m.color === c.value))
-  const empty = { displayName: '', shortLabel: '', color: (unused ?? MEMBER_COLORS[0]).value }
-  const [open, setOpen] = useState(false)
-  const [value, setValue] = useState<ProfileValue>(empty)
-  const [error, setError] = useState<string | null>(null)
-
-  if (!open) {
-    return (
-      <button type="button" className={`${button} self-start`} onClick={() => setOpen(true)}>
-        子どもを足す
-      </button>
-    )
-  }
-  return (
-    <form
-      className="flex flex-col gap-3 rounded-xl bg-(--tab-selected) p-3"
-      onSubmit={async (e) => {
-        e.preventDefault()
-        try {
-          await api('/family/members', { method: 'POST', body: { ...value, role: 'child' } })
-          setOpen(false)
-          setValue(empty)
-          await onAdded()
-        } catch (err) {
-          setError((err as Error).message)
-        }
-      }}
-    >
-      <p className="font-bold">子どものプロフィール</p>
-      <ProfileFields value={value} onChange={setValue} idPrefix="child" />
-      {error && <p role="alert">{error}</p>}
-      <div className="flex gap-2">
-        <button type="submit" className={primary}>
-          足す
-        </button>
-        <button type="button" className={button} onClick={() => setOpen(false)}>
-          やめる
-        </button>
-      </div>
+      <fieldset
+        disabled={saving}
+        className="flex min-w-0 flex-col gap-3 rounded-2xl bg-(--tab-selected) p-3"
+      >
+        {!member && <p className="font-bold">子どものプロフィール</p>}
+        <AvatarPicker
+          value={value}
+          others={members.filter((m) => m.id !== member?.id)}
+          onSelect={(avatarKey) => {
+            setValue({ ...value, avatarKey })
+            setError(null)
+          }}
+        />
+        <ProfileFields
+          value={value}
+          onChange={setValue}
+          idPrefix={member ? `edit-${member.id}` : 'child'}
+        />
+        {error && <p role="alert">{error}</p>}
+        <div className="flex gap-2">
+          <button type="submit" className={primary}>
+            {member ? '保存' : '足す'}
+          </button>
+          <button type="button" className={button} onClick={() => onDone(false)}>
+            やめる
+          </button>
+        </div>
+      </fieldset>
     </form>
   )
 }

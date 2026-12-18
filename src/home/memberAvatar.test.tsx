@@ -8,7 +8,13 @@ import { HomeTimeline } from './HomeTimeline'
 import { HomeToday, homeResponse } from './homeFixture'
 import { MemberAvatar } from './MemberAvatar'
 
-const member: Member = { id: 'm1', displayName: 'ユウ', shortLabel: 'ゆ', color: '#83d7d9' }
+const member: Member = {
+  id: 'm1',
+  displayName: 'ユウ',
+  shortLabel: 'ゆ',
+  avatarKey: 'rabbit',
+  color: '#83d7d9',
+}
 const now = Math.floor(Date.now() / 1000)
 const startAt = startOfDay(ymdOf(now)) + 36000
 const time = { startAt, endAt: startAt + 3600 }
@@ -29,14 +35,16 @@ const event: DetailedEvent = {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('ホームの家族アバター', () => {
-  it('家族色と略字で絵を選ぶ。読み上げに名前を二重に載せない', () => {
+  it('略字を変えても選んだ絵を保つ。読み上げに名前を二重に載せない', () => {
     const { container, rerender } = render(<MemberAvatar member={member} />)
     const icon = container.querySelector('svg')
     expect(icon).toHaveAttribute('aria-hidden', 'true')
     expect(icon).toHaveStyle({ color: member.color })
-    const ears = icon?.querySelector('path')?.getAttribute('d')
+    const face = icon?.innerHTML
     rerender(<MemberAvatar member={{ ...member, shortLabel: 'よ' }} />)
-    expect(icon?.querySelector('path')?.getAttribute('d')).not.toBe(ears)
+    expect(icon?.innerHTML).toBe(face)
+    rerender(<MemberAvatar member={{ ...member, avatarKey: null }} />)
+    expect(icon).toHaveTextContent('ゆ')
   })
   it('時間軸の本人の車はプロフィールが取れても「自分」と読める', () => {
     const car = { ...time, id: 'c', mine: true, label: '車の予約あり', reservedBy: member.id }
@@ -55,8 +63,8 @@ describe('ホームの家族アバター', () => {
     render(<HomeToday onOpenSheet={vi.fn()} />)
     const named = await screen.findByRole('button', { name: /習い事.*ユウ/ })
     const busy = screen.getByRole('button', { name: /予定あり/ })
-    expect(named.querySelector('svg[viewBox="0 0 32 32"]')).not.toBeNull()
-    expect(busy.querySelector('svg[viewBox="0 0 32 32"]')).toBeNull()
+    expect(named.querySelector('svg[viewBox="0 0 64 64"]')).not.toBeNull()
+    expect(busy.querySelector('svg[viewBox="0 0 64 64"]')).toBeNull()
     expect(busy).not.toHaveTextContent(member.displayName)
   })
 })

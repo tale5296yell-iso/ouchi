@@ -27,6 +27,82 @@ describe('プロフィール', () => {
   })
 })
 
+describe('家族のアイコン', () => {
+  const child = { role: 'child', displayName: 'たろう', color: '#e9a03b', shortLabel: 'た' }
+
+  async function familyIcons() {
+    const { env, admin, db } = await adminWithFamily()
+    const add = (avatarKey?: unknown) =>
+      api(env, admin, '/family/members', 'POST', { ...child, avatarKey })
+    const edit = (id: string, avatarKey?: unknown) =>
+      api(env, admin, `/family/members/${id}`, 'PATCH', { ...child, avatarKey })
+    const list = async () => {
+      const result = (await (await api(env, admin, '/family')).json()) as {
+        members: { id: string; avatarKey: string | null }[]
+      }
+      return result.members
+    }
+    return { db, add, edit, list }
+  }
+
+  it('追加、変更、同じアイコンの再保存ができ、省略は維持、null は1文字に戻す', async () => {
+    const { add, edit, list } = await familyIcons()
+    const created = await add('cat')
+    expect(created.status).toBe(201)
+    const { id } = (await created.json()) as { id: string }
+    const current = async () => (await list()).find((m) => m.id === id)?.avatarKey
+    expect(await current()).toBe('cat')
+    expect((await edit(id, 'bear')).status).toBe(200)
+    expect((await edit(id, 'bear')).status).toBe(200)
+    expect((await edit(id)).status).toBe(200)
+    expect(await current()).toBe('bear')
+    expect((await add('bear')).status).toBe(409)
+    expect((await edit(id, null)).status).toBe(200)
+    expect(await current()).toBeNull()
+    expect((await add('bear')).status).toBe(201)
+  })
+
+  it('一覧にないキーと文字列以外は保存しない', async () => {
+    const { add, edit, list } = await familyIcons()
+    const [{ id }] = await list()
+    for (const key of ['unknown', '', 42, ['cat']]) {
+      expect((await add(key)).status).toBe(400)
+      expect((await edit(id, key)).status).toBe(400)
+    }
+    expect(await list()).toMatchObject([{ avatarKey: null }])
+  })
+
+  it('同時に同じアイコンで追加・更新しても片方しか保存されない', async () => {
+    const { add, edit, list } = await familyIcons()
+    const created = await Promise.all([add('cute-1'), add('cute-1')])
+    expect(created.map((r) => r.status).sort()).toEqual([201, 409])
+    const pair = await list()
+    expect(pair).toHaveLength(2)
+    const updated = await Promise.all(pair.map((m) => edit(m.id, 'cool-8')))
+    expect(updated.map((r) => r.status).sort()).toEqual([200, 409])
+    expect(await updated.find((r) => r.status === 409)?.json()).toMatchObject({
+      error: { code: 'avatar_taken' },
+    })
+    const saved = await list()
+    expect(saved.filter((m) => m.avatarKey === 'cool-8')).toHaveLength(1)
+    const i = updated.findIndex((r) => r.status === 409)
+    expect(saved).toContainEqual(expect.objectContaining(pair[i]))
+  })
+
+  it('別の家族や削除済みの人が使ったアイコンは選べる', async () => {
+    const { db, add } = await familyIcons()
+    db.prepare("INSERT INTO families VALUES ('f2', 'よその家', 'Asia/Tokyo', 0, 0)").run()
+    db.prepare(
+      "INSERT INTO members (id, family_id, role, display_name, color, short_label, avatar_key, created_at, updated_at) VALUES ('m9', 'f2', 'adult', 'よそ', '#4caf50', 'よ', 'cat', 0, 0)",
+    ).run()
+    const r = await add('cat')
+    expect(r.status).toBe(201)
+    const { id } = (await r.json()) as { id: string }
+    db.prepare('UPDATE members SET deleted_at = 1 WHERE id = ?').run(id)
+    expect((await add('cat')).status).toBe(201)
+  })
+})
+
 describe('招待', () => {
   it('招待のリンクで、自分の ID とパスワードを決めて家族に入れる', async () => {
     const { env, admin } = await adminWithFamily()
@@ -133,7 +209,7 @@ describe('権限', () => {
       members: { id: string }[]
     }
     const [isoId, hanaId] = fam.members.map((m) => m.id)
-    const edit = { displayName: 'はなちゃん', color: '#7a5cc4', shortLabel: 'は' }
+    const edit = { displayName: 'はなちゃん', color: '#7a5cc4', shortLabel: 'は', avatarKey: 'cat' }
     expect((await api(env, spouse, `/family/members/${hanaId}`, 'PATCH', edit)).status).toBe(200)
     expect((await api(env, spouse, `/family/members/${isoId}`, 'PATCH', edit)).status).toBe(403)
   })

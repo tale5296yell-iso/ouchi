@@ -1,5 +1,6 @@
 import { CarFront, ChevronRight, Lock, Repeat } from 'lucide-react'
 import type { CSSProperties } from 'react'
+import { MemberAvatar } from '@/home/MemberAvatar'
 import { DAY, hhmm, startOfDay, timeLabel, type Ymd, ymdOf } from './date'
 import { describeRule } from './repeat'
 import { type dayTimeline, eventMembers } from './timeline'
@@ -36,7 +37,8 @@ function TimeColumn({
 function Person({ member }: { member: Member }) {
   return (
     <span className="agenda-person" style={{ '--who': member.color } as CSSProperties}>
-      {member.displayName}
+      {member.avatarKey && <MemberAvatar member={member} size="small" />}
+      <span>{member.displayName}</span>
     </span>
   )
 }

@@ -1,5 +1,6 @@
 import { type Context, Hono } from 'hono'
 
+import { isAvatarKey } from '../../src/family/avatarCatalog'
 import { requireMember, requireUser } from '../auth/require'
 import type { AppEnv } from '../env'
 import { hashToken, nowSec, randomToken } from '../lib/crypto'
@@ -20,6 +21,22 @@ const notFound = (c: C) => c.json({ error: { code: 'not_found', message: '見つ
 const forbidden = (c: C) =>
   c.json({ error: { code: 'forbidden', message: '管理者だけができます' } }, 403)
 
+const avatarTaken = (c: C) =>
+  c.json(
+    {
+      error: {
+        code: 'avatar_taken',
+        message: 'このアイコンは家族が使っています。別のアイコンを選んでください。',
+      },
+    },
+    409,
+  )
+
+// 空き確認と保存を同じ文で行う。1文字表示（NULL）は何人でも選べる。
+const avatarAvailable = `NOT EXISTS (
+  SELECT 1 FROM members WHERE family_id = ? AND id <> ? AND deleted_at IS NULL AND avatar_key = ?
+)`
+
 family.use('*', requireUser)
 family.use('/*', requireMember)
 
@@ -31,11 +48,11 @@ family.get('/', async (c) => {
     .first<{ id: string; name: string }>()
   const members = await c.env.DB.prepare(
     `SELECT id, role, display_name AS displayName, color, short_label AS shortLabel,
-            user_id IS NOT NULL AS hasAccount
+            avatar_key AS avatarKey, user_id IS NOT NULL AS hasAccount
        FROM members WHERE family_id = ? AND deleted_at IS NULL ORDER BY created_at`,
   )
     .bind(me.familyId)
-    .all<{ hasAccount: number }>()
+    .all<{ hasAccount: number; avatarKey: string | null }>()
   return c.json({
     family: fam,
     members: members.results.map((m) => ({ ...m, hasAccount: Boolean(m.hasAccount) })),
@@ -50,16 +67,32 @@ family.post('/members', async (c) => {
   const displayName = text(body.displayName, 20)
   const color = memberColor(body.color)
   const shortLabel = oneChar(body.shortLabel)
+  const avatarKey = body.avatarKey ?? null
+  if (avatarKey !== null && !isAvatarKey(avatarKey)) return bad(c, 'アイコンを選び直してください')
   const role = body.role === 'child' || body.role === 'adult' ? body.role : null
   if (!displayName || !color || !shortLabel || !role) return bad(c, '入力を確かめてください')
   const now = nowSec()
   const id = crypto.randomUUID()
-  await c.env.DB.prepare(
-    `INSERT INTO members (id, family_id, role, display_name, color, short_label, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  const result = await c.env.DB.prepare(
+    `INSERT INTO members (id, family_id, role, display_name, color, short_label, avatar_key, created_at, updated_at)
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${avatarAvailable}`,
   )
-    .bind(id, me.familyId, role, displayName, color, shortLabel, now, now)
+    .bind(
+      id,
+      me.familyId,
+      role,
+      displayName,
+      color,
+      shortLabel,
+      avatarKey,
+      now,
+      now,
+      me.familyId,
+      id,
+      avatarKey,
+    )
     .run()
+  if (!result.meta.changes) return avatarTaken(c)
   return c.json({ id }, 201)
 })
 
@@ -79,12 +112,30 @@ family.patch('/members/:id', async (c) => {
   const displayName = text(body.displayName, 20)
   const color = memberColor(body.color)
   const shortLabel = oneChar(body.shortLabel)
+  const avatarKey = body.avatarKey ?? null
+  if (avatarKey !== null && !isAvatarKey(avatarKey)) return bad(c, 'アイコンを選び直してください')
   if (!displayName || !color || !shortLabel) return bad(c, '入力を確かめてください')
-  await c.env.DB.prepare(
-    'UPDATE members SET display_name = ?, color = ?, short_label = ?, updated_at = ? WHERE id = ?',
+  // 旧画面からの変更では、その時点のアイコンをそのまま残す。
+  const result = await c.env.DB.prepare(
+    `UPDATE members SET display_name = ?, color = ?, short_label = ?, updated_at = ?,
+            avatar_key = CASE WHEN ? THEN ? ELSE avatar_key END
+      WHERE id = ? AND family_id = ? AND deleted_at IS NULL AND ${avatarAvailable}`,
   )
-    .bind(displayName, color, shortLabel, nowSec(), id)
+    .bind(
+      displayName,
+      color,
+      shortLabel,
+      nowSec(),
+      Number(body.avatarKey !== undefined),
+      avatarKey,
+      id,
+      me.familyId,
+      me.familyId,
+      id,
+      avatarKey,
+    )
     .run()
+  if (!result.meta.changes) return avatarTaken(c)
   return c.json({ ok: true })
 })
 

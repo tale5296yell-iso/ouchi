@@ -88,8 +88,8 @@ describe('週の早見表', () => {
       endAt: start + 2 * DAY,
     }
     render(<WeekOverview {...props} events={[full]} />)
-    expect(screen.getByText('青')).toBeVisible()
-    expect(screen.getByText('桃')).toBeVisible()
+    expect(screen.getByText('青', { selector: 'span' })).toBeVisible()
+    expect(screen.getByText('桃', { selector: 'span' })).toBeVisible()
     expect(screen.getAllByText('0:00〜24:00')).toHaveLength(2)
   })
 
