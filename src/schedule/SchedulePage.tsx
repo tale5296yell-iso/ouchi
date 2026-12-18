@@ -6,6 +6,7 @@ import { ApiError, api } from '@/lib/api'
 import type { Todo } from '@/todo/types'
 import { CarConflicts } from './CarConflicts'
 import { loadMonth, saveMonth } from './cache'
+import { readCalendar } from './calendar'
 import { DayTimeline } from './DayTimeline'
 import {
   addMonths,
@@ -45,6 +46,7 @@ type Data =
       events: EventView[]
       members: Map<string, Member>
       cars: CarView[]
+      links?: ReadonlyMap<EventView, CarView>
       /** 読んだ範囲と、読んだときの再読み込みの番号（ホームからの編集の確かめに使う） */
       from: number
       to: number
@@ -135,7 +137,7 @@ function DaysView({
   const list = Array.from({ length: days }, (_, i) => ymdOf(from + i * DAY))
     .map((day) => ({
       day,
-      items: dayTimeline(day, events, cars),
+      items: dayTimeline(day, events, cars, status.links),
     }))
     .filter((d) => !compact || d.items.length > 0)
   // 早見表で選んだ日の明細と追加ボタンをすぐ下に置く。ほかの日は日曜始まり。
@@ -182,7 +184,19 @@ function DaysView({
   )
 }
 
-export function SchedulePage({ userId, today: fixedToday }: { userId: string; today?: Ymd }) {
+export function SchedulePage({
+  userId,
+  memberId,
+  familyId,
+  onMismatch,
+  today: fixedToday,
+}: {
+  userId: string
+  memberId?: string
+  familyId?: string
+  onMismatch?: () => void
+  today?: Ymd
+}) {
   const today = fixedToday ?? todayYmd()
   const [month, setMonth] = useState({ y: today.y, m: today.m })
   /** 表示の形：月（表と選んだ日）・週（選んだ日の週の7日）・リスト（選んだ日から30日） */
@@ -191,25 +205,41 @@ export function SchedulePage({ userId, today: fixedToday }: { userId: string; to
   const [selected, setSelected] = useState<Ymd>(today)
   const [result, setData] = useState<Data>({ status: 'loading' })
   const [reload, setReload] = useState(0)
-  // 週の早見表を開いたまま回線が切れたら空きの表示を止め、復帰時に取り直す。
+  // 通信断では対応を消す。復帰時と表示中の定期更新で共有範囲の変更を取り込む。
   const [offline, setOffline] = useState(() => !navigator.onLine)
   useEffect(() => {
-    const lost = () => setOffline(true)
+    const lost = () => {
+      setOffline(true)
+      clearLinks()
+    }
+    const clearLinks = () =>
+      setData((prev) => (prev.status === 'ok' ? { ...prev, links: undefined } : prev))
     const resume = () => {
+      if (document.hidden) {
+        clearLinks()
+        return
+      }
       setOffline(!navigator.onLine)
-      if (view.kind === 'month' && mode === 'week' && navigator.onLine && !document.hidden) {
+      if ((view.kind === 'month' || view.kind === 'detail') && navigator.onLine) {
         setReload((n) => n + 1)
       }
     }
+    const timer = window.setInterval(
+      () => {
+        if (!document.hidden && navigator.onLine) resume()
+      },
+      3 * 60 * 1000,
+    )
     window.addEventListener('offline', lost)
     window.addEventListener('online', resume)
     document.addEventListener('visibilitychange', resume)
     return () => {
+      window.clearInterval(timer)
       window.removeEventListener('offline', lost)
       window.removeEventListener('online', resume)
       document.removeEventListener('visibilitychange', resume)
     }
-  }, [view.kind, mode])
+  }, [view.kind])
   // やること（カレンダーに出す物と、予定に紐づく物）。読めなくても予定は出す
   const [todos, setTodos] = useState<Todo[]>([])
   useEffect(() => {
@@ -225,28 +255,38 @@ export function SchedulePage({ userId, today: fixedToday }: { userId: string; to
   const grid = monthGrid(month.y, month.m)
   const range = rangeOf(mode, grid, selected)
   // 月・週を動かした瞬間に、前の期間の結果で空き時間を示さない。
+  const current = offline && result.status === 'ok' ? { ...result, links: undefined } : result
   const data: Data =
     result.status === 'ok' &&
     (result.from !== range.from || result.to !== range.to || result.reload !== reload)
       ? { status: 'loading' }
-      : result
+      : current
 
   useEffect(() => {
     void reload
     let alive = true
     setData({ status: 'loading' })
-    Promise.all([
-      api<{ events: EventView[] }>(`/events?from=${range.from}&to=${range.to}`),
-      api<{ members: Member[] }>('/family'),
-      api<{ reservations: CarView[] }>(`/car?from=${range.from}&to=${range.to}`),
-    ])
-      .then(([ev, fam, cr]) => {
+    Promise.all([readCalendar(range.from, range.to), api<{ members: Member[] }>('/family')])
+      .then(([ev, fam]) => {
         if (!alive) return
-        saveMonth(userId, range.from, range.to, ev.events, fam.members, cr.reservations)
+        const { viewer } = ev
+        if (
+          viewer.userId !== userId ||
+          (memberId !== undefined && viewer.memberId !== memberId) ||
+          (familyId !== undefined && viewer.familyId !== familyId)
+        ) {
+          setTodos([])
+          setData({ status: 'error', message: 'ログイン状態を確認してください。' })
+          onMismatch?.()
+          return
+        }
+        // 予定と予約の対応は画面だけで使い、月別の控えには加えない。
+        saveMonth(userId, range.from, range.to, ev.events, fam.members, ev.cars)
         setData({
           status: 'ok',
           events: ev.events,
-          cars: cr.reservations,
+          cars: ev.cars,
+          links: document.hidden ? undefined : ev.links,
           members: new Map(fam.members.map((m) => [m.id, m])),
           from: range.from,
           to: range.to,
@@ -279,7 +319,7 @@ export function SchedulePage({ userId, today: fixedToday }: { userId: string; to
     return () => {
       alive = false
     }
-  }, [range.from, range.to, reload, userId])
+  }, [range.from, range.to, reload, userId, memberId, familyId, onMismatch])
 
   // ホームからの入口（?d=…&e=… / &new=1）
   const search = useSearch()
@@ -367,11 +407,11 @@ export function SchedulePage({ userId, today: fixedToday }: { userId: string; to
   const events = data.status === 'ok' ? data.events : []
   const members = data.status === 'ok' ? data.members : new Map<string, Member>()
   const cars = data.status === 'ok' ? data.cars : []
-  const entries = dayTimeline(selected, events, cars)
+  const entries = dayTimeline(selected, events, cars, data.status === 'ok' ? data.links : undefined)
   const dayEventIds = new Set(
     entries.flatMap((entry) => (entry.kind === 'event' ? [entry.item.id] : [])),
   )
-  const dayTodos = todos.filter(
+  const dayTodos = (data.status === 'ok' ? todos : []).filter(
     (t) =>
       (t.showOnCalendar &&
         t.dueAt !== null &&
@@ -397,7 +437,7 @@ export function SchedulePage({ userId, today: fixedToday }: { userId: string; to
         members={[...members.values()]}
         onSaved={(e) => leaveForm(() => backToMonth(ymdOf(e.startAt)))}
         onDeleted={() => leaveForm(() => backToMonth())}
-        onCancel={() => leaveForm(() => setView({ kind: 'month' }))}
+        onCancel={() => leaveForm(() => backToMonth())}
       />
     )
   }
@@ -461,7 +501,7 @@ export function SchedulePage({ userId, today: fixedToday }: { userId: string; to
         </button>
         <button
           type="button"
-          onClick={() => setView({ kind: 'month' })}
+          onClick={() => backToMonth()}
           className="min-h-11 rounded-xl px-4 text-ink/70"
         >
           やめる
@@ -470,11 +510,38 @@ export function SchedulePage({ userId, today: fixedToday }: { userId: string; to
     )
   }
   if (view.kind === 'detail') {
+    if (data.status === 'loading') return <p>読み込んでいます…</p>
+    // 再取得後は、同じ回を引き続き閲覧できる場合だけ詳細を表示する。
+    const matches = events.includes(view.event)
+      ? [view.event]
+      : events.filter((e) => e.id === view.event.id && e.startAt === view.event.startAt)
+    const event = matches[0]
+    if (
+      data.status !== 'ok' ||
+      matches.length !== 1 ||
+      !isDetailed(event) ||
+      event.mine ||
+      offline
+    ) {
+      return (
+        <section>
+          <p role="status">この予定の詳細を確認できません。</p>
+          <button
+            type="button"
+            className="min-h-11 font-bold"
+            onClick={() => setView({ kind: 'month' })}
+          >
+            もどる
+          </button>
+        </section>
+      )
+    }
     return (
       <EventDetail
-        event={view.event}
+        event={event}
+        car={data.links?.get(event)}
         members={members}
-        todos={todos.filter((t) => t.eventId === view.event.id)}
+        todos={todos.filter((t) => t.eventId === event.id)}
         onBack={() => setView({ kind: 'month' })}
       />
     )

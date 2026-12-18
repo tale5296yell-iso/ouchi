@@ -2,14 +2,17 @@ import { type Context, Hono } from 'hono'
 
 import { requireMember, requireUser } from '../auth/require'
 import { blockedByRules, bookings, HORIZON, insertBookings, readExceptions } from '../car/rules'
+import { projectCarFor } from '../car/share'
 import { carConflict, carTimes, NO_OVERLAP } from '../car/sql'
 import type { AppEnv } from '../env'
+import { carMatcher, type HomeCar } from '../home/share'
 import { nowSec } from '../lib/crypto'
 import { isJstMidnight, MAX_LENGTH, MAX_RANGE, minuteAt } from '../lib/time'
 import { text } from '../lib/validate'
 import { type Exception, occurrences } from './occurrences'
 import { countBefore, isOccurrence, jstYmd, lastEnd, parseRule, withEnd } from './rrule'
-import { type EventRecord, projectEventFor, type Visibility } from './share'
+import { indexExceptions, scheduleQueries } from './schedule'
+import { type EventRecord, type EventView, projectEventFor, type Visibility } from './share'
 
 /*
  * 予定の API（PR 2-1。1回だけの予定。繰り返しは 2-5a）。architecture.md の 3.3・4章・5章。
@@ -19,11 +22,12 @@ import { type EventRecord, projectEventFor, type Visibility } from './share'
  * - 応答は Cache-Control: no-store
  */
 export const events = new Hono<AppEnv>()
-events.use('*', requireUser, requireMember)
 events.use('*', async (c, next) => {
   await next()
   c.header('Cache-Control', 'no-store')
 })
+
+events.use('*', requireUser, requireMember)
 
 type C = Context<AppEnv>
 const bad = (c: C, message: string) => c.json({ error: { code: 'bad_request', message } }, 400)
@@ -38,14 +42,14 @@ const SELECT = `
          e.title, e.location, e.memo, e.category, e.all_day AS allDay,
          e.start_at AS startAt, e.end_at AS endAt, e.version, e.rrule,
          (SELECT group_concat(em.member_id) FROM event_members em
-            JOIN members m ON m.id = em.member_id AND m.deleted_at IS NULL
+            JOIN members m ON m.id = em.member_id AND m.family_id = e.family_id AND m.deleted_at IS NULL
            WHERE em.event_id = e.id) AS memberIds,
          cr.id AS carId, cr.start_at AS carStartAt, cr.end_at AS carEndAt, cr.version AS carVersion,
          rl.before_min AS ruleBefore, rl.after_min AS ruleAfter
     FROM events e
     LEFT JOIN car_rules rl ON rl.event_id = e.id
     LEFT JOIN car_reservations cr ON cr.event_id = e.id AND cr.occurrence_key = 0
-                                 AND cr.status = 'active'
+                                 AND cr.status = 'active' AND cr.family_id = e.family_id AND cr.user_id = e.owner_user_id
     LEFT JOIN members om ON om.user_id = e.owner_user_id AND om.family_id = e.family_id
                         AND om.deleted_at IS NULL
    WHERE e.family_id = ? AND e.deleted_at IS NULL
@@ -112,6 +116,59 @@ async function findVisible(c: C, id: string): Promise<EventRecord | null> {
   return row ? toRecord(row) : null
 }
 
+/** 予定タブだけ、同じ時点の予定と確定枠を読み、両方の表示が許された回の位置を添える。 */
+async function calendar(c: C, from: number, to: number) {
+  const userId = c.get('user').id
+  const { memberId, familyId, role } = c.get('me')
+  const [member, rows, exceptions, cars, disabled] = await c.env.DB.batch([
+    ...scheduleQueries(c, from, to, SELECT),
+    // 本人の編集用。予約の行が無い「この回だけ車なし」も拾う。
+    c.env.DB.prepare(`SELECT x.event_id AS e, x.occurrence_key AS k
+      FROM events e JOIN car_rules r ON r.event_id = e.id JOIN car_exceptions x ON x.event_id = e.id
+      LEFT JOIN event_exceptions a ON a.event_id = x.event_id AND a.occurrence_key = x.occurrence_key
+     WHERE e.family_id = ? AND e.owner_user_id = ? AND e.deleted_at IS NULL
+       AND ((x.occurrence_key < ? AND x.occurrence_key > ?) OR (a.start_at < ? AND a.end_at > ?))`).bind(
+      familyId,
+      userId,
+      to,
+      from - MAX_LENGTH,
+      to,
+      from,
+    ),
+  ])
+  if (!member.results.length) {
+    return c.json({ error: { code: 'no_family', message: '家族の情報を確認してください' } }, 403)
+  }
+  const off = new Set((disabled.results as { e: string; k: number }[]).map((x) => `${x.e}:${x.k}`))
+  const byEvent = indexExceptions(exceptions.results as Exception[])
+  const records = (rows.results as Row[]).flatMap((row) => {
+    const record = toRecord(row)
+    if (record.rrule === null) return [record]
+    return occurrences(record, byEvent.get(record.id) ?? [], from, to).map((e) => ({
+      ...e,
+      carOff: off.has(`${e.id}:${e.occurrenceKey}`),
+    }))
+  })
+  records.sort((a, b) => a.startAt - b.startAt || a.endAt - b.endAt || a.id.localeCompare(b.id))
+  const reservations = cars.results as HomeCar[]
+  const match = carMatcher(userId, role, reservations)
+  const events: EventView[] = []
+  const pairs: { eventIndex: number; carIndex: number }[] = []
+  for (const record of records) {
+    const event = projectEventFor(userId, record)
+    if (!event) continue
+    const carIndex = match(record)
+    if (carIndex !== undefined) pairs.push({ eventIndex: events.length, carIndex })
+    events.push(event)
+  }
+  return c.json({
+    viewer: { userId, memberId, familyId },
+    events,
+    reservations: reservations.map((r) => projectCarFor(userId, r)),
+    pairs,
+  })
+}
+
 /** 期間 [from, to) に重なる予定（見る人に合わせて削った物） */
 events.get('/', async (c) => {
   const from = Number(c.req.query('from'))
@@ -119,6 +176,7 @@ events.get('/', async (c) => {
   if (!Number.isInteger(from) || !Number.isInteger(to) || from >= to || to - from > MAX_RANGE) {
     return bad(c, '期間を確かめてください')
   }
+  if (c.req.query('calendar') === '1') return calendar(c, from, to)
   const me = c.get('me')
   const viewer = c.get('user').id
   const db = c.env.DB

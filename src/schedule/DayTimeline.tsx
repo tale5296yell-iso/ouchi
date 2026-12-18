@@ -1,10 +1,10 @@
 import { CarFront, ChevronRight, Lock, Repeat } from 'lucide-react'
 import type { CSSProperties } from 'react'
 import { MemberAvatar } from '@/home/MemberAvatar'
-import { DAY, hhmm, startOfDay, timeLabel, type Ymd, ymdOf } from './date'
+import { agendaClock, DAY, hhmm, startOfDay, type Ymd, ymdOf } from './date'
 import { describeRule } from './repeat'
 import { type dayTimeline, eventMembers } from './timeline'
-import { type EventView, isDetailed, type Member } from './types'
+import { type CarView, type EventView, isDetailed, type Member } from './types'
 import './day-timeline.css'
 
 function TimeColumn({
@@ -23,11 +23,11 @@ function TimeColumn({
         '終日'
       ) : (
         <>
-          <span className="sr-only">{timeLabel({ ...item, allDay: false }, day)}</span>
-          <span aria-hidden>{item.startAt < start ? '前日から' : hhmm(item.startAt)}</span>
-          <span aria-hidden>
-            {item.endAt > end ? '翌日へ' : item.endAt === end ? '24:00' : hhmm(item.endAt)}
+          <span className="sr-only">
+            {agendaClock(item.startAt, start)} – {agendaClock(item.endAt, start)}
           </span>
+          <span aria-hidden>{item.startAt < start ? '前日から' : hhmm(item.startAt)}</span>
+          <span aria-hidden>{item.endAt > end ? '翌日へ' : agendaClock(item.endAt, start)}</span>
         </>
       )}
     </span>
@@ -43,6 +43,39 @@ function Person({ member }: { member: Member }) {
   )
 }
 
+function CarNote({
+  car,
+  day,
+  members,
+  targets,
+}: {
+  car: CarView
+  day: Ymd
+  members: Map<string, Member>
+  targets?: Member[]
+}) {
+  const start = startOfDay(day)
+  const driver = car.reservedBy ? members.get(car.reservedBy) : undefined
+  const same = targets?.length === 1 && targets[0].id === car.reservedBy
+  return (
+    <>
+      <CarFront aria-hidden className="size-4 shrink-0" />
+      {targets ? <span className="sr-only">車の予約</span> : <h3>車の予約</h3>}
+      <span>
+        <span className="inline-block">{agendaClock(car.startAt, start)}</span>
+        {' – '}
+        <span className="inline-block">{agendaClock(car.endAt, start)}</span>
+      </span>
+      {driver && !same && (
+        <span>
+          {targets ? '予約者 ' : ''}
+          {driver.displayName}
+        </span>
+      )}
+    </>
+  )
+}
+
 export function DayTimeline({
   entries,
   day,
@@ -54,23 +87,24 @@ export function DayTimeline({
   members: Map<string, Member>
   openEvent: (e: EventView) => (() => void) | undefined
 }) {
+  // 移動した回と通常の回が同じ時刻に重なっても、別の行として扱う。
+  const counts = new Map<string, number>()
   return (
-    <ul className="flex flex-col gap-2">
+    <ul className="agenda-list flex flex-col gap-2">
       {entries.map((entry) => {
         if (entry.kind === 'car') {
           const car = entry.item
-          const who = car.reservedBy ? members.get(car.reservedBy) : undefined
           return (
-            <li key={`car:${car.id}`} className="agenda-row agenda-car">
-              <TimeColumn item={car} day={day} />
-              <CarFront aria-hidden className="size-5 shrink-0" />
-              <h3 className="min-w-0 flex-1">車の予約</h3>
-              {who && <Person member={who} />}
+            <li key={`car:${car.id}`} className="agenda-car">
+              <CarNote car={car} day={day} members={members} />
             </li>
           )
         }
         const e = entry.item
-        const key = `event:${e.id}:${e.startAt}`
+        const base = `event:${e.id}:${e.startAt}`
+        const count = counts.get(base) ?? 0
+        counts.set(base, count + 1)
+        const key = `${base}:${count}`
         if (!isDetailed(e))
           return (
             <li key={key}>
@@ -85,7 +119,12 @@ export function DayTimeline({
         const onOpen = openEvent(e)
         return (
           <li key={key}>
-            <button type="button" className="agenda-row" onClick={onOpen} disabled={!onOpen}>
+            <button
+              type="button"
+              className={entry.car ? 'agenda-row agenda-with-car' : 'agenda-row'}
+              onClick={onOpen}
+              disabled={!onOpen}
+            >
               <TimeColumn item={e} day={day} />
               <span
                 aria-hidden
@@ -94,6 +133,11 @@ export function DayTimeline({
               />
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="line-clamp-2 break-words font-bold">{e.title}</span>
+                {entry.car && (
+                  <span className="agenda-car">
+                    <CarNote car={entry.car} day={day} members={members} targets={who} />
+                  </span>
+                )}
                 {e.location && (
                   <span className="line-clamp-2 break-words text-muted-foreground text-xs">
                     {e.location}

@@ -3,6 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { route } from '@/test/route'
+import { calendarResponse } from './calendarFixture'
 import { startOfDay } from './date'
 import { SchedulePage } from './SchedulePage'
 
@@ -38,10 +39,9 @@ function serve(events: unknown[]) {
   route({
     'GET /api/events': () => {
       n += 1
-      return Response.json({ events })
+      return calendarResponse(events)
     },
     'GET /api/family': () => Response.json({ members: MEMBERS }),
-    'GET /api/car': () => Response.json({ reservations: [] }),
     'GET /api/todos': () => Response.json({ todos: [] }),
     'GET /api/car/conflicts': () => Response.json({ conflicts: [] }),
   })

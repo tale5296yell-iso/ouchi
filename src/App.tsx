@@ -82,7 +82,13 @@ export function App() {
         {tab.id === 'home' && <HomePage onMismatch={reloadMe} me={me} onNavigate={navigate} />}
         {tab.id === 'schedule' &&
           (me.member ? (
-            <SchedulePage userId={me.user.id} />
+            <SchedulePage
+              key={me.member.id}
+              userId={me.user.id}
+              memberId={me.member.id}
+              familyId={me.member.family.id}
+              onMismatch={reloadMe}
+            />
           ) : (
             <PlaceholderPage what="予定と車の予約" />
           ))}

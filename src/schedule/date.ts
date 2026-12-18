@@ -101,3 +101,11 @@ export function fromInputs(date: string, time: string): number | null {
   if (h > 23 || min > 59) return null
   return startOfDay(day) + h * 3600 + min * 60
 }
+
+/** 予定・予約の両端は別日なら月日も書く。当日末だけは 24:00 とする。 */
+export function agendaClock(t: number, start: number) {
+  if (t === start + DAY) return '24:00'
+  if (t >= start && t < start + DAY) return hhmm(t)
+  const { m, d } = ymdOf(t)
+  return `${m}/${d} ${hhmm(t)}`
+}

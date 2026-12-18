@@ -38,7 +38,10 @@ class Stmt {
     return { results: this.db.prepare(this.sql).all(...this.args) as T[], success: true }
   }
   async run() {
-    const r = this.db.prepare(this.sql).run(...this.args)
+    const statement = this.db.prepare(this.sql)
+    // 読み取りを含む batch でも、同じトランザクションで結果を返す。
+    if (statement.columns().length) return { results: statement.all(...this.args), success: true }
+    const r = statement.run(...this.args)
     return { success: true, meta: { changes: Number(r.changes) } }
   }
 }

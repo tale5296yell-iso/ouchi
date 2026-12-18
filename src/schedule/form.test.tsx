@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 
 import { route } from '@/test/route'
 import { clearEventCache, forCache, loadMonth, saveMonth } from './cache'
+import { calendarResponse } from './calendarFixture'
 import { monthGrid, startOfDay } from './date'
 import { SchedulePage } from './SchedulePage'
 import type { DetailedEvent } from './types'
@@ -40,9 +41,8 @@ function serve(
   events: unknown[] = [],
 ) {
   return route({
-    'GET /api/events': () => Response.json({ events }),
+    'GET /api/events': () => calendarResponse(events),
     'GET /api/family': () => Response.json({ members: MEMBERS }),
-    'GET /api/car': () => Response.json({ reservations: [] }),
     ...extra,
   })
 }
@@ -427,11 +427,10 @@ describe('車を使う', () => {
   it('選んだ日の車の予約を、時間と予約者で出す。無ければその旨', async () => {
     const user = userEvent.setup()
     route({
-      'GET /api/events': () => Response.json({ events: [] }),
-      'GET /api/family': () => Response.json({ members: MEMBERS }),
-      'GET /api/car': () =>
-        Response.json({
-          reservations: [
+      'GET /api/events': () =>
+        calendarResponse(
+          [],
+          [
             {
               id: 'c1',
               mine: false,
@@ -441,7 +440,8 @@ describe('車を使う', () => {
               endAt: S + 15.5 * 3600,
             },
           ],
-        }),
+        ),
+      'GET /api/family': () => Response.json({ members: MEMBERS }),
     })
     render(<SchedulePage userId="u1" today={TODAY} />)
     const car = await screen.findByRole('heading', { name: '車の予約' })

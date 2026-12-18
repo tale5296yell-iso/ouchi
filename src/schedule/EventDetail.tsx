@@ -1,7 +1,7 @@
 import { ReminderPicker } from '@/notify/ReminderPicker'
 import type { Todo } from '@/todo/types'
-import { dayLabel, timeLabel, ymdOf } from './date'
-import type { DetailedEvent, Member } from './types'
+import { agendaClock, dayLabel, startOfDay, timeLabel, ymdOf } from './date'
+import type { CarView, DetailedEvent, Member } from './types'
 
 /*
  * 家族の「内容まで共有」の予定の詳細（読むだけ。編集できるのは登録した本人だけ）。
@@ -9,17 +9,21 @@ import type { DetailedEvent, Member } from './types'
  */
 export function EventDetail({
   event: e,
+  car,
   members,
   todos = [],
   onBack,
 }: {
   event: DetailedEvent
+  car?: CarView
   members: Map<string, Member>
   /** この予定に紐づくやること（見る人に見える物だけ） */
   todos?: Todo[]
   onBack: () => void
 }) {
   const day = ymdOf(e.startAt)
+  const start = startOfDay(day)
+  const driver = car?.reservedBy ? members.get(car.reservedBy) : undefined
   const owner = e.ownerMemberId ? members.get(e.ownerMemberId) : undefined
   const who = e.memberIds.map((id) => members.get(id)).filter((m): m is Member => Boolean(m))
   return (
@@ -32,6 +36,15 @@ export function EventDetail({
             {dayLabel(day)} {timeLabel(e, day)}
           </dd>
         </div>
+        {car && (
+          <div>
+            <dt className="text-muted-foreground text-sm">車の予約</dt>
+            <dd>
+              {agendaClock(car.startAt, start)} – {agendaClock(car.endAt, start)}
+              {driver && `（予約者 ${driver.displayName}）`}
+            </dd>
+          </div>
+        )}
         {e.location && (
           <div>
             <dt className="text-muted-foreground text-sm">場所</dt>

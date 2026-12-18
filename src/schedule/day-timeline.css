@@ -1,3 +1,6 @@
+.agenda-list {
+  container-type: inline-size;
+}
 .agenda-row {
   display: flex;
   gap: 0.55rem;
@@ -54,12 +57,35 @@ button.agenda-row:enabled:active {
   max-width: 34%;
 }
 .agenda-car {
-  background: color-mix(in srgb, var(--color-home) 11%, var(--card));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.35rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   color: var(--color-home-strong);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-home) 14%, transparent);
 }
-.agenda-car .agenda-time span:last-child {
-  color: inherit;
+li.agenda-car {
+  padding: 0.15rem 0.75rem;
+}
+/* 予約の時刻が縦に分断されないよう、家族の印を下の段に送る。 */
+@container (width < 20rem) {
+  .agenda-with-car {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    row-gap: 0.12rem;
+  }
+  .agenda-with-car > .agenda-person {
+    grid-column: 3;
+    grid-row: 2;
+    max-width: 100%;
+    justify-self: start;
+  }
+  .agenda-with-car > svg {
+    grid-column: 4;
+    grid-row: 1;
+  }
 }
 @media (max-width: 370px) {
   .agenda-row {
