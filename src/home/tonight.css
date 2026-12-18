@@ -1,0 +1,62 @@
+/* 夜の空から、明日の準備の淡い朝色へ */
+.tonight-summary {
+  border-radius: inherit;
+  border-bottom-right-radius: 0;
+  border-bottom-left-radius: 0;
+  padding: 0.75rem 1rem;
+  background: linear-gradient(110deg, #fff5df, #f8f7ed 50%, #ecf5ef);
+}
+
+.tonight-progress {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 0.4375rem;
+  margin-top: 0.5rem;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: #dde6dc;
+}
+.tonight-progress::-webkit-progress-bar {
+  background: transparent;
+}
+.tonight-progress::-webkit-progress-value {
+  border-radius: inherit;
+  background: var(--color-home);
+}
+.tonight-progress::-moz-progress-bar {
+  border-radius: inherit;
+  background: var(--color-home);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tonight-progress::-webkit-progress-value {
+    transition: width 0.2s ease-out;
+  }
+  .tonight-count {
+    display: inline-block;
+    animation: tonight-count 0.2s ease-out;
+  }
+}
+
+@keyframes tonight-count {
+  from {
+    opacity: 0.5;
+    transform: translateY(0.2em);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tonight-done {
+    animation: tonight-done 0.3s ease-out;
+  }
+}
+@keyframes tonight-done {
+  0% {
+    transform: scale(0.7);
+  }
+  65% {
+    transform: scale(1.15);
+  }
+}

@@ -1,9 +1,11 @@
 import { hhmm } from '@/schedule/date'
 
+import { jstHour } from './weatherScene'
+
 /*
  * ホームの主役と補足カードを選ぶ（段階U2 の U2-1。docs/plans/home-u2.md の 4章）。純粋な関数。
- * 優先順：1a 車の重なり → 1b アレルギー → 2 予約中 → 3 次の予約まで60分以内 → 5 次の予定が3時間以内 → 6 通常時。
- * （4 夜の持ち物は U2-2 で足す）。押した先（target）は U2-3：車はその予約の詳細、予定はその回の詳細のシート
+ * 優先順：1a 車の重なり → 1b アレルギー → 2 予約中 → 3 次の予約まで60分以内 → 4 夜の準備 → 5 次の予定が3時間以内 → 6 通常時。
+ * 押した先（target）は U2-3：車はその予約の詳細、予定はその回の詳細のシート
  * 車の文は予約の話にとどめ、出発・送迎・返却・車の所在は推測しない（「送迎」「出発」「返却」は使わない）。
  * 取得中・失敗のときは「空いています」と言わない（7章）。
  */
@@ -48,6 +50,8 @@ export type HeroInput = {
   nameOf: (memberId: string | null) => string
   /** 今日と明日の予定（主役 5。取れていなければ空） */
   events?: HeroEvent[]
+  /** 取得成功・1件以上のときだけ渡す。0 は保存済みの完了。 */
+  prepRemaining?: number
 }
 
 /**
@@ -55,7 +59,7 @@ export type HeroInput = {
  * 最後に by（予約者）を出す。見本の「車の予約まで／あと 20 分／予約者 ママ」の3段
  */
 export type Hero = {
-  kind: '1a' | '1b' | '2' | '3' | '5' | '6' | 'checking' | 'error'
+  kind: '1a' | '1b' | '2' | '3' | '4' | '5' | '6' | 'checking' | 'error'
   lines: string[]
   /** 大きな数字の上に小さく出す日（日付をまたぐ予約の「明日」）。数字の行を短く保ち、家の絵と重ねない */
   day?: string
@@ -194,6 +198,19 @@ export function pickHero(input: HeroInput): Hero {
       tone: 'normal',
     }
   }
+  // 4 翌日の準備。取得中の車の空きは推測しない。
+  if (jstHour(now) >= 20 && input.prepRemaining !== undefined) {
+    const first = tomorrowEvent(input.events ?? [], now)
+    return {
+      kind: '4',
+      ...(input.prepRemaining === 0
+        ? { lines: ['準備できた！'] }
+        : { lines: ['明日の持ち物'], lead: 'あと', big: String(input.prepRemaining), after: 'つ' }),
+      support: first,
+      away,
+      tone: 'normal',
+    }
+  }
   // 5 次の予定が3時間以内（終日の予定は除く）。件名は API が削った後の値だけ。時間帯のみは「予定あり」
   const soon = (input.events ?? [])
     .filter((e) => !e.allDay && e.startAt > now && e.startAt - now <= EVENT_SOON_SEC)
@@ -229,5 +246,17 @@ export function pickHero(input: HeroInput): Hero {
       : ['今日は', '車の予約は', 'ありません'],
     away,
     tone: 'normal',
+  }
+}
+
+export function tomorrowEvent(events: HeroEvent[], now: number): Hero['support'] {
+  const first = events
+    .filter((e) => jstDay(e.startAt) === jstDay(now) + 1)
+    .sort((a, b) => a.startAt - b.startAt)[0]
+  if (!first) return undefined
+  return {
+    label: '明日',
+    value: (first.allDay ? '終日' : hhmm(first.startAt)) + '　' + (first.title ?? '予定あり'),
+    target: { kind: 'event', id: first.id, startAt: first.startAt },
   }
 }
