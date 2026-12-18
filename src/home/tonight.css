@@ -6,6 +6,28 @@
   padding: 0.75rem 1rem;
   background: linear-gradient(110deg, #fff5df, #f8f7ed 50%, #ecf5ef);
 }
+/* 夜の雰囲気：上にうっすら夜空の色をのせる（文字の対比は保つ） */
+.tonight-summary {
+  background:
+    radial-gradient(circle at 92% 0%, rgb(120 130 190 / 0.14), transparent 55%),
+    linear-gradient(110deg, #fff5df, #f8f7ed 50%, #ecf5ef);
+}
+.tonight-summary.is-complete {
+  background:
+    radial-gradient(circle at 8% 0%, rgb(255 214 120 / 0.28), transparent 55%),
+    linear-gradient(110deg, #f3f6e6, #eef6ea 50%, #e4f2ea);
+}
+
+.tonight-ready {
+  margin-top: 0.5rem;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--color-home-strong);
+}
+.tonight-star {
+  color: #c98f00;
+}
 
 .tonight-progress {
   appearance: none;
@@ -58,5 +80,17 @@
   }
   65% {
     transform: scale(1.15);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tonight-ready {
+    animation: tonight-ready 0.4s ease-out;
+  }
+}
+@keyframes tonight-ready {
+  from {
+    opacity: 0;
+    transform: translateY(0.25em);
   }
 }
