@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { route } from '@/test/route'
@@ -47,7 +47,8 @@ describe('予定のタブ', () => {
     render(<SchedulePage userId="u1" today={TODAY} />)
     expect(screen.getByRole('heading', { name: '2026年12月' })).toBeInTheDocument()
     expect(await screen.findByText('スイミング')).toBeInTheDocument()
-    expect(screen.getByText('14:00 – 15:00 ・ プール')).toBeInTheDocument()
+    expect(screen.getByText('14:00 – 15:00')).toBeInTheDocument()
+    expect(screen.getByText('プール')).toBeInTheDocument()
     expect(screen.getByText('こたろう')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '12月19日（土）、今日、予定1件' })).toHaveAttribute(
       'aria-pressed',
@@ -199,5 +200,61 @@ describe('週・リストの表示（3-5）', () => {
     await screen.findByText('この日の予定はありません。')
     await user.click(screen.getByRole('button', { name: 'リスト' }))
     expect(await screen.findByText('この期間の予定はありません。')).toBeInTheDocument()
+  })
+})
+
+describe('予定と車のタイムライン', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('月・週・リストで終日、車、予定の順。日を選び直すとその日の明細が先頭になる', async () => {
+    const user = userEvent.setup()
+    const car = {
+      id: 'c',
+      reservedBy: 'm1',
+      mine: true,
+      label: '車の予約あり',
+      startAt: S + 13.5 * 3600,
+      endAt: S + 15.5 * 3600,
+    }
+    route({
+      'GET /api/events': () =>
+        Response.json({
+          events: [
+            full(),
+            full({ id: 'a', allDay: true, title: '記念日', startAt: S, endAt: S + 86400 }),
+          ],
+        }),
+      'GET /api/family': () => Response.json({ members: MEMBERS }),
+      'GET /api/car': () =>
+        Response.json({ reservations: [car, { ...car, id: 'c2', startAt: S - 3600, endAt: S }] }),
+    })
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    for (const mode of ['月', '週', 'リスト']) {
+      await user.click(screen.getByRole('button', { name: mode }))
+      const day = await screen.findByRole('region', { name: '12月19日（土）' })
+      const entries = await within(day).findAllByRole('listitem')
+      expect(entries).toHaveLength(3)
+      expect(entries[0]).toHaveTextContent('記念日')
+      expect(entries[1]).toHaveTextContent('車の予約')
+      expect(entries[2]).toHaveTextContent('スイミング')
+    }
+    await user.click(screen.getByRole('button', { name: '週' }))
+    await screen.findByText('15:30〜24:00')
+    fireEvent(window, new Event('offline'))
+    expect(screen.queryByText('15:30〜24:00')).toBeNull()
+    expect(screen.getByText(/車の空きは確認できません/)).toBeVisible()
+    fireEvent(window, new Event('online'))
+    await screen.findByText('15:30〜24:00')
+    await user.click(
+      await screen.findByRole('button', { name: '12月18日（金）、予定0件、車の予約あり' }),
+    )
+    const other = screen.getByRole('region', { name: '12月18日（金）' })
+    expect(other).toHaveTextContent('車の予約')
+    expect(other).toHaveTextContent('24:00')
+    expect(other).not.toHaveTextContent('予定なし')
+    expect(
+      other.compareDocumentPosition(screen.getByText('今週のほかの日')) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
   })
 })
