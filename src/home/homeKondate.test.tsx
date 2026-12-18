@@ -12,10 +12,9 @@ function HomeKondate({ onNavigate }: { onNavigate: (path: string) => void }) {
   return <Dinner state={state} onNavigate={onNavigate} />
 }
 
-function serve(meals: unknown[]) {
+function serve(meals: unknown[], shopping: unknown = { checked: 2, total: 3 }) {
   return route({
-    'GET /api/kondate/home': () =>
-      Response.json({ date: '2026-12-19', meals, shopping: { checked: 2, total: 3 } }),
+    'GET /api/kondate/home': () => Response.json({ date: '2026-12-19', meals, shopping }),
   })
 }
 
@@ -43,11 +42,11 @@ describe('ホームの食卓', () => {
     expect(memo.querySelector('svg[aria-hidden="true"]')).toBeInTheDocument()
     await user.click(curry)
     await user.click(memo)
-    await user.click(screen.getByRole('button', { name: /買い物リスト：2\/3/ }))
+    await user.click(screen.getByRole('button', { name: /買い物リスト.*あと1品/ }))
     expect(nav.mock.calls).toEqual([
       ['/kondate/recipes/r1'],
       ['/kondate/plan'],
-      ['/kondate/shopping'],
+      ['/kondate/shopping?tab=buy'],
     ])
     expect(calls).toHaveLength(1)
   })
@@ -80,6 +79,40 @@ describe('ホームの食卓', () => {
       expect(screen.getByRole('button', { name: 'スープ' })).not.toHaveTextContent('アレルギー')
     },
   )
+
+  it('昼も夜も未定なら案内を1つにまとめ、献立へ進める', async () => {
+    const user = userEvent.setup()
+    serve([
+      { slot: 'lunch', dishes: [] },
+      { slot: 'dinner', dishes: [] },
+    ])
+    const nav = vi.fn()
+    render(<HomeKondate onNavigate={nav} />)
+    const button = await screen.findByRole('button', { name: /昼・夜ともに未定.*献立を決める/ })
+    expect(screen.queryByText(/まだ決まっていません/)).not.toBeInTheDocument()
+    await user.click(button)
+    expect(nav).toHaveBeenCalledWith('/kondate/plan')
+  })
+
+  it('片方だけ未定なら従来の案内を保つ', async () => {
+    serve([
+      { slot: 'lunch', dishes: [] },
+      {
+        slot: 'dinner',
+        dishes: [{ position: 0, recipe: null, entry: { freeText: '鍋' }, ngMatches: [] }],
+      },
+    ])
+    render(<HomeKondate onNavigate={vi.fn()} />)
+    expect(await screen.findByRole('button', { name: /まだ決まっていません/ })).toBeVisible()
+    expect(screen.queryByText('昼・夜ともに未定')).not.toBeInTheDocument()
+  })
+
+  it('買い物は残りの品数、全部買ったら購入済みと出す', async () => {
+    serve([{ slot: 'dinner', dishes: [] }], { checked: 3, total: 3 })
+    render(<HomeKondate onNavigate={vi.fn()} />)
+    const button = await screen.findByRole('button', { name: /買い物リスト.*購入済み/ })
+    expect(button).not.toHaveTextContent('あと')
+  })
 
   it('未利用のときだけ旧アプリを案内する', async () => {
     route({
