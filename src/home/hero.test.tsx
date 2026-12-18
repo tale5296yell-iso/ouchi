@@ -1,10 +1,9 @@
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 
-import { startOfDay, ymdOf } from '@/schedule/date'
 import { route } from '@/test/route'
-import { HomeHero } from './HomeHero'
 import { type HeroCar, type HeroInput, pickHero } from './heroPick'
+import { HomeHero, homeResponse } from './homeFixture'
 
 /* ホームの上部（U2-1。docs/plans/home-u2.md の 4章） */
 
@@ -148,7 +147,7 @@ describe('ホームの上部（HomeHero）', () => {
     route({
       'GET /api/family': () => Response.json({ members: [{ id: 'm2', displayName: 'はな' }] }),
       'GET /api/weather': () => Response.json({ current: null }),
-      'GET /api/car': () => Response.json({ reservations }),
+      'GET /api/home/schedule': () => homeResponse([], reservations),
       'GET /api/car/conflicts': () => Response.json({ conflicts: [] }),
       'GET /api/kondate/home': () =>
         Response.json({ error: { code: 'kondate_closed', message: 'x' } }, { status: 403 }),
@@ -185,14 +184,12 @@ describe('ホームの上部（HomeHero）', () => {
     expect(container.querySelector('.aspect-\\[3\\/2\\]')).toBeInTheDocument()
   })
 
-  it('今日の範囲で車の予約を読む', async () => {
+  it('期間を指定せずホーム専用の一覧を一度だけ読む', async () => {
     const calls = serve([])
     render(<HomeHero />)
     await screen.findByText('ありません')
-    const from = startOfDay(ymdOf(Math.floor(Date.now() / 1000)))
-    expect(calls.some((c) => c.key === `GET /api/car?from=${from}&to=${from + 2 * 86400}`)).toBe(
-      true,
-    )
+    expect(calls.filter((c) => c.key === 'GET /api/home/schedule')).toHaveLength(1)
+    expect(calls.some((c) => /api\/(events|car)\?/.test(c.key))).toBe(false)
   })
 })
 

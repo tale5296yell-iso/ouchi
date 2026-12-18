@@ -77,7 +77,7 @@ export function App() {
   return (
     <>
       <Layout tab={tab} onNavigate={navigate} title={titleOfPath(path)}>
-        {tab.id === 'home' && <HomePage me={me} onNavigate={navigate} />}
+        {tab.id === 'home' && <HomePage onMismatch={reloadMe} me={me} onNavigate={navigate} />}
         {tab.id === 'schedule' &&
           (me.member ? (
             <SchedulePage userId={me.user.id} />

@@ -1,0 +1,108 @@
+.home-timeline {
+  container-type: inline-size;
+  padding: 0.875rem 1rem 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline-scale {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid #dedfd5;
+  color: #53695f;
+  font-size: 0.75rem;
+  line-height: 1.3;
+}
+.timeline-wide {
+  position: absolute;
+  transform: translateX(-50%);
+}
+.timeline-now {
+  position: absolute;
+  bottom: -5px;
+  width: 2px;
+  height: 10px;
+  background: var(--color-todo-strong);
+  border-radius: 1px;
+}
+.timeline-now::before {
+  content: "";
+  position: absolute;
+  left: -2px;
+  top: -1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: inherit;
+}
+
+.timeline-row {
+  display: block;
+  width: 100%;
+  min-height: 3rem;
+  text-align: left;
+  padding-block: 0.55rem 0.35rem;
+}
+.timeline-track {
+  position: relative;
+  display: block;
+  height: 0.625rem;
+  border-radius: 1rem;
+  background: color-mix(in srgb, currentColor 9%, white);
+  margin-top: 0.25rem;
+}
+.timeline-track > span {
+  position: absolute;
+  height: 100%;
+  min-width: 6px;
+  border-radius: inherit;
+  background: currentColor;
+}
+.timeline-relation {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  border-top: 1px solid #eeeae2;
+  padding-top: 0.625rem;
+  margin-top: 0.5rem;
+  color: var(--color-home-strong);
+  font-size: 0.8125rem;
+  text-wrap: balance;
+}
+.timeline-narrow,
+.home-timeline[data-text-only] :is(.timeline-scale, .timeline-track) {
+  display: none;
+}
+@container (width < 18rem) {
+  .timeline-wide {
+    display: none;
+  }
+  .timeline-narrow {
+    display: inline;
+  }
+}
+.timeline-info {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 0.375rem;
+  align-items: center;
+}
+.timeline-relation + .timeline-row {
+  margin-top: 0.625rem;
+  border-top: 1px solid #eeeae2;
+}
+.home-timeline[data-text-only] .timeline-info {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  row-gap: 0.125rem;
+}
+.home-timeline[data-text-only] .timeline-time {
+  grid-column: 1 / 3;
+}
+.home-timeline[data-text-only] .timeline-arrow {
+  grid-column: 3;
+  grid-row: 1 / 3;
+}
+.home-timeline[data-text-only] .timeline-row + .timeline-row {
+  border-top: 1px solid #eeeae2;
+}

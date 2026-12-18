@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 
 import { route } from '@/test/route'
-import { HomeHero } from './HomeHero'
+import { HomeHero, homeResponse } from './homeFixture'
 
 const prep = 'GET /api/prep/items?date=2026-12-20'
 const startAt = Date.parse('2026-12-20T09:00:00+09:00') / 1000
@@ -28,10 +28,9 @@ function serve() {
   const calls = route({
     'GET /api/family': () => Response.json({ members: [] }),
     'GET /api/weather': () => Response.json({ current: null }),
-    'GET /api/car': () => Response.json({ reservations: [] }),
     'GET /api/car/conflicts': () => Response.json({ conflicts: [] }),
     'GET /api/kondate/home': () => Response.json({ meals: [] }),
-    'GET /api/events': () => Response.json({ events: [later, first] }),
+    'GET /api/home/schedule': () => homeResponse([later, first]),
     [prep]: () => Response.json({ items: [item] }),
   })
   return { item, calls }

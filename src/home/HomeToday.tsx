@@ -4,7 +4,7 @@ import type { Navigate } from '@/app/usePath'
 
 import { api } from '@/lib/api'
 import { DAY, dateInput, startOfDay, timeLabel, ymdOf } from '@/schedule/date'
-import { type EventView, isDetailed, type Member } from '@/schedule/types'
+import { isDetailed, type Member } from '@/schedule/types'
 import { dueLabel, groupTodos } from '@/todo/group'
 import type { Todo } from '@/todo/types'
 import { Card, Note, Row, Section, SectionAction } from '@/ui/ui'
@@ -22,7 +22,8 @@ import type { SheetTarget } from './HomeSheets'
 
 export { KONDATE_URL } from './HomeKondate'
 
-import { useRefreshTick } from './useHomeData'
+import { HomeTimeline } from './HomeTimeline'
+import type { HomeFeed } from './useHomeFeed'
 
 const MAX_TODOS = 5
 
@@ -75,27 +76,25 @@ export function HomeToday({
   onNavigate,
   onOpenSheet,
   onSettled,
+  feed,
 }: {
   onNavigate?: Navigate
   onOpenSheet?: (t: SheetTarget) => void
   onSettled?: () => void
+  feed: HomeFeed
 }) {
-  const now = Math.floor(Date.now() / 1000)
+  const { now, tick, schedule } = feed
   const today = ymdOf(now)
   const from = startOfDay(today)
   const [reload, setReload] = useState(0)
   const retry = () => setReload((n) => n + 1)
   // 画面に戻ったとき・通信が戻ったとき・日付が変わったとき・3分ごとに取り直す（U2-0）
-  const { tick } = useRefreshTick(String(from))
-  const events = useLoad<{ events: EventView[] }>(
-    `/events?from=${from}&to=${from + DAY}`,
-    reload + tick,
-  )
+  const events = schedule.events.filter((e) => e.startAt < from + DAY && e.endAt > from)
   const todos = useLoad<{ todos: Todo[] }>('/todos', reload + tick)
   const family = useLoad<{ members: Member[] }>('/family', reload)
   const members = family.status === 'ok' ? family.value.members : []
   const byId = (id: string | null) => members.find((m) => m.id === id)
-  const settled = events.status !== 'loading' && todos.status !== 'loading'
+  const settled = schedule.status !== 'checking' && todos.status !== 'loading'
   const onSettledRef = useRef(onSettled)
   onSettledRef.current = onSettled
   useEffect(() => {
@@ -145,16 +144,23 @@ export function HomeToday({
           )
         }
       >
-        {events.status === 'loading' && <Note>読み込んでいます…</Note>}
-        {events.status === 'error' && <Failed what="今日の予定" onRetry={retry} />}
-        {events.status === 'ok' && events.value.events.length === 0 && (
+        <HomeTimeline
+          pairs={schedule.pairs}
+          cars={schedule.cars}
+          members={members}
+          now={now}
+          onOpenSheet={onOpenSheet}
+        />
+        {schedule.status === 'checking' && <Note>読み込んでいます…</Note>}
+        {schedule.status === 'error' && <Failed what="今日の予定" onRetry={schedule.retry} />}
+        {schedule.status === 'ok' && events.length === 0 && (
           <Card padded>
             <p className="text-ink/70">今日の予定はありません。</p>
           </Card>
         )}
-        {events.status === 'ok' && events.value.events.length > 0 && (
+        {schedule.status === 'ok' && events.length > 0 && (
           <Card as="ul">
-            {[...events.value.events]
+            {[...events]
               .sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.startAt - b.startAt)
               .map((e) => {
                 const who = isDetailed(e)

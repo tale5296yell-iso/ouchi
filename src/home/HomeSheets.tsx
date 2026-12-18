@@ -23,25 +23,25 @@ import {
   type Member,
 } from '@/schedule/types'
 import { Sheet } from '@/ui/Sheet'
+import { isHomeRecurring } from './useHomeSchedule'
 
 /*
- * ホームの詳細のシート（段階U2 の U2-3。docs/plans/home-u2.md の 9章・8.2）。
+ * ホームの詳細のシート（段階U2 の U2-4。docs/plans/home-u2.md の 9章・8.2）。
  * - 予定の回の詳細：ホームが一覧で持っている値（見る人の権限で API が削った後）だけで開く。取り直さない・URL に載せない
  *   時間帯のみの予定は「予定あり」と時刻だけ。編集は本人の予定だけ（単発はその予定、繰り返しはその日を開く）
- * - 車の予約の詳細：時刻・予約者・今日の予約の帯。紐づく予定は「単発 × 本人」だけ（権限の設計の承認の前。8.2 の表）
+ * - 車の予約の詳細：時刻・予約者・今日の予約の帯。紐づきはどちらの詳細でも、同じ応答で許可された組だけ（8.2）
  *   予約は位置情報ではない（車の所在・実際に使っているかは書かない。5.3）
  */
 
-export type SheetTarget =
-  | { kind: 'event'; event: EventView; members: Member[]; now: number }
-  | {
-      kind: 'car'
-      car: CarView
-      cars: CarView[]
-      events: EventView[]
-      members: Member[]
-      now: number
-    }
+type Pair = { event: EventView; car: CarView }
+export type SheetTarget = {
+  pair?: Pair | null
+  members: Member[]
+  now: number
+} & (
+  | { kind: 'event'; event: EventView }
+  | { kind: 'car'; car: CarView; cars: CarView[]; events?: EventView[] }
+)
 
 const ymdText = (t: number) => dateInput(t)
 
@@ -180,11 +180,13 @@ function eventStatus(e: EventView, now: number) {
 
 function EventSheetBody({
   event: e,
+  car,
   members,
   now,
   onNavigate,
 }: {
   event: EventView
+  car?: CarView
   members: Member[]
   now: number
   onNavigate?: Navigate
@@ -227,12 +229,13 @@ function EventSheetBody({
     .map(byId)
     .filter((m): m is Member => Boolean(m))
   const owner = byId(e.ownerMemberId)
-  // 紐づく車：本人の単発の予定だけ（繰り返しは回を確定できないので出さない。8.2）
-  const car = e.mine && !e.rrule ? e.car : null
+  const recurring = isHomeRecurring(e)
   const accent = owner?.color ?? 'var(--color-schedule)'
   const edit = () =>
     onNavigate?.(
-      e.rrule ? `/schedule?d=${ymdText(e.startAt)}` : `/schedule?d=${ymdText(e.startAt)}&e=${e.id}`,
+      recurring
+        ? `/schedule?d=${ymdText(e.startAt)}`
+        : `/schedule?d=${ymdText(e.startAt)}&e=${e.id}`,
       { fromHome: true, replace: true },
     )
   return (
@@ -282,7 +285,10 @@ function EventSheetBody({
         {car && (
           <Fact icon={<CarFront className="size-[1.05rem]" />} label="紐づく車の予約">
             <span className="tabular-nums">
-              {hhmm(car.startAt)} – {hhmm(car.endAt)}
+              {ymdText(car.startAt) !== ymdText(e.startAt) && `${dayWord(car.startAt, now)} `}
+              {hhmm(car.startAt)} –{' '}
+              {ymdText(car.endAt) !== ymdText(car.startAt) && `${dayWord(car.endAt, now)} `}
+              {hhmm(car.endAt)}
             </span>
             <span className="block font-normal text-[0.8125rem] text-ink/60">
               <Phrases text={relationText(car, e)} />
@@ -305,7 +311,7 @@ function EventSheetBody({
         <Actions>
           {e.mine ? (
             <PrimaryButton onClick={edit} icon={<Pencil aria-hidden className="size-[1.05rem]" />}>
-              {e.rrule ? '予定のタブで、この日の回を開く' : 'この予定を編集する'}
+              {recurring ? '予定のタブで、この日の回を開く' : 'この予定を編集する'}
             </PrimaryButton>
           ) : (
             <SecondaryButton onClick={openDay}>予定のタブでこの日を開く</SecondaryButton>
@@ -402,14 +408,14 @@ function DayStrip({
 function CarSheetBody({
   car,
   cars,
-  events,
+  linked,
   members,
   now,
   onNavigate,
 }: {
   car: CarView
   cars: CarView[]
-  events: EventView[]
+  linked?: DetailedEvent
   members: Member[]
   now: number
   onNavigate?: Navigate
@@ -420,16 +426,13 @@ function CarSheetBody({
   const before = cars.find((r) => r.id !== car.id && r.endAt === car.startAt)
   const name = (r: CarView) =>
     r.mine ? '自分' : (members.find((m) => m.id === r.reservedBy)?.displayName ?? '家族')
-  // 紐づく予定：本人の単発の予定だけ（8.2 の表。家族の予約には eventId が来ない）
-  const linked = car.mine
-    ? (events.find(
-        (e): e is DetailedEvent =>
-          isDetailed(e) && e.mine && !e.rrule && (e.id === car.eventId || e.car?.id === car.id),
-      ) ?? null)
-    : null
+  const linkedDay = linked && ymdText(linked.startAt) !== ymdText(car.startAt)
   const endDay = startOfDay(ymdOf(car.endAt)) !== startOfDay(ymdOf(car.startAt))
   const openDay = () =>
-    onNavigate?.(`/schedule?d=${ymdText(car.startAt)}`, { fromHome: true, replace: true })
+    onNavigate?.(`/schedule?d=${ymdText(linked?.startAt ?? car.startAt)}`, {
+      fromHome: true,
+      replace: true,
+    })
   return (
     <div className="sheet-car">
       <p className="flex items-center gap-1.5 font-semibold text-[0.8125rem] text-ink/55">
@@ -464,7 +467,7 @@ function CarSheetBody({
             {linked.title}
             <span className="block font-normal text-[0.8125rem] text-ink/60 tabular-nums">
               <Phrases
-                text={`${timeLabel(linked, ymdOf(linked.startAt))}・${relationText(car, linked)}`}
+                text={`${linkedDay ? `${dayWord(linked.startAt, now)} ` : ''}${timeLabel(linked, ymdOf(linked.startAt))}・${relationText(car, linked)}`}
               />
             </span>
           </Fact>
@@ -491,7 +494,7 @@ function CarSheetBody({
       </p>
       {onNavigate && (
         <Actions>
-          {linked ? (
+          {linked?.mine && !isHomeRecurring(linked) ? (
             <PrimaryButton
               onClick={() =>
                 onNavigate(`/schedule?d=${ymdText(linked.startAt)}&e=${linked.id}`, {
@@ -504,7 +507,9 @@ function CarSheetBody({
               紐づく予定を編集する
             </PrimaryButton>
           ) : null}
-          <SecondaryButton onClick={openDay}>予定のタブでこの日を開く</SecondaryButton>
+          <SecondaryButton onClick={openDay}>
+            {linkedDay ? '予定のタブで紐づく予定の日を開く' : '予定のタブでこの日を開く'}
+          </SecondaryButton>
         </Actions>
       )}
     </div>
@@ -514,16 +519,24 @@ function CarSheetBody({
 /** ホームのシート。閉じる動きの間も中身を残す */
 export function HomeSheets({
   target,
+  discard,
   onClose,
   onNavigate,
 }: {
   target: SheetTarget | null
+  discard?: boolean
   onClose: () => void
   onNavigate?: Navigate
 }) {
   const last = useRef(target)
+  // 共有縮小や再取得時は、閉じる動きに使う控えごと、その描画で消す。
+  if (discard) {
+    last.current = null
+    return null
+  }
   if (target) last.current = target
   const shownTarget = target ?? last.current
+  const pair = shownTarget?.pair
   return (
     <Sheet
       open={Boolean(target)}
@@ -534,6 +547,7 @@ export function HomeSheets({
       {shownTarget?.kind === 'event' && (
         <EventSheetBody
           event={shownTarget.event}
+          car={pair?.event === shownTarget.event ? pair.car : undefined}
           members={shownTarget.members}
           now={shownTarget.now}
           onNavigate={onNavigate}
@@ -543,7 +557,7 @@ export function HomeSheets({
         <CarSheetBody
           car={shownTarget.car}
           cars={shownTarget.cars}
-          events={shownTarget.events}
+          linked={pair?.car === shownTarget.car && isDetailed(pair.event) ? pair.event : undefined}
           members={shownTarget.members}
           now={shownTarget.now}
           onNavigate={onNavigate}

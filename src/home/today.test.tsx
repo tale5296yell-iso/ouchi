@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 
 import { startOfDay, ymdOf } from '@/schedule/date'
 import { route } from '@/test/route'
-import { HomeToday, KONDATE_URL } from './HomeToday'
+import { HomeToday, homeResponse, KONDATE_URL } from './homeFixture'
 
 /* ホームの「今日」（PR 3-4） */
 
@@ -38,33 +38,31 @@ const todo = (over: Record<string, unknown>) => ({
 function serve(over: Record<string, () => Response> = {}) {
   return route({
     'GET /api/kondate/status': () => Response.json({ enabled: false, ngConfirmed: false }),
-    'GET /api/events': () =>
-      Response.json({
-        events: [
-          {
-            id: 'e1',
-            mine: true,
-            visibility: 'full',
-            title: 'スイミング',
-            location: null,
-            memo: null,
-            category: null,
-            allDay: false,
-            startAt: S + 14 * 3600,
-            endAt: S + 15 * 3600,
-            ownerMemberId: 'm1',
-            memberIds: ['m3'],
-          },
-          {
-            id: 'b1',
-            mine: false,
-            visibility: 'busy',
-            allDay: false,
-            startAt: S + 9 * 3600,
-            endAt: S + 10 * 3600,
-          },
-        ],
-      }),
+    'GET /api/home/schedule': () =>
+      homeResponse([
+        {
+          id: 'e1',
+          mine: true,
+          visibility: 'full',
+          title: 'スイミング',
+          location: null,
+          memo: null,
+          category: null,
+          allDay: false,
+          startAt: S + 14 * 3600,
+          endAt: S + 15 * 3600,
+          ownerMemberId: 'm1',
+          memberIds: ['m3'],
+        },
+        {
+          id: 'b1',
+          mine: false,
+          visibility: 'busy',
+          allDay: false,
+          startAt: S + 9 * 3600,
+          endAt: S + 10 * 3600,
+        },
+      ]),
     'GET /api/todos': () =>
       Response.json({
         todos: [
@@ -117,7 +115,7 @@ describe('ホームの「今日」', () => {
 
   it('空の状態の文', async () => {
     serve({
-      'GET /api/events': () => Response.json({ events: [] }),
+      'GET /api/home/schedule': () => homeResponse(),
       'GET /api/todos': () => Response.json({ todos: [] }),
     })
     render(<HomeToday />)

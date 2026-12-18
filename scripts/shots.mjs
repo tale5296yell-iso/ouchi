@@ -427,6 +427,25 @@ const API = {
   '/api/attachments': { attachments: [], canEdit: true },
 }
 
+// ホーム専用の2日分。スイミングと、連続する予約の場面の歯医者だけに車を付ける。
+// 時間帯のみの予定や深夜の単独予約は組にしない。比較用に従来の一覧はそのまま残す。
+const homeEvents = [...API['/api/events'].events].sort((a, b) => a.startAt - b.startAt)
+const homeCars = API['/api/car'].reservations
+const { user, member } = API['/api/me']
+API['/api/home/schedule'] = {
+  viewer: { userId: user.id, memberId: member.id, familyId: member.family.id },
+  date: '2026-12-19',
+  events: homeEvents.map(({ id, rrule, version, car, occurrenceKey, carRule, carOff, ...event }) =>
+    event.mine ? { ...event, id, recurring: Boolean(rrule) } : event,
+  ),
+  cars: homeCars.map(({ eventId, version, ...car }) => car),
+  pairs: homeCars.flatMap((car, carIndex) => {
+    const eventId = car.id === 'c1' && process.env.SHOTS_SCENE !== 'midnight' ? 'e1' : car.eventId
+    const eventIndex = homeEvents.findIndex((e) => e.id === eventId && e.visibility === 'full')
+    return eventIndex < 0 ? [] : [{ eventIndex, carIndex }]
+  }),
+}
+
 // 家と車の画像の代わり（透明な 1px の PNG。背景と天気の演出が見えるように）
 const BLANK = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==',

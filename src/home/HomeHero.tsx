@@ -1,5 +1,5 @@
 import { Check, ChevronRight, House } from 'lucide-react'
-import { type ReactNode, useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 
 import { jstLabels } from '@/app/Layout'
 import type { Navigate } from '@/app/usePath'
@@ -7,17 +7,11 @@ import type { HomeData } from '@/kondate/api/schema'
 import { hasAllergy } from '@/kondate/lib/allergen'
 import type { DayForecast } from '@/prep/weather'
 import { DAY, dateInput, startOfDay, type Ymd, ymdOf } from '@/schedule/date'
-import {
-  type CarConflict,
-  type CarView,
-  type EventView,
-  isDetailed,
-  type Member,
-} from '@/schedule/types'
+import { type CarConflict, isDetailed, type Member } from '@/schedule/types'
 import type { SheetTarget } from './HomeSheets'
 import { HomeTonight } from './HomeTonight'
 import { type HeroCarState, type HeroTarget, pickHero, tomorrowEvent } from './heroPick'
-import { carStatus, useFresh, useRefreshTick } from './useHomeData'
+import { useFresh } from './useHomeData'
 import { useTonight } from './useTonight'
 import { WeatherCanvas } from './WeatherCanvas'
 import { iconOf, iconSrc, isNightHour, jstHour, sceneLabel, sceneOf, skyOf } from './weatherScene'
@@ -29,44 +23,28 @@ import { iconOf, iconSrc, isNightHour, jstHour, sceneLabel, sceneOf, skyOf } fro
  * - 家と車の画像は home（車あり）と away（予約中）の2枚だけを、比率（3:2）を保って切り替える。ログインの後だけ API から
  * - 主役は heroPick で1つだけ選ぶ。補足カードは事実があるときだけ。押せるときだけ ›（U2-3：車・予定は下から開くシート、
  *   車の重なりは予定のタブ、アレルギーはこんだての欄へ）
- * - 予約・重なり・こんだては useFresh で取り直す（U2-0）。取得中・失敗では「空いています」と言わない
+ * - 予定・車はホーム全体の応答、重なり・こんだては useFresh で取り直す（U2-0）。取得中・失敗では「空いています」と言わない
  */
 
-const nowSec = () => Math.floor(Date.now() / 1000)
+import type { HomeFeed } from './useHomeFeed'
 
 export function HomeHero({
   onNavigate,
   onOpenSheet,
   children,
+  feed,
 }: {
+  feed: HomeFeed
   children?: ReactNode
   onNavigate?: Navigate
   onOpenSheet?: (t: SheetTarget) => void
-} = {}) {
-  const [now, setNow] = useState(nowSec)
+}) {
+  const { now, tick, schedule } = feed
   const [broken, setBroken] = useState<Record<string, boolean>>({})
   const today: Ymd = ymdOf(now)
   const from = startOfDay(today)
   const ymd = `${today.y}-${String(today.m).padStart(2, '0')}-${String(today.d).padStart(2, '0')}`
 
-  // 時刻は1分ごと（主役の「あと○分」と背景）。取得は別に取り直す（U2-0）
-  useEffect(() => {
-    let id: ReturnType<typeof setTimeout>
-    const sync = () => {
-      clearTimeout(id)
-      setNow(nowSec())
-      id = setTimeout(sync, 60_000 - (Date.now() % 60_000))
-    }
-    sync()
-    document.addEventListener('visibilitychange', sync)
-    window.addEventListener('online', sync)
-    return () => {
-      clearTimeout(id)
-      document.removeEventListener('visibilitychange', sync)
-      window.removeEventListener('online', sync)
-    }
-  }, [])
-  const { tick } = useRefreshTick(String(from))
   const hour = jstHour(now)
   const tomorrow = hour >= 20 ? dateInput(from + DAY) : null
   const prep = useTonight(tomorrow, tick)
@@ -79,39 +57,18 @@ export function HomeHero({
     current: { code: number; isDay: boolean } | null
     days?: DayForecast[]
   }>('/weather', tick)
-  const carsFresh = useFresh<{ reservations: CarView[] }>(
-    `/car?from=${from}&to=${from + 2 * DAY}`,
-    tick,
-  )
   const conflictsFresh = useFresh<{ conflicts: CarConflict[] }>('/car/conflicts', tick)
   const kondate = useFresh<HomeData>(`/kondate/home?date=${ymd}`, tick)
   // 主役 5（次の予定）とシートの中身。見る人の権限で API が削った後の値だけ
-  const eventsFresh = useFresh<{ events: EventView[] }>(
-    `/events?from=${from}&to=${from + 2 * DAY}`,
-    tick,
-  )
-  const events = eventsFresh.status === 'ok' ? eventsFresh.value.events : []
-
+  const { cars, events } = schedule
   const members = family.status === 'ok' ? family.value.members : []
   const nameOf = (id: string | null) => members.find((m) => m.id === id)?.displayName ?? ''
-  const status = carStatus(
-    carsFresh.status === 'ok'
-      ? { status: 'ok', value: carsFresh.value.reservations, at: carsFresh.at }
-      : {
-          status: carsFresh.status,
-          last: carsFresh.last && {
-            value: carsFresh.last.value.reservations,
-            at: carsFresh.last.at,
-          },
-        },
-    now,
-  )
   const car: HeroCarState =
-    carsFresh.status === 'ok'
-      ? { kind: 'ok', list: carsFresh.value.reservations }
-      : status.kind === 'error'
-        ? { kind: 'error', current: status.current, lastAt: status.lastAt }
-        : { kind: 'checking', current: status.current }
+    schedule.status === 'ok'
+      ? { kind: 'ok', list: cars }
+      : schedule.status === 'error'
+        ? { kind: 'error', current: undefined, lastAt: null }
+        : { kind: 'checking', current: undefined }
   const conflicts =
     conflictsFresh.status === 'ok'
       ? conflictsFresh.value.conflicts.length
@@ -135,7 +92,6 @@ export function HomeHero({
     events: visibleEvents,
     prepRemaining: remaining,
   })
-  const cars = carsFresh.status === 'ok' ? carsFresh.value.reservations : []
   /** 押した先を開く。開けない（見つからない・つなぐ先が無い）ときは押せない見た目にする */
   const opener = (t: HeroTarget | undefined): (() => void) | undefined => {
     if (!t) return undefined
