@@ -132,7 +132,8 @@ describe('予定の詳細のシート', () => {
     expect(window.history.state).toMatchObject({ ouchiSheet: true })
     await user.click(screen.getByRole('button', { name: '閉じる' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(document.body.style.position).toBe('')
+    // 固定を戻すのは描画の後（effect の片付け）なので、戻るまで待つ
+    await waitFor(() => expect(document.body.style.position).toBe(''))
   })
 
   it('開くと is-open（位置は transform だけで動かす）。つまみを下へ 90px より大きく引くと閉じる', async () => {
