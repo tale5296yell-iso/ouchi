@@ -446,7 +446,7 @@ describe('主役 5（pickHero）', () => {
 function Nav({ to, fromHome }: { to: string; fromHome?: boolean }) {
   const [path, navigate] = usePath()
   return (
-    <button type="button" onClick={() => navigate(to, { fromHome })}>
+    <button type="button" onClick={() => navigate(to, { fromHome, todosExpanded: true })}>
       {path}
     </button>
   )
@@ -461,7 +461,7 @@ describe('道案内（usePath）', () => {
     await user.click(screen.getByRole('button'))
     expect(window.location.pathname + window.location.search).toBe('/schedule?d=2026-12-19&new=1')
     expect(window.history.state).toEqual({ fromHome: true })
-    expect(takeHomeScroll()).toBe(640)
+    expect(takeHomeScroll()).toEqual({ y: 640, expanded: true })
     expect(takeHomeScroll()).toBeNull()
     Object.defineProperty(window, 'scrollY', { value: 0, configurable: true })
   })

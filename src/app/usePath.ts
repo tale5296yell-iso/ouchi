@@ -17,11 +17,13 @@ const getPath = () => window.location.pathname
 const getSearch = () => window.location.search
 
 /** ホームを離れたときの位置（戻る操作でホームに戻ったら使い、使ったら消す） */
-let homeScroll: number | null = null
+let homeScroll: { y: number; expanded: boolean } | null = null
 
 export type NavigateOptions = {
   /** ホームから移る（戻ったときに位置を戻す。移った先の「閉じる・保存」でホームに戻る） */
   fromHome?: boolean
+  /** ホームへ戻るとき、先頭のやることの高さを保つ */
+  todosExpanded?: boolean
   /** 今の履歴を置き換える（シートの履歴を、移った先で置き換える。戻るでシートを開き直さない） */
   replace?: boolean
 }
@@ -32,7 +34,8 @@ export function usePath(): [string, Navigate] {
   const path = useSyncExternalStore(subscribe, getPath, getPath)
   const navigate = useCallback<Navigate>((to, options = {}) => {
     if (to === window.location.pathname + window.location.search) return
-    if (options.fromHome && window.location.pathname === '/') homeScroll = currentScrollY()
+    if (options.fromHome && window.location.pathname === '/')
+      homeScroll = { y: currentScrollY(), expanded: !!options.todosExpanded }
     else homeScroll = null
     const state = options.fromHome ? { fromHome: true } : null
     if (options.replace) window.history.replaceState(state, '', to)
@@ -59,7 +62,7 @@ export const cameFromHome = () =>
   Boolean((window.history.state as { fromHome?: boolean } | null)?.fromHome)
 
 /** 戻る操作でホームに戻ったときに、残しておいた位置を1回だけ取り出す */
-export function takeHomeScroll(): number | null {
+export function takeHomeScroll() {
   const y = homeScroll
   homeScroll = null
   return y

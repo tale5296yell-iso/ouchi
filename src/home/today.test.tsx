@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { dateInput, startOfDay, ymdOf } from '@/schedule/date'
+import { resetDisplay, setDisplay } from '@/settings/display'
 import { route } from '@/test/route'
 import { HomeToday, homeResponse, KONDATE_URL } from './homeFixture'
 
@@ -236,5 +237,63 @@ describe('ホームの「今日」', () => {
     await user.click(box)
     expect(await screen.findByRole('alert')).toHaveTextContent('更新されていました')
     expect(calls.some((c) => c.key.includes('/complete'))).toBe(false)
+  })
+})
+
+describe('ホームで先に見る欄とやることの量', () => {
+  afterEach(() => {
+    resetDisplay()
+    vi.unstubAllGlobals()
+  })
+  it.each([
+    ['schedule', ['今日の予定', 'やること', '今日のこんだて']],
+    ['todo', ['やること', '今日の予定', '今日のこんだて']],
+    ['dinner', ['今日のこんだて', '今日の予定', 'やること']],
+  ] as const)('先頭が%sなら読み上げの順も合わせる', async (first, order) => {
+    setDisplay('first', first)
+    serve()
+    render(<HomeToday />)
+    await screen.findByText('スイミング')
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(order)
+  })
+
+  const all = [
+    todo({ id: 'a', title: '提出', priority: 3, dueAt: S - 1 }),
+    ...['練習', '準備', '洗濯'].map((title) => todo({ id: title, title, repeat: 'daily' })),
+    todo({ id: 'later', title: '明日締切', priority: 3, dueAt: S + 89000 }),
+    todo({ id: 'unscheduled', title: '期限なし', priority: 3 }),
+  ]
+  it('少なめでは緊急兼期限切れを一度だけ表示し、通常2件の後に残件を展開する', async () => {
+    const user = userEvent.setup()
+    setDisplay('size', 'small')
+    serve({
+      'GET /api/todos': () => Response.json({ todos: all }),
+      'POST /api/todos/洗濯/complete': () => Response.json({}),
+      'POST /api/todos/洗濯/undo': () => Response.json({}),
+    })
+    render(<HomeToday />)
+    const more = await screen.findByRole('button', { name: 'ほか 1 件をすべて見る' })
+    expect(screen.getAllByRole('checkbox')).toHaveLength(3)
+    expect(screen.queryByText('洗濯')).not.toBeInTheDocument()
+    await user.click(more)
+    expect(screen.getAllByRole('checkbox')).toHaveLength(4)
+    expect(screen.queryByText('明日締切')).not.toBeInTheDocument()
+    expect(screen.queryByText('期限なし')).not.toBeInTheDocument()
+    const box = screen.getByRole('checkbox', { name: /洗濯/ })
+    await user.click(box)
+    expect(box).toBeChecked()
+    await user.click(box)
+    expect(box).not.toBeChecked()
+  })
+  it('いつもどおりでは先頭5件と残件の案内を保つ', async () => {
+    serve({
+      'GET /api/todos': () =>
+        Response.json({
+          todos: Array.from({ length: 7 }, (_, i) => todo({ id: String(i), repeat: 'daily' })),
+        }),
+    })
+    render(<HomeToday />)
+    expect(await screen.findByText('ほか 2 件')).toBeInTheDocument()
+    expect(screen.getAllByRole('checkbox')).toHaveLength(5)
   })
 })

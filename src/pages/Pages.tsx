@@ -17,6 +17,7 @@ import { HomePrep } from '@/prep/HomePrep'
 import { tomorrowOf } from '@/prep/PrepPage'
 import { InstallHintCard, InstallSection } from '@/pwa/InstallSection'
 import { CarConflictNotice } from '@/schedule/CarConflicts'
+import { DisplaySetting } from '@/settings/DisplaySetting'
 import { TextSizeSetting } from '@/settings/TextSizeSetting'
 import { TrialSection } from '@/trial/TrialSection'
 
@@ -35,7 +36,12 @@ export function HomePage({
   onNavigate?: Navigate
   onMismatch: () => void
 }) {
-  const feed = useHomeFeed(me, onMismatch)
+  const [restoreTo] = useState(takeHomeScroll)
+  const feed = useHomeFeed(me, onMismatch, restoreTo?.expanded)
+  const navigate: Navigate | undefined =
+    onNavigate &&
+    ((to, options) =>
+      onNavigate(to, options?.fromHome ? { ...options, todosExpanded: feed.expanded } : options))
   const { schedule } = feed
   const [sheet, setSheet] = useState<SheetTarget | null>(null)
   const openSheet = (t: SheetTarget) => {
@@ -55,12 +61,11 @@ export function HomePage({
     if (discard) setSheet(null)
   }, [discard])
   // 予定の編集・追加から戻る操作で戻ったときだけ、離れたときの位置に戻す（一覧が描けた後。9章）
-  const [restoreTo] = useState(takeHomeScroll)
   const [restored, setRestored] = useState(false)
   const onSettled = useCallback(() => {
     if (restored) return
     setRestored(true)
-    if (restoreTo !== null) requestAnimationFrame(() => window.scrollTo(0, restoreTo))
+    if (restoreTo !== null) requestAnimationFrame(() => window.scrollTo(0, restoreTo.y))
   }, [restored, restoreTo])
   if (!me.member) {
     // 家族に入る前は上部（HomeHero）を出さないので、見出しだけ置く
@@ -80,15 +85,10 @@ export function HomePage({
       <h2 className="sr-only">
         {me.member.displayName}さん、おかえりなさい（{me.member.family.name}）
       </h2>
-      <HomeHero key={me.member.id} onNavigate={onNavigate} feed={feed} onOpenSheet={openSheet}>
+      <HomeHero key={me.member.id} onNavigate={navigate} feed={feed} onOpenSheet={openSheet}>
         {onNavigate && <CarConflictNotice onOpen={() => onNavigate('/schedule')} />}
       </HomeHero>
-      <HomeToday
-        onNavigate={onNavigate}
-        feed={feed}
-        onOpenSheet={openSheet}
-        onSettled={onSettled}
-      />
+      <HomeToday onNavigate={navigate} feed={feed} onOpenSheet={openSheet} onSettled={onSettled} />
       <HomeGarbage />
       {onNavigate && <HomePrep onOpen={() => onNavigate('/prep')} />}
       <InstallHintCard />
@@ -96,7 +96,7 @@ export function HomePage({
         discard={discard}
         target={discard ? null : sheet}
         onClose={() => setSheet(null)}
-        onNavigate={onNavigate}
+        onNavigate={navigate}
       />
     </>
   )
@@ -197,6 +197,9 @@ export function LifePage({
       )}
       <Card>
         <TextSizeSetting />
+      </Card>
+      <Card>
+        <DisplaySetting />
       </Card>
       <Card>
         <InstallSection />
