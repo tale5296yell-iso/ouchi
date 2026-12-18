@@ -5,7 +5,7 @@ import type { GarbageData } from '@/garbage/types'
 import { iconOf, iconSrc, sceneOf } from '@/home/weatherScene'
 import type { HomeData } from '@/kondate/api/schema'
 import { hasAllergy } from '@/kondate/lib/allergen'
-import { api } from '@/lib/api'
+import { ApiError, api } from '@/lib/api'
 import { DAY, dayLabel, hhmm, startOfDay, timeLabel, ymdOf } from '@/schedule/date'
 import { type CarView, type EventView, isDetailed, type Member } from '@/schedule/types'
 import type { Todo } from '@/todo/types'
@@ -27,6 +27,27 @@ type Item = {
   checked: boolean
 }
 type Weather = { area: string | null; areaName?: string; days: DayForecast[] | null }
+type Suggestion = Pick<Item, 'memberId' | 'kind' | 'title'>
+
+function suggestItems(forecast: DayForecast | undefined, events: EventView[], items: Item[]) {
+  const suggestions: Suggestion[] = []
+  if (forecast && needsUmbrella(forecast)) {
+    suggestions.push({ kind: 'item', title: '折りたたみ傘', memberId: null })
+  }
+  const lunches = new Set<string | null>()
+  for (const e of events) {
+    // 本人には非公開の件名も届く。家族で共有する提案には使わない。
+    if (e.visibility !== 'full' || !e.title.includes('遠足')) continue
+    if (/中止|延期|予備日|弁当は?(不要|なし)/.test(e.title)) continue
+    for (const id of e.memberIds.length ? e.memberIds : [null]) lunches.add(id)
+  }
+  for (const memberId of lunches) suggestions.push({ kind: 'lunch', title: 'お弁当', memberId })
+  // チェック済みや、持ち物として手入力した「お弁当」も含める。
+  return suggestions.filter(
+    (s) =>
+      !items.some((i) => i.memberId === s.memberId && i.kind !== 'submit' && i.title === s.title),
+  )
+}
 
 const field = 'min-h-11 rounded-xl border border-input bg-card px-3'
 const button = 'min-h-11 rounded-xl border border-input px-4 font-bold disabled:opacity-50'
@@ -38,18 +59,21 @@ export function tomorrowOf(nowSec: number): string {
 }
 
 function useJson<T>(path: string, reload: number) {
-  const [v, setV] = useState<{ ok: true; value: T } | { ok: false } | null>(null)
+  const [v, setV] = useState<
+    { path: string; ok: true; value: T } | { path: string; ok: false } | null
+  >(null)
   useEffect(() => {
     void reload
     let live = true
     api<T>(path)
-      .then((value) => live && setV({ ok: true, value }))
-      .catch(() => live && setV({ ok: false }))
+      .then((value) => live && setV({ path, ok: true, value }))
+      .catch(() => live && setV({ path, ok: false }))
     return () => {
       live = false
     }
   }, [path, reload])
-  return v
+  // 日付が変わった直後に前日の予定や持ち物から提案しない。
+  return v?.path === path ? v : null
 }
 
 export function PrepPage({
@@ -224,6 +248,11 @@ export function PrepPage({
         <SchoolItems
           date={date}
           items={items?.ok ? items.value.items : null}
+          suggestions={
+            canEdit && items?.ok
+              ? suggestItems(forecast, events?.ok ? events.value.events : [], list)
+              : []
+          }
           members={members}
           canEdit={canEdit}
           onChanged={again}
@@ -352,12 +381,14 @@ const KIND_LABEL = { item: '持ち物', submit: '提出物', lunch: 'お弁当' 
 function SchoolItems({
   date,
   items,
+  suggestions,
   members,
   canEdit,
   onChanged,
 }: {
   date: string
   items: Item[] | null
+  suggestions: Suggestion[]
   members: Member[]
   canEdit: boolean
   onChanged: () => void
@@ -376,12 +407,14 @@ function SchoolItems({
       onChanged()
     } catch (e) {
       setMessage((e as Error).message)
+      if (e instanceof ApiError && e.status === 409) onChanged()
     } finally {
       setBusy(false)
     }
   }
   const nameOf = (mid: string | null) => members.find((m) => m.id === mid)?.displayName
   const list = items ?? []
+  const available = suggestions.filter((s) => s.memberId === null || nameOf(s.memberId))
   return (
     <div className="flex flex-col gap-3">
       {items && list.length === 0 && (
@@ -437,6 +470,36 @@ function SchoolItems({
               )}
             </li>
           ))}
+        </Card>
+      )}
+      {canEdit && available.length > 0 && (
+        <Card as="section" aria-label="持ち物の提案" padded className="flex flex-col gap-3">
+          <h3 className="font-bold text-(--tab-strong)">持ち物の提案</h3>
+          {available.map((s) => {
+            const label = `${nameOf(s.memberId) ?? '家族'}の${s.title}`
+            return (
+              <div key={`${s.kind}:${s.memberId}`} className="flex items-center gap-3">
+                <div className="min-w-0 flex-1 break-words">
+                  <p className="font-semibold">{label}</p>
+                  <Note>{s.kind === 'lunch' ? '遠足に必要ですか？' : '雨や雪に備えて'}</Note>
+                </div>
+                <Button
+                  variant="soft"
+                  className="shrink-0 self-center"
+                  aria-label={`${label}を足す`}
+                  disabled={busy}
+                  onClick={() =>
+                    run(() =>
+                      api('/prep/items', { method: 'POST', body: { date, ...s, suggested: true } }),
+                    )
+                  }
+                >
+                  <Plus aria-hidden className="size-4" />
+                  足す
+                </Button>
+              </div>
+            )
+          })}
         </Card>
       )}
       {canEdit && !adding && (

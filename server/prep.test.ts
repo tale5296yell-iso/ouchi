@@ -76,6 +76,51 @@ describe('明日の準備の手入力', () => {
     expect((await api(env, other, `/prep/items/${id}`, 'DELETE')).status).toBe(404)
   })
 
+  it('夫婦が同じ傘を同時に足しても1件にし、チェック後も重ねて足さない', async () => {
+    const { env, admin, spouse } = await family()
+    const body = {
+      date: DATE,
+      suggested: true,
+      kind: 'item',
+      title: '折りたたみ傘',
+      memberId: null,
+    }
+    const add = (cookie: string) => api(env, cookie, '/prep/items', 'POST', body)
+    const responses = await Promise.all([add(admin), add(spouse)])
+    expect(responses.map((r) => r.status).sort()).toEqual([201, 409])
+    const created = responses[0].ok ? responses[0] : responses[1]
+    const { id } = (await created.json()) as { id: string }
+    await api(env, admin, `/prep/items/${id}`, 'PATCH', { checked: true })
+    expect((await add(spouse)).status).toBe(409)
+    const list = await api(env, admin, `/prep/items?date=${DATE}`)
+    expect(await list.json()).toEqual({
+      items: [
+        { id, memberId: null, kind: body.kind, title: body.title, date: DATE, checked: true },
+      ],
+    })
+  })
+
+  it('お弁当は手入力と提案をまとめ、別の対象・日・家族には足せる。子どもは足せない', async () => {
+    const s = await family()
+    const { db, env, admin, spouse } = s
+    const { id } = db.prepare("SELECT id FROM members WHERE role = 'admin'").get() as { id: string }
+    const body = { date: DATE, suggested: true, kind: 'lunch', memberId: id }
+    const add = (cookie: string, data: object) => api(env, cookie, '/prep/items', 'POST', data)
+    expect(
+      (await add(admin, { date: DATE, memberId: id, kind: 'item', title: 'お弁当' })).status,
+    ).toBe(201)
+    expect((await add(spouse, body)).status).toBe(409)
+    // 提案を経ない手入力では従来どおり同名でも追加できる。
+    expect((await add(admin, { date: DATE, memberId: id, kind: 'lunch' })).status).toBe(201)
+    expect((await add(admin, { ...body, date: '2027-01-12' })).status).toBe(201)
+    const shared = { ...body, memberId: null }
+    expect((await add(admin, shared)).status).toBe(201)
+    const other = await moveToOtherFamily(s)
+    expect((await add(other, shared)).status).toBe(201)
+    db.exec("UPDATE members SET role = 'child' WHERE role = 'adult'")
+    expect((await add(other, { ...shared, date: '2027-01-12' })).status).toBe(403)
+  })
+
   it('壊れた中身は 400', async () => {
     const { env, admin } = await family()
     for (const body of [

@@ -14,6 +14,16 @@ afterEach(() => vi.unstubAllGlobals())
 const NOW = Date.UTC(2027, 0, 10, 11) / 1000
 const DATE = '2027-01-11'
 const START = Date.UTC(2027, 0, 10, 15) / 1000
+const TRIP = {
+  id: 'trip',
+  title: '春の遠足',
+  mine: true,
+  visibility: 'full',
+  memberIds: ['m2'],
+  allDay: true,
+  startAt: START,
+  endAt: START + 86400,
+}
 
 function serve(over: Record<string, (init?: RequestInit) => Response> = {}) {
   return route({
@@ -138,6 +148,101 @@ describe('明日の準備', () => {
       }),
     )
     expect(calls.find((c) => c.key === 'PATCH /api/prep/items/p1')?.body).toEqual({ checked: true })
+  })
+
+  it('遠足が重なっても同じ人の提案は一つ。選んだ品だけを足す', async () => {
+    const user = userEvent.setup()
+    const calls = serve({
+      'GET /api/events': () => Response.json({ events: [TRIP, { ...TRIP, id: 'trip2' }] }),
+      'POST /api/prep/items': () => Response.json({ id: 'p2' }, { status: 201 }),
+    })
+    render(<PrepPage canEdit now={NOW} />)
+    const lunch = await screen.findByRole('button', { name: 'はなのお弁当を足す' })
+    const umbrella = screen.getByRole('button', { name: '家族の折りたたみ傘を足す' })
+    const added = () => calls.filter((c) => c.key === 'POST /api/prep/items').map((c) => c.body)
+    expect(added()).toEqual([])
+    await user.click(lunch)
+    expect(added()).toEqual([
+      { date: DATE, suggested: true, kind: 'lunch', title: 'お弁当', memberId: 'm2' },
+    ])
+    await user.click(umbrella)
+    expect(added()[1]).toEqual({
+      date: DATE,
+      suggested: true,
+      kind: 'item',
+      title: '折りたたみ傘',
+      memberId: null,
+    })
+  })
+
+  it('本人の非公開・時間帯のみの予定や、中止の遠足からは提案しない', async () => {
+    serve({
+      'GET /api/events': () =>
+        Response.json({
+          events: [
+            { ...TRIP, visibility: 'private' },
+            { ...TRIP, id: 'e2', visibility: 'busy' },
+            { ...TRIP, id: 'e3', title: '遠足は中止' },
+          ],
+        }),
+      'GET /api/weather': () => Response.json({ days: [{ date: DATE, code: 1, pop: 10 }] }),
+    })
+    render(<PrepPage canEdit now={NOW} />)
+    await screen.findByText('遠足は中止')
+    await screen.findByRole('checkbox', { name: /体操服/ })
+    expect(screen.queryByRole('region', { name: '持ち物の提案' })).not.toBeInTheDocument()
+  })
+
+  it('同じ人のチェック済み・手入力は提案せず、別の人の分は出す', async () => {
+    serve({
+      'GET /api/events': () =>
+        Response.json({ events: [TRIP, { ...TRIP, id: 'e2', memberIds: [] }] }),
+      'GET /api/prep/items': () =>
+        Response.json({
+          items: [
+            { id: 'p1', memberId: null, kind: 'item', title: '折りたたみ傘', checked: true },
+            { id: 'p2', memberId: 'm2', kind: 'item', title: 'お弁当', checked: false },
+          ],
+        }),
+    })
+    render(<PrepPage canEdit now={NOW} />)
+    await screen.findByRole('button', { name: '家族のお弁当を足す' })
+    const card = screen.getByRole('region', { name: '持ち物の提案' })
+    expect(within(card).getAllByRole('button')).toHaveLength(1)
+  })
+
+  it('日付の切り替わりに、前の予定から作った提案を残さない', async () => {
+    serve({
+      'GET /api/events': () => Response.json({ events: [TRIP] }),
+      [`GET /api/events?from=${START + 86400}&to=${START + 2 * 86400}`]: () =>
+        Response.json({ events: [] }),
+    })
+    const { rerender } = render(<PrepPage canEdit now={NOW} />)
+    await screen.findByRole('button', { name: 'はなのお弁当を足す' })
+    rerender(<PrepPage canEdit now={NOW + 86400} />)
+    expect(screen.queryByRole('region', { name: '持ち物の提案' })).not.toBeInTheDocument()
+    await screen.findByText('明日の予定はありません。')
+  })
+
+  it('家族が先に足していたら一覧を読み直す', async () => {
+    const user = userEvent.setup()
+    let added = false
+    serve({
+      'GET /api/prep/items': () =>
+        Response.json({
+          items: added
+            ? [{ id: 'p1', memberId: null, kind: 'item', title: '折りたたみ傘', checked: true }]
+            : [],
+        }),
+      'POST /api/prep/items': () => {
+        added = true
+        return Response.json({ error: { message: '追加済みです' } }, { status: 409 })
+      },
+    })
+    render(<PrepPage canEdit now={NOW} />)
+    await user.click(await screen.findByRole('button', { name: '家族の折りたたみ傘を足す' }))
+    expect(await screen.findByRole('checkbox', { name: '折りたたみ傘' })).toBeChecked()
+    expect(screen.queryByRole('region', { name: '持ち物の提案' })).not.toBeInTheDocument()
   })
 
   it('明日のごはん：こんだてを使う前は案内、アレルギーは目立たせる', async () => {
