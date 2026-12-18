@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 
 import { tabFromPath, titleOfPath } from '@/app/tabs'
 import { route } from '@/test/route'
+import Guide from './Guide'
 import { LifeMenu } from './LifeMenu'
 
 /* 暮らしのタブの入口（段階U の U-3） */
@@ -34,6 +35,9 @@ describe('暮らしの入口', () => {
     expect(nav).toHaveBeenCalledWith('/life/garbage')
     await user.click(screen.getByRole('button', { name: /家族・通知・文字/ }))
     expect(nav).toHaveBeenCalledWith('/life/settings')
+    await user.click(screen.getByRole('button', { name: '使い方ガイド' }))
+    expect(nav).toHaveBeenCalledWith('/life/guide')
+    expect(titleOfPath('/life/guide')).toBe('使い方ガイド')
   })
 
   it('明日の準備は暮らしのタブの中の画面で、見出しを持つ', () => {
@@ -42,4 +46,21 @@ describe('暮らしの入口', () => {
     expect(titleOfPath('/life/settings')).toBe('設定')
     expect(titleOfPath('/life')).toBeUndefined()
   })
+})
+
+it('ガイドで予定と車の例を開き、画面をまたいで検索し、選んでいた画面に戻れる', async () => {
+  const user = userEvent.setup()
+  render(<Guide />)
+  await user.click(screen.getByText(/青と緑の横線/))
+  expect(screen.getByText(/車　　13:30/, { normalizer: (s) => s })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '設定' }))
+  expect(screen.getByRole('heading', { name: '設定' })).toBeVisible()
+  const field = screen.getByRole('searchbox')
+  await user.type(field, 'ゴミ 収集')
+  expect(screen.getByRole('heading', { name: '暮らし' })).toBeVisible()
+  await user.clear(field)
+  await user.type(field, '該当しない語')
+  expect(screen.getByRole('status')).toHaveTextContent('見つかりません')
+  await user.click(screen.getByRole('button', { name: '検索を消す' }))
+  expect(screen.getByRole('button', { name: '設定' })).toHaveAttribute('aria-pressed', 'true')
 })

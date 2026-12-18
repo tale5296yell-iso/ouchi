@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { BookOpen, ChevronLeft, ChevronRight } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { addDays, type GarbageData, todayYmd } from '@/garbage/types'
@@ -87,6 +87,14 @@ export function LifeMenu({
         />
       </button>
 
+      <Card>
+        <Row onClick={() => onNavigate('/life/guide')}>
+          <span className="flex items-center gap-2">
+            <BookOpen aria-hidden className="size-5 shrink-0 text-life-strong" />
+            使い方ガイド
+          </span>
+        </Row>
+      </Card>
       <Section id="life-family" title="家族のこと">
         <Card>
           <Row
