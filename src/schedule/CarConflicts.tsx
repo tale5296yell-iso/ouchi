@@ -1,3 +1,4 @@
+import { TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { useFresh, useRefreshTick } from '@/home/useHomeData'
@@ -36,6 +37,7 @@ export function CarConflicts({ onChanged }: { onChanged?: () => void }) {
       className="flex flex-col gap-2 rounded-2xl bg-kondate/10 p-4"
     >
       <h2 id="car-conflicts-title" className="font-bold">
+        <TriangleAlert aria-hidden className="mr-1 inline size-4 align-text-bottom" />
         車の予約が重なっている回があります
       </h2>
       <p className="text-sm">家族には、まだ予約として見えていません。回ごとに決めてください。</p>
@@ -77,7 +79,7 @@ function ConflictRow({ r, onDone }: { r: CarConflict; onDone: () => void }) {
   }
 
   return (
-    <div className="flex flex-col gap-2 rounded-xl bg-white p-3">
+    <div className="flex flex-col gap-2 rounded-xl bg-card p-3">
       <p className="break-words font-bold">{r.title}</p>
       <p className="text-sm">
         {dayLabel(ymdOf(r.startAt))} 車 {timeLabel({ ...r, allDay: false }, ymdOf(r.startAt))}
@@ -88,7 +90,7 @@ function ConflictRow({ r, onDone }: { r: CarConflict; onDone: () => void }) {
             <span className="text-sm">出発</span>
             <input
               type="time"
-              className="min-h-11 rounded-xl border border-ink/20 px-3"
+              className="min-h-11 rounded-xl border border-input px-3"
               value={start}
               onChange={(e) => setStart(e.target.value)}
             />
@@ -97,7 +99,7 @@ function ConflictRow({ r, onDone }: { r: CarConflict; onDone: () => void }) {
             <span className="text-sm">返却</span>
             <input
               type="time"
-              className="min-h-11 rounded-xl border border-ink/20 px-3"
+              className="min-h-11 rounded-xl border border-input px-3"
               value={end}
               onChange={(e) => setEnd(e.target.value)}
             />
@@ -123,7 +125,7 @@ function ConflictRow({ r, onDone }: { r: CarConflict; onDone: () => void }) {
               }
               void send({ startAt: s, endAt: e })
             }}
-            className="min-h-11 rounded-xl bg-schedule-strong px-4 font-bold text-white"
+            className="min-h-11 rounded-xl bg-schedule-strong px-4 font-bold text-on-strong"
           >
             この時間で予約する
           </button>
@@ -131,7 +133,7 @@ function ConflictRow({ r, onDone }: { r: CarConflict; onDone: () => void }) {
           <button
             type="button"
             onClick={() => setEditing(true)}
-            className="min-h-11 rounded-xl border border-ink/20 px-4 font-bold"
+            className="min-h-11 rounded-xl border border-input px-4 font-bold"
           >
             時間を変える
           </button>
@@ -140,7 +142,7 @@ function ConflictRow({ r, onDone }: { r: CarConflict; onDone: () => void }) {
           type="button"
           disabled={busy}
           onClick={() => void send({ off: true })}
-          className="min-h-11 rounded-xl border border-ink/20 px-4 font-bold"
+          className="min-h-11 rounded-xl border border-input px-4 font-bold"
         >
           この回は車なし
         </button>

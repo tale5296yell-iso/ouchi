@@ -21,7 +21,7 @@ export function TrialSection() {
             key={id}
             type="button"
             aria-expanded={open === id}
-            className="min-h-11 rounded-xl border border-ink/20 px-4 font-bold"
+            className="min-h-11 rounded-xl border border-input px-4 font-bold"
             onClick={() => setOpen(open === id ? null : id)}
           >
             {label}

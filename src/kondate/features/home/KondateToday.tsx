@@ -30,11 +30,11 @@ export function KondateToday() {
       <button
         type="button"
         onClick={() => navigate(main?.recipe ? `/recipes/${main.recipe.id}` : '/plan')}
-        className="relative isolate flex min-h-36 w-full flex-col gap-1 overflow-hidden rounded-[1.3rem] bg-linear-125 from-[#f6ead9] to-[#f8f1e6] px-5 py-5 text-left shadow-[inset_0_1px_1px_#ffffff91,0_5px_10px_#514d2307]"
+        className="relative isolate flex min-h-36 w-full flex-col gap-1 overflow-hidden rounded-[1.3rem] ui-feature px-5 py-5 text-left"
       >
-        <span className="text-ink/65 text-sm">今夜のこんだて</span>
+        <span className="text-muted-foreground text-sm">今夜のこんだて</span>
         {home.isPending ? (
-          <span className="text-ink/60">読み込んでいます…</span>
+          <span className="text-muted-foreground">読み込んでいます…</span>
         ) : !main ? (
           <span className="flex items-center gap-1 font-bold font-heading text-[1.3rem] text-kondate-strong">
             まだ決まっていません

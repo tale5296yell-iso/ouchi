@@ -133,7 +133,7 @@ export function TodoPage() {
           <button
             type="button"
             onClick={() => setReload((n) => n + 1)}
-            className="min-h-11 self-start rounded-xl border border-ink/20 px-4 font-bold"
+            className="min-h-11 self-start rounded-xl border border-input px-4 font-bold"
           >
             もう一度
           </button>
@@ -175,7 +175,7 @@ export function TodoPage() {
         type="button"
         onClick={() => setView({ kind: 'form' })}
         disabled={data.status !== 'ok'}
-        className="inline-flex min-h-14 items-center justify-center gap-1.5 rounded-[0.9375rem] bg-linear-135 from-[#a3492f] to-[#8a3f2a] font-bold text-white shadow-sm disabled:opacity-40"
+        className="inline-flex min-h-14 items-center justify-center gap-1.5 rounded-[0.9375rem] ui-todo-add font-bold text-on-strong shadow-sm disabled:opacity-40"
       >
         <Plus aria-hidden className="size-5" />
         やることを追加
@@ -212,7 +212,7 @@ function TodoRow({
       >
         <span
           className={`grid size-[1.4rem] place-items-center rounded-full border-[1.5px] transition-colors ${
-            done ? 'border-todo-strong bg-todo-strong text-white' : 'border-[#85988c]'
+            done ? 'border-todo-strong bg-todo-strong text-on-strong' : 'border-input'
           } ${popped ? 'todo-pop' : ''}`}
         >
           {done && <Check aria-hidden className="size-3.5" strokeWidth={3} />}
@@ -226,14 +226,14 @@ function TodoRow({
         <span className="min-w-0 flex-1">
           <p
             className={`line-clamp-2 break-words transition-colors ${
-              done ? 'text-ink/50 line-through' : ''
+              done ? 'text-muted-foreground line-through' : ''
             }`}
           >
             {t.priority >= 2 && (
               <span
                 className={`mr-1 rounded px-1.5 text-xs ${
                   t.priority === 3
-                    ? 'bg-todo-strong text-white'
+                    ? 'bg-todo-strong text-on-strong'
                     : 'border border-todo-strong text-todo-strong'
                 }`}
               >
@@ -271,7 +271,7 @@ function TodoRow({
             {t.done && doneBy && <span>{doneBy.displayName}が完了</span>}
           </p>
         </span>
-        <span className="shrink-0 pt-0.5 text-ink/65 text-sm">
+        <span className="shrink-0 pt-0.5 text-muted-foreground text-sm">
           {assignee ? assignee.displayName : t.kind === 'personal' ? '' : '家族'}
         </span>
       </button>
@@ -288,7 +288,7 @@ function ViewSwitch({
   onChange: (v: 'list' | 'history') => void
 }) {
   return (
-    <fieldset className="grid grid-cols-2 gap-1 rounded-[0.9rem] bg-[#f1e7e2] p-1">
+    <fieldset className="grid grid-cols-2 gap-1 rounded-[0.9rem] bg-(--tab-selected) p-1">
       <legend className="sr-only">表示</legend>
       {(
         [
@@ -303,8 +303,8 @@ function ViewSwitch({
           onClick={() => onChange(v)}
           className={`min-h-10 rounded-[0.7rem] text-sm transition ${
             view === v
-              ? 'bg-white font-bold text-todo-strong shadow-[0_1px_3px_#1d39321a]'
-              : 'text-ink/65'
+              ? 'bg-card font-bold text-todo-strong inset-ring inset-ring-current'
+              : 'text-muted-foreground'
           }`}
         >
           {label}

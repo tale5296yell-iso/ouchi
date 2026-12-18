@@ -14,7 +14,7 @@ export function TextSizeSetting() {
       {OPTIONS.map((o) => (
         <label
           key={o.value}
-          className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border border-ink/15 bg-white px-4 py-2 has-checked:border-(--tab-strong) has-checked:bg-(--tab-selected)"
+          className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border border-input bg-card px-4 py-2 has-checked:border-(--tab-strong) has-checked:bg-(--tab-selected)"
         >
           <input
             type="radio"

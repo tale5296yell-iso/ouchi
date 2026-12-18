@@ -16,9 +16,9 @@ type Member = {
 type Invitation = { id: string; role: string; expiresAt: number }
 
 const ROLE: Record<Member['role'], string> = { admin: '管理者', adult: '大人', child: '子ども' }
-const button = 'min-h-11 rounded-xl border border-ink/20 px-4 font-bold'
+const button = 'min-h-11 rounded-xl border border-input px-4 font-bold'
 const primary =
-  'min-h-11 rounded-xl bg-(--tab-strong) px-4 font-bold text-white disabled:opacity-60'
+  'min-h-11 rounded-xl bg-(--tab-strong) px-4 font-bold text-on-strong disabled:opacity-60'
 
 /** 暮らしのタブの「家族」：プロフィールの一覧と編集、管理者は子どもの追加と招待 */
 export function FamilySection({ me, onChanged }: { me: Me; onChanged: () => void }) {

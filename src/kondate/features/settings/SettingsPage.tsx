@@ -1,6 +1,7 @@
 import { Check, Undo2 } from 'lucide-react'
 import { type ReactNode, useId, useState } from 'react'
 
+import { memberInk } from '@/family/colors'
 import {
   ApiError,
   type Budget,
@@ -117,8 +118,8 @@ function SettingsForm({ saved, onboarding }: { saved: KondateHousehold; onboardi
             >
               <span
                 aria-hidden
-                className="flex size-8 items-center justify-center rounded-full font-bold text-white"
-                style={{ backgroundColor: m.color }}
+                className="flex size-8 items-center justify-center rounded-full font-bold"
+                style={{ backgroundColor: m.color, color: memberInk(m.color) }}
               >
                 {[...m.name][0]}
               </span>

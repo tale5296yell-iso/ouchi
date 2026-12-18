@@ -131,7 +131,7 @@ export function Photos({
             type="button"
             disabled={busy}
             onClick={() => input.current?.click()}
-            className="min-h-11 self-start rounded-xl border border-ink/20 px-4 font-bold disabled:opacity-50"
+            className="min-h-11 self-start rounded-xl border border-input px-4 font-bold disabled:opacity-50"
           >
             {busy ? '送っています…' : '写真を足す'}
           </button>

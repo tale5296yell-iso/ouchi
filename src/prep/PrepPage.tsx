@@ -28,8 +28,8 @@ type Item = {
 }
 type Weather = { area: string | null; areaName?: string; days: DayForecast[] | null }
 
-const field = 'min-h-11 rounded-xl border border-ink/20 bg-white px-3'
-const button = 'min-h-11 rounded-xl border border-ink/20 px-4 font-bold disabled:opacity-50'
+const field = 'min-h-11 rounded-xl border border-input bg-card px-3'
+const button = 'min-h-11 rounded-xl border border-input px-4 font-bold disabled:opacity-50'
 
 /** 明日の日本時間の日付（YYYY-MM-DD） */
 export function tomorrowOf(nowSec: number): string {
@@ -95,7 +95,7 @@ export function PrepPage({
 
   return (
     <div className="flex flex-col gap-5">
-      <p className="-mt-3 px-0.5 text-[#54695d] text-sm">{dayLabel(day)}のための準備</p>
+      <p className="-mt-3 px-0.5 text-muted-foreground text-sm">{dayLabel(day)}のための準備</p>
 
       <section aria-label="明日の予定" className="flex flex-col gap-2">
         {events?.ok === false && <Retry onRetry={again} />}
@@ -119,7 +119,7 @@ export function PrepPage({
                     <span className="line-clamp-2 break-words font-bold">
                       {isDetailed(e) ? e.title : '予定あり'}
                     </span>
-                    <span className="text-ink/65 text-sm">{timeLabel(e, day)}</span>
+                    <span className="text-muted-foreground text-sm">{timeLabel(e, day)}</span>
                   </Row>
                 </li>
               )
@@ -130,9 +130,9 @@ export function PrepPage({
 
       <section
         aria-label="早く見たい4項目"
-        className="grid grid-cols-2 rounded-[1.3rem] bg-linear-125 from-[#e9e4f1] via-[#efecf3] to-[#f4f1ea] p-4 shadow-[inset_0_1px_1px_#ffffff91,0_5px_10px_#514d2307]"
+        className="grid grid-cols-2 rounded-[1.3rem] ui-feature p-4"
       >
-        <Quick title="明日のごはん" className="border-[#d8d0e4] border-r pr-3 pb-3">
+        <Quick title="明日のごはん" className="border-life/30 border-r pr-3 pb-3">
           <MealsQuick meals={meals} onNavigate={onNavigate} />
         </Quick>
         <Quick
@@ -157,7 +157,7 @@ export function PrepPage({
                 {needsUmbrella(forecast) ? '折りたたみ傘' : '傘は要らなさそう'}
               </span>
               {forecast.pop !== null && (
-                <span className="block font-normal text-ink/65 text-sm">
+                <span className="block font-normal text-muted-foreground text-sm">
                   降水確率 {forecast.pop}%
                 </span>
               )}
@@ -174,10 +174,10 @@ export function PrepPage({
             </>
           )}
         </Quick>
-        <Quick title="ゴミ出し" className="border-[#d8d0e4] border-t border-r pt-3 pr-3">
+        <Quick title="ゴミ出し" className="border-life/30 border-t border-r pt-3 pr-3">
           {!garbage ? '…' : garbageNames.length > 0 ? garbageNames.join('、') : 'なし'}
         </Quick>
-        <Quick title="車" className="border-[#d8d0e4] border-t pt-3 pl-3">
+        <Quick title="車" className="border-life/30 border-t pt-3 pl-3">
           {!cars
             ? '…'
             : carList.length === 0
@@ -186,7 +186,7 @@ export function PrepPage({
                   <span key={c.id} className="block">
                     {hhmm(c.startAt)}–{hhmm(c.endAt)}
                     {nameOfMember(c.reservedBy) && (
-                      <span className="block font-normal text-ink/65 text-sm">
+                      <span className="block font-normal text-muted-foreground text-sm">
                         {nameOfMember(c.reservedBy)}
                       </span>
                     )}
@@ -213,7 +213,7 @@ export function PrepPage({
             aria-valuemin={0}
             aria-valuemax={list.length}
             aria-valuenow={done}
-            className="h-1.5 overflow-hidden rounded-full bg-[#e3e1da]"
+            className="h-1.5 overflow-hidden rounded-full bg-ink/15"
           >
             <div
               className="h-full rounded-full bg-(--tab-strong) transition-[width]"
@@ -257,7 +257,7 @@ export function PrepPage({
       <details className="ui-card group p-4">
         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between font-bold">
           天気の設定
-          <span aria-hidden className="text-ink/50 transition group-open:rotate-90">
+          <span aria-hidden className="text-muted-foreground transition group-open:rotate-90">
             ›
           </span>
         </summary>
@@ -297,7 +297,9 @@ function MealsQuick({
       ) : (
         slots.map((m) => (
           <span key={m.slot} className="block">
-            <span className="mr-1 font-normal text-ink/60 text-sm">{SLOT_NAMES[m.slot]}</span>
+            <span className="mr-1 font-normal text-muted-foreground text-sm">
+              {SLOT_NAMES[m.slot]}
+            </span>
             {m.dishes
               .map((d) => d.recipe?.name ?? d.entry.freeText ?? '')
               .filter(Boolean)
@@ -306,7 +308,7 @@ function MealsQuick({
         ))
       )}
       {allergy && (
-        <span className="flex items-center gap-1 font-bold text-red-700 text-sm">
+        <span className="flex items-center gap-1 font-bold text-destructive text-sm">
           <TriangleAlert aria-hidden className="size-4" />
           アレルギーに注意
         </span>
@@ -328,7 +330,7 @@ function Quick({
 }) {
   return (
     <div className={`flex min-h-20 flex-col gap-1 ${className ?? ''}`}>
-      <h2 className="font-sans text-ink/70 text-sm">{title}</h2>
+      <h2 className="font-sans text-muted-foreground text-sm">{title}</h2>
       <div className="break-words font-bold text-[1.05rem]">{children}</div>
     </div>
   )
@@ -406,7 +408,9 @@ function SchoolItems({
                     )
                   }
                 />
-                <span className={`min-w-0 flex-1 ${i.checked ? 'text-ink/45 line-through' : ''}`}>
+                <span
+                  className={`min-w-0 flex-1 ${i.checked ? 'text-muted-foreground line-through' : ''}`}
+                >
                   {i.title}
                   {i.kind === 'submit' && (
                     <span className="ml-1.5 rounded-full bg-(--tab-selected) px-2 py-0.5 text-(--tab-strong) text-xs">
@@ -415,13 +419,15 @@ function SchoolItems({
                   )}
                 </span>
                 {nameOf(i.memberId) && (
-                  <span className="shrink-0 text-ink/65 text-sm">{nameOf(i.memberId)}</span>
+                  <span className="shrink-0 text-muted-foreground text-sm">
+                    {nameOf(i.memberId)}
+                  </span>
                 )}
               </label>
               {canEdit && (
                 <button
                   type="button"
-                  className="-mr-2 grid size-11 shrink-0 place-items-center text-ink/40"
+                  className="-mr-2 grid size-11 shrink-0 place-items-center text-muted-foreground"
                   disabled={busy}
                   aria-label={`${i.title}を消す`}
                   onClick={() => run(() => api(`/prep/items/${i.id}`, { method: 'DELETE' }))}
@@ -441,7 +447,7 @@ function SchoolItems({
       )}
       {canEdit && adding && (
         <form
-          className="flex flex-wrap items-end gap-2 rounded-2xl bg-white/60 p-3"
+          className="flex flex-wrap items-end gap-2 rounded-2xl bg-card/60 p-3"
           onSubmit={(e) => {
             e.preventDefault()
             void run(async () => {
@@ -581,7 +587,7 @@ function WeatherCard({
           </button>
         ))}
       {message && <p className="text-sm">{message}</p>}
-      <p className="text-ink/60 text-xs">
+      <p className="text-muted-foreground text-xs">
         天気：
         <a href="https://open-meteo.com/" className="underline" target="_blank" rel="noreferrer">
           Open-Meteo.com

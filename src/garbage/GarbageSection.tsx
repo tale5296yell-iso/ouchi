@@ -14,10 +14,10 @@ import {
  * 暮らしのタブの「ゴミ出し」（4-2）。家族で1つの決まり（曜日・第何週）と、休み・振り替え。
  * 変えられるのは大人だけ。通知の時刻は「通知」の欄で人ごとに決める。
  */
-const field = 'min-h-11 rounded-xl border border-ink/20 bg-white px-3'
-const button = 'min-h-11 rounded-xl border border-ink/20 px-4 font-bold disabled:opacity-50'
+const field = 'min-h-11 rounded-xl border border-input bg-card px-3'
+const button = 'min-h-11 rounded-xl border border-input px-4 font-bold disabled:opacity-50'
 const primary =
-  'min-h-11 rounded-xl bg-(--tab-strong) px-4 font-bold text-white disabled:opacity-50'
+  'min-h-11 rounded-xl bg-(--tab-strong) px-4 font-bold text-on-strong disabled:opacity-50'
 
 type Draft = { id?: string; name: string; weekdays: number[]; weeks: number[] | null }
 
@@ -199,7 +199,7 @@ function Toggle({
   return (
     <label
       className={`flex min-h-11 min-w-11 items-center justify-center rounded-full border px-3 ${
-        on ? 'border-transparent bg-(--tab-strong) text-white' : 'border-ink/20'
+        on ? 'border-transparent bg-(--tab-strong) text-on-strong' : 'border-input'
       }`}
     >
       <input

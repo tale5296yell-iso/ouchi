@@ -9,3 +9,8 @@ export const MEMBER_COLORS = [
   { value: '#d9704a', label: '朱' },
   { value: '#5b6b7a', label: '灰' },
 ] as const
+
+/** 上の8色で文字の対比を4.5以上に保つ。家族の色は配色を切り替えても共通。 */
+export function memberInk(color: string) {
+  return color === '#7a5cc4' || color === '#5b6b7a' ? 'white' : 'black'
+}

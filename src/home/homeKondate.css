@@ -16,6 +16,7 @@
 
 /* 木の節と木目。文字の下は薄く、食器の影が映る明るい色にする。 */
 .meal-table {
+  --wood: linear-gradient(115deg, #fff1d8, #f8dcb3);
   padding: 12px;
   border-radius: 0.875rem;
   background:
@@ -26,7 +27,7 @@
       transparent 17%,
       transparent 41%
     ),
-    linear-gradient(115deg, #fff1d8, #f8dcb3);
+    var(--wood);
   box-shadow:
     inset 0 0 0 1px #a9652721,
     0 2px 0 #eac597;
@@ -47,6 +48,8 @@
 .meal-table .meal-art {
   width: 68px;
   height: 68px;
+  /* 白い皿の上で絵文字が単色表示される場合も輪郭を保つ。 */
+  color: #493422;
   font-size: 38px;
   border-radius: 50%;
   border: 3px solid #fffcf5;
@@ -71,7 +74,7 @@
   border: 2px solid;
 }
 .meal-dish:active {
-  background: #ffffffa0;
+  background: color-mix(in srgb, var(--card) 65%, transparent);
 }
 
 /* 1品のときとアレルギーのある料理は横幅をいっぱいに使う。 */

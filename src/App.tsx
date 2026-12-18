@@ -9,6 +9,7 @@ import { HomePage, LifePage, PlaceholderPage } from './pages/Pages'
 import { PrepPage } from './prep/PrepPage'
 import { UpdateBanner } from './pwa/UpdateBanner'
 import { SchedulePage } from './schedule/SchedulePage'
+import { useTheme } from './settings/useTheme'
 import { TodoPage } from './todo/TodoPage'
 
 // こんだての画面は大きいので、タブを開いたときに読み込む
@@ -17,6 +18,7 @@ const KondateApp = lazy(async () => ({
 }))
 
 export function App() {
+  useTheme()
   const [path, navigate] = usePath()
   const [meState, reloadMe] = useMe()
   const tab = tabFromPath(path)
@@ -31,7 +33,7 @@ export function App() {
         <button
           type="button"
           onClick={reloadMe}
-          className="min-h-11 self-start rounded-xl border border-ink/20 px-4 font-bold"
+          className="min-h-11 self-start rounded-xl border border-input px-4 font-bold"
         >
           もう一度
         </button>
@@ -56,14 +58,14 @@ export function App() {
             <button
               type="button"
               onClick={() => navigate('/kondate/shopping')}
-              className="min-h-11 self-start rounded-xl bg-kondate-strong px-4 font-bold text-white"
+              className="min-h-11 self-start rounded-xl bg-kondate-strong px-4 font-bold text-on-strong"
             >
               買い物リストを開く
             </button>
             <button
               type="button"
               onClick={reloadMe}
-              className="min-h-11 self-start rounded-xl border border-ink/20 px-4 font-bold"
+              className="min-h-11 self-start rounded-xl border border-input px-4 font-bold"
             >
               もう一度つなぐ
             </button>

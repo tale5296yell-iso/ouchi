@@ -7,7 +7,7 @@ export function UpdateBanner() {
   return (
     <div
       role="status"
-      className="fixed inset-x-3 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-20 mx-auto flex max-w-md flex-wrap items-center gap-3 rounded-2xl bg-ink p-3 text-white shadow-lg"
+      className="fixed inset-x-3 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-20 mx-auto flex max-w-md flex-wrap items-center gap-3 rounded-2xl bg-ink p-3 text-on-strong shadow-lg"
     >
       <p className="flex-1">新しい版があります</p>
       <button
@@ -19,7 +19,7 @@ export function UpdateBanner() {
       </button>
       <button
         type="button"
-        className="min-h-11 rounded-xl bg-white px-4 font-bold text-ink"
+        className="min-h-11 rounded-xl bg-card px-4 font-bold text-ink"
         onClick={() => void applyUpdate()}
       >
         更新する

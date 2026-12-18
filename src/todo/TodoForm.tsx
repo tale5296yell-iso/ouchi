@@ -244,8 +244,8 @@ export function TodoForm({
               key={p}
               className={`grid min-h-11 place-items-center rounded-xl border ${
                 draft.priority === i
-                  ? 'border-todo-strong bg-todo-strong font-bold text-white'
-                  : 'border-ink/20'
+                  ? 'border-todo-strong bg-todo-strong font-bold text-on-strong'
+                  : 'border-input'
               }`}
             >
               <input
@@ -337,7 +337,7 @@ export function TodoForm({
             <button
               type="button"
               aria-label={`サブタスク${i + 1}を消す`}
-              className="grid size-11 shrink-0 place-items-center text-ink/60"
+              className="grid size-11 shrink-0 place-items-center text-muted-foreground"
               onClick={() =>
                 set(
                   'items',
@@ -352,7 +352,7 @@ export function TodoForm({
         <button
           type="button"
           onClick={() => set('items', [...draft.items, { title: '', done: false }])}
-          className="min-h-11 self-start rounded-xl border border-ink/20 px-4"
+          className="min-h-11 self-start rounded-xl border border-input px-4"
         >
           サブタスクを足す
         </button>
@@ -386,7 +386,7 @@ export function TodoForm({
           {latest && (
             <button
               type="button"
-              className="min-h-11 self-start rounded-xl border border-ink/20 bg-white px-4 font-bold"
+              className="min-h-11 self-start rounded-xl border border-input bg-card px-4 font-bold"
               onClick={() => {
                 setDraft(draftOf(latest))
                 setVersion(latest.version)
@@ -403,14 +403,14 @@ export function TodoForm({
       <button
         type="submit"
         disabled={busy || latest !== null}
-        className="min-h-12 rounded-xl bg-todo-strong font-bold text-white disabled:opacity-50"
+        className="min-h-12 rounded-xl bg-todo-strong font-bold text-on-strong disabled:opacity-50"
       >
         {busy ? '保存しています…' : '保存する'}
       </button>
       <button
         type="button"
         onClick={onCancel}
-        className="min-h-11 rounded-xl border border-ink/20 font-bold"
+        className="min-h-11 rounded-xl border border-input font-bold"
       >
         やめる
       </button>
@@ -422,14 +422,14 @@ export function TodoForm({
               <button
                 type="button"
                 onClick={() => void remove()}
-                className="min-h-11 rounded-xl bg-todo-strong px-4 font-bold text-white"
+                className="min-h-11 rounded-xl bg-todo-strong px-4 font-bold text-on-strong"
               >
                 消す
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmDelete(false)}
-                className="min-h-11 rounded-xl border border-ink/20 px-4"
+                className="min-h-11 rounded-xl border border-input px-4"
               >
                 消さない
               </button>

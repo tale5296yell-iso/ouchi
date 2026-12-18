@@ -52,7 +52,7 @@ export function HomeTonight({
           <button
             type="button"
             onClick={retry}
-            className="mt-2 min-h-11 rounded-xl border border-ink/20 px-4 font-bold"
+            className="mt-2 min-h-11 rounded-xl border border-input px-4 font-bold"
           >
             もう一度
           </button>
@@ -105,7 +105,7 @@ export function HomeTonight({
               max={total}
             />
           </div>
-          <ul className="divide-y divide-[#eeeae2] px-4">
+          <ul className="divide-y divide-border px-4">
             {items.slice(0, LIMIT).map((item) => (
               <li key={item.id}>
                 <label className="flex min-h-[3.375rem] items-center gap-3 py-2">
@@ -119,7 +119,7 @@ export function HomeTonight({
                     }}
                   />
                   <span
-                    className={`min-w-0 flex-1 ${item.checked ? 'text-ink/65 line-through' : ''}`}
+                    className={`min-w-0 flex-1 ${item.checked ? 'text-muted-foreground line-through' : ''}`}
                   >
                     {item.title}
                     {item.kind === 'submit' && (

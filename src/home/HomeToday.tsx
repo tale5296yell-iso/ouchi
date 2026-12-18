@@ -75,7 +75,7 @@ function Failed({ what, onRetry }: { what: string; onRetry: () => void }) {
       <button
         type="button"
         onClick={onRetry}
-        className="min-h-11 self-start rounded-xl border border-ink/20 px-4 font-bold"
+        className="min-h-11 self-start rounded-xl border border-input px-4 font-bold"
       >
         もう一度
       </button>
@@ -205,7 +205,7 @@ export function HomeToday({
                     <span className="line-clamp-2 break-words font-bold">
                       {isDetailed(e) ? e.title : '予定あり'}
                     </span>
-                    <span className="text-ink/65 text-sm">{timeLabel(e, today)}</span>
+                    <span className="text-muted-foreground text-sm">{timeLabel(e, today)}</span>
                   </Row>
                 </li>
               )
@@ -288,10 +288,10 @@ export function HomeToday({
                             onChange={() => void complete(t)}
                           />
                           <span
-                            className={`line-clamp-2 min-w-0 break-words ${checked ? 'text-ink/45 line-through' : ''}`}
+                            className={`line-clamp-2 min-w-0 break-words ${checked ? 'text-muted-foreground line-through' : ''}`}
                           >
                             {t.priority === 3 && (
-                              <span className="mr-1 rounded bg-todo-strong px-1.5 text-white text-xs">
+                              <span className="mr-1 rounded bg-todo-strong px-1.5 text-on-strong text-xs">
                                 緊急
                               </span>
                             )}

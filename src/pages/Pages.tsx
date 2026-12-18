@@ -138,7 +138,7 @@ function AccountSection({ me, onSignedOut }: { me: Me; onSignedOut: () => void }
             onSignedOut()
           }
         }}
-        className="min-h-11 self-start rounded-xl border border-ink/20 px-4 font-bold"
+        className="min-h-11 self-start rounded-xl border border-input px-4 font-bold"
       >
         ログアウト
       </button>

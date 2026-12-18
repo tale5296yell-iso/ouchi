@@ -1,3 +1,4 @@
+import { TriangleAlert } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 
 import { MEMBER_COLORS } from '@/family/colors'
@@ -48,9 +49,9 @@ function Frame({ children, lead }: { children: ReactNode; lead?: string }) {
   )
 }
 
-const input = 'min-h-11 rounded-xl border border-ink/20 bg-white px-3'
+const input = 'min-h-11 rounded-xl border border-input bg-card px-3'
 const submit =
-  'flex min-h-12 items-center justify-center rounded-xl bg-home-strong px-4 font-bold text-white disabled:opacity-60'
+  'flex min-h-12 items-center justify-center rounded-xl bg-home-strong px-4 font-bold text-on-strong disabled:opacity-60'
 
 function AccountFields({
   loginId,
@@ -127,7 +128,11 @@ function LoginForm({ onDone }: { onDone: () => void }) {
       <form className="flex flex-col gap-4" onSubmit={onSubmit}>
         <AccountFields {...acc} onChange={setAcc} isNew={false} />
         {error && (
-          <p role="alert" className="rounded-xl border border-todo-strong/40 bg-white p-3">
+          <p
+            role="alert"
+            className="rounded-xl border border-destructive bg-destructive-soft p-3 text-destructive"
+          >
+            <TriangleAlert aria-hidden className="mr-1 inline size-4 align-text-bottom" />
             {error}
           </p>
         )}

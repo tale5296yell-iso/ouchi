@@ -27,32 +27,32 @@ export function EventDetail({
       <h2 className="break-words text-xl text-schedule-strong">{e.title}</h2>
       <dl className="flex flex-col gap-3 ui-card p-4">
         <div>
-          <dt className="text-ink/60 text-sm">日時</dt>
+          <dt className="text-muted-foreground text-sm">日時</dt>
           <dd>
             {dayLabel(day)} {timeLabel(e, day)}
           </dd>
         </div>
         {e.location && (
           <div>
-            <dt className="text-ink/60 text-sm">場所</dt>
+            <dt className="text-muted-foreground text-sm">場所</dt>
             <dd className="break-words">{e.location}</dd>
           </div>
         )}
         {who.length > 0 && (
           <div>
-            <dt className="text-ink/60 text-sm">だれの予定か</dt>
+            <dt className="text-muted-foreground text-sm">だれの予定か</dt>
             <dd>{who.map((m) => m.displayName).join('、')}</dd>
           </div>
         )}
         {owner && (
           <div>
-            <dt className="text-ink/60 text-sm">登録した人</dt>
+            <dt className="text-muted-foreground text-sm">登録した人</dt>
             <dd>{owner.displayName}</dd>
           </div>
         )}
         {e.memo && (
           <div>
-            <dt className="text-ink/60 text-sm">メモ</dt>
+            <dt className="text-muted-foreground text-sm">メモ</dt>
             <dd className="whitespace-pre-wrap break-words">{e.memo}</dd>
           </div>
         )}
@@ -64,7 +64,7 @@ export function EventDetail({
           </h3>
           <ul className="flex flex-col gap-1 ui-card p-4">
             {todos.map((t) => (
-              <li key={t.id} className={t.done ? 'text-ink/50 line-through' : ''}>
+              <li key={t.id} className={t.done ? 'text-muted-foreground line-through' : ''}>
                 {t.title}
                 <span className="sr-only">{t.done ? '（完了）' : '（未完了）'}</span>
               </li>
@@ -81,7 +81,7 @@ export function EventDetail({
       <button
         type="button"
         onClick={onBack}
-        className="min-h-11 rounded-xl border border-ink/20 font-bold"
+        className="min-h-11 rounded-xl border border-input font-bold"
       >
         もどる
       </button>

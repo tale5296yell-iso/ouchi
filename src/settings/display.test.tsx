@@ -37,6 +37,36 @@ describe('この端末の表示', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('端末連動中だけ配色を追従し、明示した配色とリセットを優先する', async () => {
+    const user = userEvent.setup()
+    localStorage.setItem('ouchi:theme', 'unknown')
+    const media = Object.assign(new EventTarget(), { matches: true })
+    vi.stubGlobal('matchMedia', () => media)
+    try {
+      const { DisplaySetting } = await import('./DisplaySetting')
+      const { useTheme } = await import('./useTheme')
+      renderHook(useTheme)
+      render(<DisplaySetting />)
+      const color = () => document.documentElement.dataset.theme
+      expect(color()).toBe('light')
+      await user.click(radio('端末に合わせる'))
+      expect(color()).toBe('dark')
+      expect(localStorage.getItem('ouchi:theme')).toBe('system')
+      media.matches = false
+      media.dispatchEvent(new Event('change'))
+      expect(color()).toBe('light')
+      await user.click(radio('暗い'))
+      expect(localStorage.getItem('ouchi:theme')).toBe('dark')
+      media.dispatchEvent(new Event('change'))
+      expect(color()).toBe('dark')
+      await user.click(reset())
+      expect(color()).toBe('light')
+      expect(localStorage.getItem('ouchi:theme')).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it.each([
     ['unknown', 'small', '今日の予定', '少なめ'],
     ['todo', 'unknown', 'やること', 'いつもどおり'],

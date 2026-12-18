@@ -12,7 +12,7 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react'
 
 const cx = (...xs: (string | false | null | undefined)[]) => xs.filter(Boolean).join(' ')
 
-/** 白いカード。padded で中に余白、無ければ行（Row）を並べる */
+/** カード。padded で中に余白、無ければ行（Row）を並べる */
 export function Card({
   children,
   padded = false,
@@ -95,8 +95,8 @@ export function Row({
   const body = (
     <>
       <div className="min-w-0 flex-1">{children}</div>
-      {aside !== undefined && <div className="shrink-0 text-ink/65 text-sm">{aside}</div>}
-      {onClick && <ChevronRight aria-hidden className="size-4 shrink-0 text-ink/40" />}
+      {aside !== undefined && <div className="shrink-0 text-muted-foreground text-sm">{aside}</div>}
+      {onClick && <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />}
     </>
   )
   const base = cx(
@@ -124,9 +124,9 @@ export function Button({ variant = 'primary', block, className, type, ...rest }:
       type={type ?? 'button'}
       className={cx(
         'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-[0.9375rem] px-5 font-semibold transition disabled:opacity-45',
-        variant === 'primary' && 'bg-(--tab-strong) text-white shadow-sm active:brightness-95',
+        variant === 'primary' && 'bg-(--tab-strong) text-on-strong shadow-sm active:brightness-95',
         variant === 'soft' && 'bg-(--tab-selected) text-(--tab-strong) active:brightness-95',
-        variant === 'plain' && 'border border-ink/15 bg-white text-ink',
+        variant === 'plain' && 'border border-input bg-card',
         block ? 'w-full' : 'self-start',
         className,
       )}
@@ -137,5 +137,5 @@ export function Button({ variant = 'primary', block, className, type, ...rest }:
 
 /** 小さな補足の文字 */
 export function Note({ children, className }: { children: ReactNode; className?: string }) {
-  return <p className={cx('text-ink/65 text-sm', className)}>{children}</p>
+  return <p className={cx('text-muted-foreground text-sm', className)}>{children}</p>
 }

@@ -18,6 +18,15 @@
       try {
         if (localStorage.getItem('ouchi:text-size') === '17') document.documentElement.dataset.textSize = '17'
       } catch {}
+      // 最初の描画から端末で選んだ配色にする。起動後の変更は useTheme で扱う。
+      try {
+        const theme = localStorage.getItem('ouchi:theme')
+        if (theme === 'dark' || (theme === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches)) {
+          document.documentElement.dataset.theme = 'dark'
+          document.documentElement.style.backgroundColor = '#131d1b'
+          document.querySelector('meta[name="theme-color"]').content = '#131d1b'
+        }
+      } catch {}
     </script>
   </head>
   <body>

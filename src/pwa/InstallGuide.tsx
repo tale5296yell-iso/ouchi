@@ -64,7 +64,7 @@ export function InstallGuide({ platform, standalone, canPrompt, onPrompt }: Prop
     <button
       type="button"
       onClick={onPrompt}
-      className="inline-flex min-h-11 items-center gap-2 self-start rounded-xl bg-(--tab-strong) px-4 font-bold text-white"
+      className="inline-flex min-h-11 items-center gap-2 self-start rounded-xl bg-(--tab-strong) px-4 font-bold text-on-strong"
     >
       <Download aria-hidden className="size-5" />
       {platform === 'android' ? 'ホーム画面に追加' : 'アプリとしてインストール'}

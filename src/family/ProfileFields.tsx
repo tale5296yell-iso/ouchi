@@ -1,4 +1,4 @@
-import { MEMBER_COLORS } from './colors'
+import { MEMBER_COLORS, memberInk } from './colors'
 
 export type ProfileValue = { displayName: string; shortLabel: string; color: string }
 
@@ -17,7 +17,7 @@ export function ProfileFields({
       <label className="flex flex-col gap-1">
         <span className="font-bold">名前</span>
         <input
-          className="min-h-11 rounded-xl border border-ink/20 bg-white px-3"
+          className="min-h-11 rounded-xl border border-input bg-card px-3"
           value={value.displayName}
           maxLength={20}
           onChange={(e) => onChange({ ...value, displayName: e.target.value })}
@@ -26,7 +26,7 @@ export function ProfileFields({
       <label className="flex flex-col gap-1">
         <span className="font-bold">1文字</span>
         <input
-          className="min-h-11 w-20 rounded-xl border border-ink/20 bg-white px-3 text-center"
+          className="min-h-11 w-20 rounded-xl border border-input bg-card px-3 text-center"
           value={value.shortLabel}
           maxLength={4}
           onChange={(e) => onChange({ ...value, shortLabel: e.target.value })}
@@ -46,8 +46,8 @@ export function ProfileFields({
                 className="peer sr-only"
               />
               <span
-                className="flex size-11 items-center justify-center rounded-full font-bold text-white ring-offset-2 peer-checked:ring-3 peer-checked:ring-ink peer-focus-visible:ring-3 peer-focus-visible:ring-ink/50"
-                style={{ background: c.value }}
+                className="flex size-11 items-center justify-center rounded-full font-bold ring-offset-2 ring-offset-card peer-checked:ring-3 peer-checked:ring-ink peer-focus-visible:ring-3 peer-focus-visible:ring-ink/50"
+                style={{ background: c.value, color: memberInk(c.value) }}
               >
                 {value.color === c.value ? value.shortLabel || '✓' : ''}
                 <span className="sr-only">{c.label}</span>
@@ -64,8 +64,8 @@ export function MemberBadge({ color, shortLabel }: { color: string; shortLabel: 
   return (
     <span
       aria-hidden
-      className="flex size-9 shrink-0 items-center justify-center rounded-full font-bold text-white"
-      style={{ background: color }}
+      className="flex size-9 shrink-0 items-center justify-center rounded-full font-bold"
+      style={{ background: color, color: memberInk(color) }}
     >
       {shortLabel}
     </span>

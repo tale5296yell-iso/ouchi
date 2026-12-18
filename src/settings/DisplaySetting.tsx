@@ -19,10 +19,10 @@ const sizes = [
 ] as const
 
 const row =
-  'flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border border-ink/15 px-3 py-2 has-checked:border-(--tab-strong) has-checked:bg-(--tab-selected)'
+  'flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border border-input px-3 py-2 has-checked:border-(--tab-strong) has-checked:bg-(--tab-selected)'
 
 export function DisplaySetting() {
-  const { first, size, unsaved } = useDisplay()
+  const { first, size, theme, unsaved } = useDisplay()
   return (
     <div className="flex flex-col gap-5">
       <div>
@@ -70,6 +70,28 @@ export function DisplaySetting() {
                 {note}
               </span>
             </span>
+          </label>
+        ))}
+      </fieldset>
+      <fieldset className="flex min-w-0 flex-col gap-2">
+        <legend className="mb-2 font-bold">配色</legend>
+        {(
+          [
+            ['light', '明るい'],
+            ['dark', '暗い'],
+            ['system', '端末に合わせる'],
+          ] as const
+        ).map(([value, label]) => (
+          <label key={value} className={row}>
+            <input
+              type="radio"
+              name="theme"
+              value={value}
+              className="size-5 shrink-0"
+              checked={theme === value}
+              onChange={() => setDisplay('theme', value)}
+            />
+            <span className="min-w-0 font-semibold">{label}</span>
           </label>
         ))}
       </fieldset>
