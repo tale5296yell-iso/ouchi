@@ -12,6 +12,7 @@ import { events } from './events/routes'
 import { family } from './family/routes'
 import { planGarbage } from './garbage/notify'
 import { garbage } from './garbage/routes'
+import { home } from './home/routes'
 import { kondate } from './kondate/routes'
 import { nowSec } from './lib/crypto'
 import { me } from './me'
@@ -38,6 +39,7 @@ app.get('/health', (c) => c.json({ ok: true }))
 app.route('/auth', auth)
 app.route('/me', me)
 app.route('/family', family)
+app.route('/home', home)
 app.route('/events', events)
 app.route('/car', car)
 app.route('/assets', assets)

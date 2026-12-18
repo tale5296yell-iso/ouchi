@@ -4,13 +4,12 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 
 import { takeHomeScroll, usePath } from '@/app/usePath'
-import { startOfDay, ymdOf } from '@/schedule/date'
+import { dateInput, startOfDay, ymdOf } from '@/schedule/date'
 import type { CarView, EventView } from '@/schedule/types'
 import { route } from '@/test/route'
-import { HomeHero } from './HomeHero'
 import { HomeSheets, relationText, type SheetTarget } from './HomeSheets'
-import { HomeToday } from './HomeToday'
 import { type HeroInput, pickHero } from './heroPick'
+import { HomeHero, HomeToday, homeResponse } from './homeFixture'
 
 /* ホームの詳細のシート（U2-3。home-u2.md の 9章・8.2）と、主役 5 */
 
@@ -58,7 +57,7 @@ const busy = {
 function serveToday(events: unknown[]) {
   return route({
     'GET /api/kondate/status': () => Response.json({ enabled: false, ngConfirmed: false }),
-    'GET /api/events': () => Response.json({ events }),
+    'GET /api/home/schedule': () => homeResponse(events),
     'GET /api/todos': () => Response.json({ todos: [] }),
     'GET /api/family': () => Response.json({ members: MEMBERS }),
   })
@@ -89,18 +88,17 @@ describe('予定の詳細のシート', () => {
     await user.click(await screen.findByRole('button', { name: /歯医者/ }))
     const dialog = await screen.findByRole('dialog', { name: '歯医者' })
     expect(within(dialog).getByText('駅前')).toBeInTheDocument()
-    // 紐づく車は時刻の関係だけ（用途は推測しない）
-    expect(within(dialog).getByText('15:30 – 17:00')).toBeInTheDocument()
-    expect(within(dialog).getByText(/予定の30分前から/)).toBeInTheDocument()
+    // 旧形式の car があっても、応答の組にない車は出さない
+    expect(within(dialog).queryByText('紐づく車の予約')).not.toBeInTheDocument()
     // 予定 ID で取り直していない
     expect(calls.some((c) => /\/api\/events\/e1/.test(c.key))).toBe(false)
     await user.click(within(dialog).getByRole('button', { name: /この予定を編集する/ }))
     expect(nav).toHaveBeenCalledWith(`/schedule?d=${ymd}&e=e1`, { fromHome: true, replace: true })
   })
 
-  it('本人の繰り返しは、その日を開くだけ（回の識別子を URL に載せない）。紐づく車も出さない', async () => {
+  it('本人の繰り返しは、その日を開くだけ。組にない車も出さない', async () => {
     const user = userEvent.setup()
-    serveToday([detailed({ rrule: 'FREQ=WEEKLY', occurrenceKey: S + 16 * 3600 })])
+    serveToday([detailed({ recurring: true })])
     const nav = vi.fn()
     render(<Harness nav={nav} />)
     await user.click(await screen.findByRole('button', { name: /歯医者/ }))
@@ -196,7 +194,7 @@ describe('車の予約の詳細のシート', () => {
   const show = (t: SheetTarget) =>
     render(<HomeSheets target={t} onClose={() => {}} onNavigate={vi.fn()} />)
 
-  it('家族の予約は時刻と予約者だけ（紐づく予定は出さない）', () => {
+  it('組がなければ家族の予約は時刻と予約者だけ', () => {
     show({
       kind: 'car',
       car: car(),
@@ -214,13 +212,14 @@ describe('車の予約の詳細のシート', () => {
     ).toBeInTheDocument()
   })
 
-  it('本人の単発の予定に紐づく予約だけ、予定を出す。繰り返しは出さない。続く予約も出す', () => {
+  it('本人の単発は指定された組なら編集できる。予定 ID だけでは関連付けない', () => {
     const mineCar = car({ mine: true, reservedBy: 'm1', eventId: 'e1' })
     const next = car({ id: 'c2', reservedBy: 'm2', startAt: S + 17 * 3600, endAt: S + 18 * 3600 })
     const { unmount } = show({
       kind: 'car',
       car: mineCar,
       cars: [mineCar, next],
+      pair: { event: detailed() as EventView, car: mineCar },
       events: [detailed() as EventView],
       members: MEMBERS,
       now,
@@ -228,6 +227,7 @@ describe('車の予約の詳細のシート', () => {
     const dialog = screen.getByRole('dialog')
     expect(within(dialog).getByText('歯医者')).toBeInTheDocument()
     expect(within(dialog).getByText('続く予約')).toBeInTheDocument()
+    expect(within(dialog).getByText('紐づく予定を編集する')).toBeInTheDocument()
     unmount()
     show({
       kind: 'car',
@@ -238,6 +238,91 @@ describe('車の予約の詳細のシート', () => {
       now,
     })
     expect(screen.queryByText('歯医者')).not.toBeInTheDocument()
+  })
+
+  it('家族の内容共有は明示された同じ組だけ、両側から読める。編集は出さない', () => {
+    const event = detailed({ mine: false, ownerMemberId: 'm2' }) as EventView
+    const c = car()
+    const pair = { event, car: c }
+    const { rerender } = show({ kind: 'event', event, pair, members: MEMBERS, now })
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText('15:30 – 17:00')).toBeInTheDocument()
+    expect(within(dialog).getByText(/予定の30分前から/)).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: /編集/ })).not.toBeInTheDocument()
+    const target = { kind: 'car' as const, car: c, cars: [c], pair, members: MEMBERS, now }
+    rerender(<HomeSheets target={target} onClose={() => {}} onNavigate={vi.fn()} />)
+    expect(within(dialog).getByText('歯医者')).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: /編集/ })).not.toBeInTheDocument()
+    // 別の応答で同じ ID・時刻が来ても前の組を当てはめない
+    rerender(<HomeSheets target={{ ...target, car: car() }} onClose={() => {}} />)
+    expect(within(dialog).queryByText('歯医者')).not.toBeInTheDocument()
+  })
+
+  it('深夜をまたぐ組では相手の日を示し、繰り返しはその日の予定を開く', async () => {
+    const event = detailed({ recurring: true, startAt: S + 87000, endAt: S + 90000 }) as EventView
+    const c = car({ mine: true, startAt: S + 85200, endAt: S + 91800 })
+    const pair = { event, car: c }
+    const nav = vi.fn()
+    const { rerender } = show({ kind: 'event', event, pair, members: MEMBERS, now })
+    expect(screen.getByText('今日 23:40 – 明日 1:30')).toBeInTheDocument()
+    rerender(
+      <HomeSheets
+        target={{ kind: 'car', car: c, cars: [c], pair, members: MEMBERS, now }}
+        onClose={() => {}}
+        onNavigate={nav}
+      />,
+    )
+    expect(screen.getByText(/明日 0:10/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /編集/ })).not.toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: /紐づく予定の日を開く/ }))
+    expect(nav).toHaveBeenCalledWith(`/schedule?d=${dateInput(event.startAt)}`, {
+      fromHome: true,
+      replace: true,
+    })
+  })
+
+  it('共有が縮小したら即座に詳細と履歴を破棄し、画面固定を戻す', async () => {
+    window.history.replaceState({ home: true }, '', '/')
+    const root = document.createElement('div')
+    root.id = 'root'
+    document.body.append(root)
+    const back = vi.spyOn(window.history, 'back')
+    const target: SheetTarget = {
+      kind: 'event',
+      event: detailed() as EventView,
+      members: MEMBERS,
+      now,
+    }
+    const { rerender } = render(<HomeSheets target={target} onClose={() => {}} />, {
+      container: root,
+      reactStrictMode: true,
+    })
+    expect(document.body.style.position).toBe('fixed')
+    expect(root).toHaveAttribute('inert')
+    rerender(<HomeSheets target={null} discard onClose={() => {}} />)
+    expect(screen.queryByText('歯医者')).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(document.body.style.position).toBe('')
+    expect(root).not.toHaveAttribute('inert')
+    expect(root).not.toHaveAttribute('aria-hidden')
+    await waitFor(() => expect(window.history.state).toEqual({ home: true }))
+    rerender(<HomeSheets target={null} onClose={() => {}} />)
+    expect(screen.queryByText('歯医者')).not.toBeInTheDocument()
+    expect(back).toHaveBeenCalledTimes(1)
+  })
+
+  it('別の履歴が最上位なら破棄しても戻さない', async () => {
+    const back = vi.spyOn(window.history, 'back')
+    const { rerender } = show({
+      kind: 'event',
+      event: detailed() as EventView,
+      members: MEMBERS,
+      now,
+    })
+    window.history.pushState({ ouchiSheet: true, ouchiSheetId: 'other' }, '')
+    rerender(<HomeSheets target={null} discard onClose={() => {}} />)
+    await Promise.resolve()
+    expect(back).not.toHaveBeenCalled()
   })
 
   it('時刻の関係の文', () => {
@@ -254,9 +339,8 @@ describe('主役を押す（HomeHero）', () => {
     route({
       'GET /api/family': () => Response.json({ members: MEMBERS }),
       'GET /api/weather': () => Response.json({ current: null }),
-      'GET /api/car': () => Response.json({ reservations }),
       'GET /api/car/conflicts': () => Response.json({ conflicts: [] }),
-      'GET /api/events': () => Response.json({ events }),
+      'GET /api/home/schedule': () => homeResponse(events, reservations),
       'GET /api/kondate/home': () =>
         Response.json({ error: { code: 'kondate_closed', message: 'x' } }, { status: 403 }),
     })

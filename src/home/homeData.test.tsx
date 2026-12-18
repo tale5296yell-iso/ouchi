@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 
 import { route } from '@/test/route'
-import { HomeHero } from './HomeHero'
+import { HomeHero, homeResponse } from './homeFixture'
 import { CACHE_MS, carStatus, type Fresh, useFresh } from './useHomeData'
 
 /* ホームの取得と取り直し（U2-0。docs/plans/home-u2.md の 7章） */
@@ -78,7 +78,7 @@ describe('ホームの上部の取り直し', () => {
     route({
       'GET /api/family': () => Response.json({ members: [] }),
       'GET /api/weather': () => Response.json({ current: null }),
-      'GET /api/car': () => Response.json({ error: { message: 'x' } }, { status: 500 }),
+      'GET /api/home/schedule': () => Response.json({ error: { message: 'x' } }, { status: 500 }),
     })
     render(<HomeHero />)
     expect(await screen.findByText('られません')).toBeInTheDocument()
@@ -91,7 +91,7 @@ describe('ホームの上部の取り直し', () => {
     const calls = route({
       'GET /api/family': () => Response.json({ members: [] }),
       'GET /api/weather': () => Response.json({ current: null }),
-      'GET /api/car': () => Response.json({ reservations }),
+      'GET /api/home/schedule': () => homeResponse([], reservations),
     })
     render(<HomeHero />)
     expect(await screen.findByText('ありません')).toBeInTheDocument()
@@ -108,6 +108,6 @@ describe('ホームの上部の取り直し', () => {
     ]
     fireEvent(document, new Event('visibilitychange'))
     expect(await screen.findByText('車の予約は')).toBeInTheDocument()
-    expect(calls.filter((c) => c.key.startsWith('GET /api/car?')).length).toBe(2)
+    expect(calls.filter((c) => c.key.startsWith('GET /api/home/schedule')).length).toBe(2)
   })
 })

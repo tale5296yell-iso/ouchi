@@ -1,5 +1,5 @@
 import { X } from 'lucide-react'
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 /*
@@ -61,27 +61,39 @@ export function Sheet({
   }, [open, motion])
 
   // 履歴：開いたら1つ積み、戻る操作で閉じる
+  const sheetId = useId()
   const pushed = useRef(false)
+  const active = useRef(false)
+  const release = useCallback(() => {
+    if (!pushed.current) return
+    pushed.current = false
+    // 別の画面・別のシートが最上位なら、それを戻してはいけない。
+    if (window.history.state?.ouchiSheetId === sheetId) window.history.back()
+  }, [sheetId])
   useEffect(() => {
     if (!open) return
-    window.history.pushState({ ...(window.history.state ?? {}), ouchiSheet: true }, '')
-    pushed.current = true
+    active.current = true
+    if (!pushed.current) {
+      window.history.pushState(
+        { ...(window.history.state ?? {}), ouchiSheet: true, ouchiSheetId: sheetId },
+        '',
+      )
+      pushed.current = true
+    }
     const onPop = () => {
       pushed.current = false
       onCloseRef.current()
     }
     window.addEventListener('popstate', onPop)
-    return () => window.removeEventListener('popstate', onPop)
-  }, [open])
-
-  const requestClose = useCallback(() => {
-    if (pushed.current && (window.history.state as { ouchiSheet?: boolean } | null)?.ouchiSheet) {
-      window.history.back()
-      return
+    return () => {
+      window.removeEventListener('popstate', onPop)
+      active.current = false
+      // 共有縮小などで直接破棄された場合も履歴を片付ける。StrictMode の再設定は除く。
+      queueMicrotask(() => {
+        if (!active.current) release()
+      })
     }
-    pushed.current = false
-    onCloseRef.current()
-  }, [])
+  }, [open, sheetId, release])
 
   // 後ろの画面の固定（位置を保つ）と、読み上げをシートの中だけに
   useEffect(() => {
@@ -126,7 +138,7 @@ export function Sheet({
     <div className="fixed inset-0 z-40">
       <div
         aria-hidden
-        onClick={requestClose}
+        onClick={release}
         className={`sheet-backdrop absolute inset-0 bg-[#13241f]/45 ${motion ? 'sheet-motion' : ''} ${
           visible ? 'opacity-100' : 'opacity-0'
         }`}
@@ -138,7 +150,7 @@ export function Sheet({
         aria-labelledby={labelledBy}
         tabIndex={-1}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') requestClose()
+          if (e.key === 'Escape') release()
         }}
         // 位置は transform だけで動かす（Tailwind の translate-y は translate を使うので、動きの対象とずれる）
         style={drag > 0 ? { transform: `translateY(${drag}px)`, transition: 'none' } : undefined}
@@ -161,7 +173,7 @@ export function Sheet({
             const moved = startY.current === null ? 0 : e.clientY - startY.current
             startY.current = null
             setDrag(0)
-            if (moved > 90) requestClose()
+            if (moved > 90) release()
           }}
           onPointerCancel={() => {
             startY.current = null
@@ -171,7 +183,7 @@ export function Sheet({
           <span aria-hidden className="h-[5px] w-10 rounded-full bg-[#d8d2c4]" />
           <button
             type="button"
-            onClick={requestClose}
+            onClick={release}
             aria-label="閉じる"
             className="absolute top-2 right-3 grid size-11 place-items-center rounded-full text-ink/60 active:bg-ink/5"
           >
