@@ -37,6 +37,33 @@ const base = (v: View) => ({
 })
 
 describe('こんだての設定', () => {
+  it('家族一覧と同じ登録順で表示し、同じ秒に登録した子どもの年齢もIDごとに保存する', async () => {
+    const f = await family()
+    // 管理者より古い時刻で追加し、同じ秒の2人はID順と逆にする。
+    const add = f.db.prepare(
+      `INSERT INTO members (id, family_id, role, display_name, color, short_label, created_at, updated_at)
+       VALUES (?, ?, 'child', ?, '#2a9d8f', 'こ', 2, 2)`,
+    )
+    add.run('kid-z', f.familyId, 'そら')
+    add.run('kid-a', f.familyId, 'あお')
+    const { members } = (await (await api(f.env, f.admin, '/family')).json()) as {
+      members: { id: string }[]
+    }
+    const ids = members.map((m) => m.id)
+    expect(ids.slice(0, 2)).toEqual(['kid-z', 'kid-a'])
+    const v = await f.view()
+    expect(v.members.map((m) => m.id)).toEqual(ids)
+    const res = await f.save(f.admin, {
+      ...base(v),
+      noNgFoodsConfirmed: true,
+      ages: { 'kid-a': 5, 'kid-z': 9 },
+    })
+    expect(res.status).toBe(200)
+    const saved = (await res.json()) as View
+    expect(saved.members.map((m) => m.id)).toEqual(ids)
+    expect(saved.members.map((m) => m.age)).toEqual([9, 5, null])
+  })
+
   it('家族はおうちの members から出し、子どもの年齢だけを書き、ID とほかの列は変えない', async () => {
     const f = await family()
     // 子どもはアカウントの無いプロフィール（おうちの「暮らし」で足す）

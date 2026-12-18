@@ -14,6 +14,7 @@ import {
 import { type ReactNode, useRef } from 'react'
 
 import type { Navigate } from '@/app/usePath'
+import { inFamilyOrder } from '@/family/memberOrder'
 import { DAY, dateInput, dayLabel, hhmm, startOfDay, timeLabel, ymdOf } from '@/schedule/date'
 import {
   type CarView,
@@ -214,9 +215,10 @@ function EventSheetBody({
     )
   }
 
-  const who = (e.memberIds.length ? e.memberIds : e.ownerMemberId ? [e.ownerMemberId] : [])
-    .map(byId)
-    .filter((m): m is Member => Boolean(m))
+  const who = inFamilyOrder(
+    members,
+    e.memberIds.length ? e.memberIds : e.ownerMemberId ? [e.ownerMemberId] : [],
+  )
   const owner = byId(e.ownerMemberId)
   const recurring = isHomeRecurring(e)
   const accent = owner?.color ?? 'var(--color-schedule)'

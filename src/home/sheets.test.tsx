@@ -54,12 +54,12 @@ const busy = {
   endAt: S + 10 * 3600,
 }
 
-function serveToday(events: unknown[]) {
+function serveToday(events: unknown[], members = MEMBERS) {
   return route({
     'GET /api/kondate/status': () => Response.json({ enabled: false, ngConfirmed: false }),
     'GET /api/home/schedule': () => homeResponse(events),
     'GET /api/todos': () => Response.json({ todos: [] }),
-    'GET /api/family': () => Response.json({ members: MEMBERS }),
+    'GET /api/family': () => Response.json({ members }),
   })
 }
 
@@ -94,6 +94,23 @@ describe('予定の詳細のシート', () => {
     expect(calls.some((c) => /\/api\/events\/e1/.test(c.key))).toBe(false)
     await user.click(within(dialog).getByRole('button', { name: /この予定を編集する/ }))
     expect(nav).toHaveBeenCalledWith(`/schedule?d=${ymd}&e=e1`, { fromHome: true, replace: true })
+  })
+
+  it('今日の予定と詳細の参加者は家族の登録順で並べ、一覧にいない人は出さない', async () => {
+    const user = userEvent.setup()
+    serveToday(
+      [detailed({ memberIds: ['m1', 'm3', 'unknown'] })],
+      [MEMBERS[2], MEMBERS[0], MEMBERS[1]],
+    )
+    render(<Harness nav={vi.fn()} />)
+    const row = await screen.findByRole('button', { name: /歯医者.*こたろう/ })
+    expect(row).toHaveTextContent(/こたろう.*いそ/)
+    expect(row).not.toHaveTextContent(/はな|unknown/)
+    await user.click(row)
+    const dialog = await screen.findByRole('dialog', { name: '歯医者' })
+    const who = within(dialog).getByText('だれの予定').nextElementSibling
+    expect(who).toHaveTextContent(/こたろう.*いそ/)
+    expect(who).not.toHaveTextContent(/はな|unknown/)
   })
 
   it('本人の繰り返しは、その日を開くだけ。組にない車も出さない', async () => {

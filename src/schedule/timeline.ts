@@ -1,10 +1,11 @@
+import { inFamilyOrder } from '@/family/memberOrder'
 import { overlapsDay, type Ymd } from './date'
 import { type CarView, type EventView, isDetailed, type Member } from './types'
 
 /** 月・週・明細の家族色を統一する。時間帯だけの予定は予約者などから推測しない。 */
 export function eventMembers(event: EventView, members: Map<string, Member>): Member[] {
   if (!isDetailed(event)) return []
-  const targets = event.memberIds.map((id) => members.get(id)).filter((m): m is Member => !!m)
+  const targets = inFamilyOrder(members.values(), event.memberIds)
   const owner = event.ownerMemberId && members.get(event.ownerMemberId)
   return targets.length || !owner ? targets : [owner]
 }

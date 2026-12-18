@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type { Navigate } from '@/app/usePath'
+import { inFamilyOrder } from '@/family/memberOrder'
 
 import { api } from '@/lib/api'
 import { DAY, dateInput, startOfDay, timeLabel, ymdOf } from '@/schedule/date'
@@ -180,9 +181,10 @@ export function HomeToday({
             .sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.startAt - b.startAt)
             .map((e) => {
               const who = isDetailed(e)
-                ? (e.memberIds.length ? e.memberIds : e.ownerMemberId ? [e.ownerMemberId] : [])
-                    .map(byId)
-                    .filter((m): m is Member => Boolean(m))
+                ? inFamilyOrder(
+                    members,
+                    e.memberIds.length ? e.memberIds : e.ownerMemberId ? [e.ownerMemberId] : [],
+                  )
                 : []
               return (
                 <li key={`${e.id}:${e.startAt}`}>

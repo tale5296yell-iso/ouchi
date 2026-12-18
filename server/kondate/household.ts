@@ -30,14 +30,20 @@ type MemberRow = {
   color: string
 }
 
-export async function loadHouseholdView(db: D1Database, familyId: string) {
+export async function loadHouseholdView(
+  db: D1Database,
+  familyId: string,
+  purpose: 'display' | 'ai' = 'ai',
+) {
+  // 同じ秒に登録された家族は画面では /family と同じ登録順。AI に渡す年齢の並びは維持する。
+  const tieBreaker = purpose === 'display' ? 'rowid' : 'id'
   const [s, ngFoods, members, budget] = await Promise.all([
     loadSettings(db, familyId),
     loadNgFoods(db, familyId),
     db
       .prepare(
         `SELECT id, display_name AS name, role, age, color FROM members
-          WHERE family_id = ? AND deleted_at IS NULL ORDER BY created_at, id`,
+          WHERE family_id = ? AND deleted_at IS NULL ORDER BY created_at, ${tieBreaker}`,
       )
       .bind(familyId)
       .all<MemberRow>(),
@@ -66,7 +72,7 @@ export async function loadHouseholdView(db: D1Database, familyId: string) {
 }
 
 household.get('/household', async (c) =>
-  c.json(await loadHouseholdView(c.env.DB, c.get('me').familyId)),
+  c.json(await loadHouseholdView(c.env.DB, c.get('me').familyId, 'display')),
 )
 
 const SaveSchema = z.object({
@@ -226,6 +232,6 @@ household.put(
       }
       throw e
     }
-    return c.json(await loadHouseholdView(db, familyId))
+    return c.json(await loadHouseholdView(db, familyId, 'display'))
   },
 )
