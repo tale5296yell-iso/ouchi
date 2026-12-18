@@ -67,12 +67,40 @@ prep.post('/items', async (c) => {
   if ((n?.n ?? 0) >= MAX_ITEMS_PER_DAY) return bad(c, '1日に入れられるのは50件までです')
   const id = crypto.randomUUID()
   const now = nowSec()
-  await c.env.DB.prepare(
+  // 同じ提案を夫婦で同時に足しても1件。手入力やチェック済みの分も同じ文で確かめる。
+  const suggested = body.suggested === true && kind !== 'submit'
+  const result = await c.env.DB.prepare(
     `INSERT INTO prep_items (id, family_id, date, member_id, kind, title, checked, created_by_user_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+     SELECT ?, ?, ?, ?, ?, ?, 0, ?, ?, ?
+      WHERE NOT EXISTS (
+        SELECT 1 FROM prep_items
+         WHERE ? = 1 AND family_id = ? AND date = ? AND member_id IS ?
+           AND kind <> 'submit' AND title = ?
+      )`,
   )
-    .bind(id, me.familyId, date, memberId ?? null, kind, title, c.get('user').id, now, now)
+    .bind(
+      id,
+      me.familyId,
+      date,
+      memberId ?? null,
+      kind,
+      title,
+      c.get('user').id,
+      now,
+      now,
+      suggested ? 1 : 0,
+      me.familyId,
+      date,
+      memberId ?? null,
+      title,
+    )
     .run()
+  if (!result.meta.changes) {
+    return c.json(
+      { error: { code: 'duplicate', message: 'この持ち物はすでに追加されています。' } },
+      409,
+    )
+  }
   return c.json({ id }, 201)
 })
 
