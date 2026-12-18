@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { route } from '@/test/route'
@@ -41,6 +41,7 @@ function serve(events: unknown[]) {
       n += 1
       return calendarResponse(events)
     },
+    'POST /api/events': () => Response.json({ event: mine() }, { status: 201 }),
     'GET /api/family': () => Response.json({ members: MEMBERS }),
     'GET /api/todos': () => Response.json({ todos: [] }),
     'GET /api/car/conflicts': () => Response.json({ conflicts: [] }),
@@ -51,7 +52,11 @@ function serve(events: unknown[]) {
 const open = (search: string, fromHome = true) =>
   window.history.pushState(fromHome ? { fromHome: true } : null, '', `/schedule${search}`)
 
-describe('ホームからの入口', () => {
+describe('予定の入力とホームからの入口', () => {
+  beforeEach(() => {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  })
+
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
@@ -64,6 +69,7 @@ describe('ホームからの入口', () => {
     render(<SchedulePage userId="u1" today={TODAY} />)
     expect(await screen.findByRole('heading', { name: '予定を変える' })).toBeInTheDocument()
     expect(screen.getByDisplayValue('歯医者')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     // 最初の読み込みに加えて、入口のために取り直している
     expect(reads()).toBeGreaterThanOrEqual(2)
     expect(window.location.search).toBe('')
@@ -85,28 +91,88 @@ describe('ホームからの入口', () => {
     }
   })
 
-  it('&new=1：その日の入力を開き、ホームから来たなら「やめる」で戻る操作をする', async () => {
-    const user = userEvent.setup()
-    serve([])
-    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
-    open('?d=2026-12-24&new=1')
-    render(<SchedulePage userId="u1" today={TODAY} />)
-    expect(await screen.findByRole('heading', { name: '予定を追加' })).toBeInTheDocument()
-    expect(screen.getAllByDisplayValue('2026-12-24').length).toBeGreaterThan(0)
-    await user.click(screen.getByRole('button', { name: 'やめる' }))
-    expect(back).toHaveBeenCalledTimes(1)
-  })
+  it.each(['やめる', '閉じる', '保存する'])(
+    '&new=1：ホームから指定日の入力を開き、「%s」で1回だけ戻る',
+    async (action) => {
+      const user = userEvent.setup()
+      serve([])
+      window.history.replaceState(null, '', '/')
+      open('?d=2026-12-24&new=1')
+      const push = vi.spyOn(window.history, 'pushState')
+      const back = vi.spyOn(window.history, 'back')
+      render(<SchedulePage userId="u1" today={TODAY} />)
+      expect(await screen.findByRole('dialog', { name: '予定を追加' })).toBeInTheDocument()
+      expect(screen.getByLabelText('始まりの日')).toHaveValue('2026-12-24')
+      expect(window.location.search).toBe('')
+      if (action === '保存する') await user.type(screen.getByLabelText('件名'), '歯医者')
+      await user.click(screen.getByRole('button', { name: action }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(push).not.toHaveBeenCalled()
+      expect(back).toHaveBeenCalledTimes(1)
+      expect(window.location.pathname).toBe('/')
+    },
+  )
 
-  it('ホームから来ていない入力は、今までどおり予定のタブに残る', async () => {
+  it('ホーム以外から &new=1 を開き、やめると予定のタブに残る', async () => {
     const user = userEvent.setup()
     serve([])
-    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
     open('?d=2026-12-24&new=1', false)
     render(<SchedulePage userId="u1" today={TODAY} />)
     await user.click(await screen.findByRole('button', { name: 'やめる' }))
-    expect(back).not.toHaveBeenCalled()
-    await waitFor(() =>
-      expect(screen.getByRole('heading', { name: '2026年12月' })).toBeInTheDocument(),
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(window.location.pathname).toBe('/schedule')
+    expect(window.history.state).toBeNull()
+    expect(screen.getByRole('heading', { name: '2026年12月' })).toBeInTheDocument()
+  })
+
+  it.each([
+    ['月', '予定を追加', '2026-12-19'],
+    ['週', '12月13日（日）に予定を追加', '2026-12-13'],
+    ['リスト', '予定を追加', '2026-12-19'],
+  ])('%s：表示を保って追加し、端末の戻る操作でシートだけ閉じる', async (mode, button, day) => {
+    const user = userEvent.setup()
+    serve([])
+    open('', false)
+    const push = vi.spyOn(window.history, 'pushState')
+    const back = vi.spyOn(window.history, 'back')
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await screen.findByText('この日の予定はありません。')
+    const tab = screen.getByRole('button', { name: mode })
+    await user.click(tab)
+    const add = await screen.findByRole('button', { name: button })
+    await user.click(add)
+    expect(await screen.findByRole('dialog', { name: '予定を追加' })).toBeInTheDocument()
+    expect(screen.getByLabelText('始まりの日')).toHaveValue(day)
+    expect(tab).toHaveAttribute('aria-pressed', 'true')
+    expect(tab).toBeInTheDocument()
+    expect(push).toHaveBeenCalledTimes(1)
+    window.history.back()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(back).toHaveBeenCalledTimes(1)
+    expect(window.location.pathname).toBe('/schedule')
+    expect(add).toHaveFocus()
+  })
+
+  it('予定タブで保存するとシートの履歴だけを戻し、保存した日を読み直す', async () => {
+    const user = userEvent.setup()
+    const reads = serve([])
+    open('', false)
+    const back = vi.spyOn(window.history, 'back')
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await screen.findByText('この日の予定はありません。')
+    await user.click(screen.getByRole('button', { name: /^12月24日（木）/ }))
+    await user.click(screen.getByRole('button', { name: '予定を追加' }))
+    await user.type(screen.getByLabelText('件名'), '歯医者')
+    fireEvent.change(screen.getByLabelText('始まりの日'), { target: { value: '2026-12-19' } })
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(back).toHaveBeenCalledTimes(1)
+    expect(window.location.pathname).toBe('/schedule')
+    expect(window.history.state).toBeNull()
+    expect(reads()).toBe(2)
+    expect(screen.getByRole('button', { name: /^12月19日（土）/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
     )
   })
 
