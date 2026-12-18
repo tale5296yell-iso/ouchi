@@ -1,4 +1,4 @@
-import { Check, ChevronRight, House } from 'lucide-react'
+import { Check, ChevronRight, House, TriangleAlert } from 'lucide-react'
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { jstLabels } from '@/app/Layout'
@@ -121,7 +121,7 @@ export function HomeHero({
   const scene = useMemo(() => sceneOf(weather?.code, night), [weather?.code, night])
   const state = hero.away ? 'away' : 'home'
   const { date, time } = jstLabels(now * 1000)
-  const sub = night ? 'text-[#dfe3ea]' : 'text-[#4c6358]'
+  const sub = night ? 'text-[#dfe3ea]' : 'text-[#334c42]'
 
   const forecast =
     weatherFresh.status === 'ok'
@@ -183,7 +183,7 @@ export function HomeHero({
                 key={state}
                 src={`/api/assets/home-image?state=${state}`}
                 alt={state === 'away' ? '家の絵（車の予約中）' : '家と車の絵'}
-                className={`size-full object-contain object-bottom drop-shadow-[0_6px_5px_#45432c26] ${night ? 'brightness-[0.86]' : ''}`}
+                className="size-full object-contain object-bottom"
                 onError={() => setBroken((b) => ({ ...b, [state]: true }))}
               />
             )}
@@ -197,12 +197,13 @@ export function HomeHero({
               <span
                 aria-live="polite"
                 className={`hero-head mt-2 block font-bold font-heading ${
-                  hero.tone === 'warn' ? (night ? 'text-[#ffd2b8]' : 'text-[#9a3b16]') : ''
+                  hero.tone === 'warn' ? (night ? 'text-[#ffd2b8]' : 'text-[#782d10]') : ''
                 }`}
               >
                 {hero.kind === '4' && remaining === 0 && (
                   <Check aria-hidden className="tonight-done size-9" />
                 )}
+                {hero.tone === 'warn' && <TriangleAlert aria-hidden className="mb-1 size-5" />}
                 {hero.lines.map((l) => (
                   <span key={l} className="hero-line">
                     {l}
@@ -250,7 +251,7 @@ export function HomeHero({
             const body = (
               <>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[#5d7068] text-[0.8125rem]">
+                  <span className="block text-muted-foreground text-[0.8125rem]">
                     {hero.support.label}
                   </span>
                   <b className="block font-semibold text-[0.98rem] tabular-nums">
@@ -267,7 +268,7 @@ export function HomeHero({
                 {openSupport && (
                   <span
                     aria-hidden
-                    className="grid size-8 shrink-0 place-items-center rounded-full bg-white/70 text-[#2c5a4b]"
+                    className="grid size-8 shrink-0 place-items-center rounded-full bg-card/70 text-home-strong"
                   >
                     <ChevronRight className="size-[1.05rem]" strokeWidth={2.4} />
                   </span>
@@ -275,7 +276,7 @@ export function HomeHero({
               </>
             )
             const cls =
-              'hero-glass relative z-10 mt-3 flex min-h-[3.5rem] w-full items-center gap-3 rounded-[1.15rem] px-4 py-2.5 text-left text-[#24443b]'
+              'hero-glass relative z-10 mt-3 flex min-h-[3.5rem] w-full items-center gap-3 rounded-[1.15rem] px-4 py-2.5 text-left text-ink'
             return openSupport ? (
               <button type="button" onClick={openSupport} className={`${cls} hero-press`}>
                 {body}
@@ -289,14 +290,16 @@ export function HomeHero({
       {allergy && hero.kind !== '1b' && (
         <button
           type="button"
-          className="min-h-11 rounded-xl border border-red-700 p-3 text-left font-bold text-red-700"
+          className="min-h-11 rounded-xl border border-destructive p-3 text-left font-bold text-destructive"
           onClick={opener({ kind: 'kondate' })}
         >
+          <TriangleAlert aria-hidden className="mr-1 inline size-4 align-text-bottom" />
           アレルギーに注意の料理があります。今日のこんだてを見る
         </button>
       )}
       {feed.meals.status === 'error' && (
-        <p role="alert" className="text-sm text-red-700">
+        <p role="alert" className="text-sm text-destructive">
+          <TriangleAlert aria-hidden className="mr-1 inline size-4 align-text-bottom" />
           アレルギーの注意を確認できません。
           <button type="button" className="min-h-11 px-2 underline" onClick={feed.meals.retry}>
             献立を再確認

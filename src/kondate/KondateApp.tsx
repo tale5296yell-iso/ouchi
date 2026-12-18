@@ -71,7 +71,7 @@ function useScope(scope: Scope): boolean {
 function OfflineShopping() {
   return (
     <>
-      <p role="status" className="rounded-xl bg-white p-3 text-sm shadow-sm">
+      <p role="status" className="rounded-xl bg-card p-3 text-sm shadow-sm">
         圏外です。買い物リストだけを開いています。変更は、電波が戻ったら送ります。
       </p>
       <BrowserRouter basename="/kondate">
@@ -129,7 +129,7 @@ function Gate() {
         <button
           type="button"
           onClick={() => status.refetch()}
-          className="min-h-11 self-start rounded-xl border border-ink/20 px-4 font-bold"
+          className="min-h-11 self-start rounded-xl border border-input px-4 font-bold"
         >
           もう一度
         </button>
@@ -151,7 +151,7 @@ function Opened() {
         <button
           type="button"
           onClick={() => household.refetch()}
-          className="min-h-11 self-start rounded-xl border border-ink/20 px-4 font-bold"
+          className="min-h-11 self-start rounded-xl border border-input px-4 font-bold"
         >
           もう一度
         </button>
@@ -183,7 +183,7 @@ function Opened() {
 function SectionNav() {
   return (
     <nav aria-label="こんだての中の切り替え">
-      <ul className="grid grid-cols-5 gap-1 rounded-[0.9rem] bg-[#f3ebdf] p-1">
+      <ul className="grid grid-cols-5 gap-1 rounded-[0.9rem] bg-(--tab-selected) p-1">
         {SECTIONS.map((s) => (
           <li key={s.path}>
             <NavLink
@@ -193,8 +193,8 @@ function SectionNav() {
                 cn(
                   'flex min-h-10 items-center justify-center rounded-[0.7rem] px-0.5 text-center text-sm transition',
                   isActive
-                    ? 'bg-white font-bold text-(--tab-strong) shadow-[0_1px_3px_#1d39321a]'
-                    : 'text-ink/65',
+                    ? 'bg-card font-bold text-(--tab-strong) inset-ring inset-ring-current'
+                    : 'text-muted-foreground',
                 )
               }
             >
@@ -226,7 +226,7 @@ function KondateLink() {
       href={KONDATE_URL}
       target="_blank"
       rel="noopener noreferrer"
-      className="min-h-11 self-start rounded-xl bg-kondate-strong px-4 py-2 font-bold text-white"
+      className="min-h-11 self-start rounded-xl bg-kondate-strong px-4 py-2 font-bold text-on-strong"
     >
       こんだてを開く
       <span className="sr-only">（別のアプリが開きます）</span>

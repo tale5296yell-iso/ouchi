@@ -11,9 +11,9 @@ type Read = { id: number; code: string; ms: number; engine: Engine | 'manual' }
 
 let nextId = 1
 
-const button = 'min-h-11 rounded-xl border border-ink/20 px-4 font-bold disabled:opacity-50'
+const button = 'min-h-11 rounded-xl border border-input px-4 font-bold disabled:opacity-50'
 const primary =
-  'min-h-11 rounded-xl bg-(--tab-strong) px-4 font-bold text-white disabled:opacity-50'
+  'min-h-11 rounded-xl bg-(--tab-strong) px-4 font-bold text-on-strong disabled:opacity-50'
 const SLOW_MS = 15_000
 
 function cameraError(e: unknown): string {
@@ -185,7 +185,7 @@ export function BarcodeTrial() {
           <input
             inputMode="numeric"
             autoComplete="off"
-            className="min-h-11 rounded-xl border border-ink/20 bg-white px-3"
+            className="min-h-11 rounded-xl border border-input bg-card px-3"
             value={manual}
             onChange={(e) => setManual(e.target.value)}
           />

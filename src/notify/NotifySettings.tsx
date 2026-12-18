@@ -72,7 +72,7 @@ export function NotifySettings() {
             type="button"
             disabled={busy}
             onClick={() => run(() => registerThisDevice())}
-            className="min-h-11 self-start rounded-xl border border-ink/20 px-4 font-bold disabled:opacity-50"
+            className="min-h-11 self-start rounded-xl border border-input px-4 font-bold disabled:opacity-50"
           >
             この端末で通知を受け取る
           </button>
@@ -108,7 +108,7 @@ export function NotifySettings() {
               <input
                 type="time"
                 aria-label={`${l.label}の時刻`}
-                className="min-h-11 rounded-xl border border-ink/20 bg-white px-2"
+                className="min-h-11 rounded-xl border border-input bg-card px-2"
                 value={s.time}
                 disabled={busy || !s.enabled}
                 onChange={(e) => e.target.value && save(s.enabled, e.target.value)}

@@ -1,3 +1,4 @@
+import { memberInk } from '@/family/colors'
 import type { Member } from '@/kondate/api/schema'
 import { cn } from '@/kondate/lib/utils'
 
@@ -19,9 +20,9 @@ export function FamilyAvatar({ member, size = 'md', className, labelled = false 
   return (
     <span
       {...a11y}
-      style={{ backgroundColor: member.color }}
+      style={{ backgroundColor: member.color, color: memberInk(member.color) }}
       className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded-full font-bold text-white ring-2 ring-card dark:ring-white/60',
+        'inline-flex shrink-0 items-center justify-center rounded-full font-bold ring-2 ring-card dark:ring-white/60',
         size === 'sm' && 'size-7 text-sm',
         size === 'md' && 'size-10 text-base',
         size === 'lg' && 'size-14 text-xl',

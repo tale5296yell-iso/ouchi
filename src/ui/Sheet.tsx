@@ -154,7 +154,7 @@ export function Sheet({
         }}
         // 位置は transform だけで動かす（Tailwind の translate-y は translate を使うので、動きの対象とずれる）
         style={drag > 0 ? { transform: `translateY(${drag}px)`, transition: 'none' } : undefined}
-        className={`sheet-panel absolute inset-x-0 bottom-0 mx-auto flex max-h-[88dvh] max-w-md flex-col overflow-hidden rounded-t-[1.75rem] bg-[#fffdf8] text-ink shadow-[0_-12px_32px_#14302824] outline-none ${tone ?? ''} ${
+        className={`sheet-panel absolute inset-x-0 bottom-0 mx-auto flex max-h-[88dvh] max-w-md flex-col overflow-hidden rounded-t-[1.75rem] bg-paper text-ink shadow-[0_-12px_32px_#14302824] outline-none ${tone ?? ''} ${
           motion ? 'sheet-motion' : ''
         } ${visible ? 'is-open' : ''}`}
       >
@@ -180,14 +180,14 @@ export function Sheet({
             setDrag(0)
           }}
         >
-          <span aria-hidden className="h-[5px] w-10 rounded-full bg-[#d8d2c4]" />
+          <span aria-hidden className="h-[5px] w-10 rounded-full bg-input" />
           <button
             type="button"
             onClick={release}
             aria-label="閉じる"
-            className="absolute top-2 right-3 grid size-11 place-items-center rounded-full text-ink/60 active:bg-ink/5"
+            className="absolute top-2 right-3 grid size-11 place-items-center rounded-full text-muted-foreground active:bg-ink/5"
           >
-            <span className="grid size-8 place-items-center rounded-full bg-[#efebe1]">
+            <span className="grid size-8 place-items-center rounded-full bg-muted">
               <X aria-hidden className="size-[1.05rem]" strokeWidth={2.4} />
             </span>
           </button>

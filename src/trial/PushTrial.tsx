@@ -16,9 +16,9 @@ const STATUS: Record<string, string> = {
   cancelled: '取り消した',
   failed: '届け先なし・失敗',
 }
-const button = 'min-h-11 rounded-xl border border-ink/20 px-4 font-bold disabled:opacity-50'
+const button = 'min-h-11 rounded-xl border border-input px-4 font-bold disabled:opacity-50'
 const primary =
-  'min-h-11 rounded-xl bg-(--tab-strong) px-4 font-bold text-white disabled:opacity-50'
+  'min-h-11 rounded-xl bg-(--tab-strong) px-4 font-bold text-on-strong disabled:opacity-50'
 
 export function PushTrial() {
   const unsupported = supportText()

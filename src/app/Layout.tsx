@@ -56,7 +56,7 @@ export function Layout({ tab, onNavigate, children, title }: Props) {
                 </span>
                 おうち
               </span>
-              <span className="text-[#54695d] text-[0.8125rem] tracking-wide">
+              <span className="text-muted-foreground text-[0.8125rem] tracking-wide">
                 {home ? time : date}
               </span>
             </div>
@@ -83,7 +83,7 @@ export function Layout({ tab, onNavigate, children, title }: Props) {
 
       <nav
         aria-label="タブ"
-        className="fixed inset-x-0 bottom-0 z-10 border-[#eeeae2] border-t bg-[#fffefa]/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-5px_16px_#4b422304] backdrop-blur"
+        className="fixed inset-x-0 bottom-0 z-10 border-border border-t bg-card/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-5px_16px_#4b422304] backdrop-blur"
       >
         <ul className="mx-auto grid max-w-md grid-cols-5 gap-1 px-2 pt-2 pb-1.5">
           {TABS.map((t) => {
@@ -108,7 +108,7 @@ export function Layout({ tab, onNavigate, children, title }: Props) {
                   className={`flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 py-1 leading-tight ${
                     selected
                       ? 'bg-(--tab-selected) font-bold text-(--tab-strong)'
-                      : 'text-[#728079]'
+                      : 'text-muted-foreground'
                   }`}
                 >
                   <Icon

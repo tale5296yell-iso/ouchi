@@ -98,7 +98,7 @@ function Fact({ icon, label, children }: { icon: ReactNode; label: string; child
         {icon}
       </span>
       <div className="min-w-0 flex-1">
-        <dt className="text-[0.8125rem] text-ink/55">{label}</dt>
+        <dt className="text-[0.8125rem] text-muted-foreground">{label}</dt>
         <dd className="break-words font-semibold">{children}</dd>
       </div>
     </div>
@@ -136,7 +136,7 @@ function PrimaryButton({
     <button
       type="button"
       onClick={onClick}
-      className="flex min-h-12 items-center justify-center gap-2 rounded-2xl bg-linear-135 from-(--sheet-strong) to-(--sheet-deep) px-5 font-bold text-white shadow-[0_6px_14px_-6px_var(--sheet-strong)] active:scale-[0.99]"
+      className="flex min-h-12 items-center justify-center gap-2 rounded-2xl bg-linear-135 from-(--sheet-strong) to-(--sheet-deep) px-5 font-bold text-on-strong shadow-[0_6px_14px_-6px_var(--sheet-strong)] active:scale-[0.99]"
     >
       {icon}
       {children}
@@ -149,10 +149,10 @@ function SecondaryButton({ onClick, children }: { onClick: () => void; children:
     <button
       type="button"
       onClick={onClick}
-      className="flex min-h-12 items-center justify-center gap-1 rounded-2xl border border-ink/12 bg-white px-5 font-semibold text-ink/80 active:bg-ink/[0.03]"
+      className="flex min-h-12 items-center justify-center gap-1 rounded-2xl border border-input bg-card px-5 font-semibold text-ink/80 active:bg-ink/[0.03]"
     >
       {children}
-      <ChevronRight aria-hidden className="size-4 text-ink/40" />
+      <ChevronRight aria-hidden className="size-4 text-muted-foreground" />
     </button>
   )
 }
@@ -190,7 +190,7 @@ function EventSheetBody({
     // 時間帯のみ：「予定あり」と時刻だけ（件名・人・車との紐づけは出さない。5.1）
     return (
       <div className="sheet-schedule">
-        <p className="flex items-center gap-1.5 font-semibold text-[0.8125rem] text-ink/55">
+        <p className="flex items-center gap-1.5 font-semibold text-[0.8125rem] text-muted-foreground">
           <CalendarDays aria-hidden className="size-4" />
           {dayWord(e.startAt, now)}の予定
         </p>
@@ -201,7 +201,7 @@ function EventSheetBody({
         <div className="mt-3">
           <Status>{status.text}</Status>
         </div>
-        <p className="mt-4 flex items-start gap-2 rounded-2xl bg-[#f2efe7] p-3.5 text-[0.875rem] text-ink/70">
+        <p className="mt-4 flex items-start gap-2 rounded-2xl bg-muted p-3.5 text-[0.875rem] text-ink/70">
           <Lock aria-hidden className="mt-0.5 size-4 shrink-0" />
           時間帯だけが共有されている予定です。
         </p>
@@ -231,7 +231,7 @@ function EventSheetBody({
     <div className="sheet-schedule">
       <div className="flex items-center gap-2">
         <span aria-hidden className="h-4 w-1.5 rounded-full" style={{ background: accent }} />
-        <p className="font-semibold text-[0.8125rem] text-ink/55">
+        <p className="font-semibold text-[0.8125rem] text-muted-foreground">
           {dayWord(e.startAt, now)}の予定{e.category ? `・${e.category}` : ''}
         </p>
       </div>
@@ -246,14 +246,16 @@ function EventSheetBody({
           {timeLabel(e, day)}
         </span>
         {!e.allDay && (
-          <span className="text-[0.875rem] text-ink/55">{durationText(e.endAt - e.startAt)}</span>
+          <span className="text-[0.875rem] text-muted-foreground">
+            {durationText(e.endAt - e.startAt)}
+          </span>
         )}
       </div>
       <div className="mt-2.5">
         <Status live={status.live}>{status.text}</Status>
       </div>
 
-      <dl className="mt-4 divide-y divide-ink/[0.07] rounded-[1.3rem] border border-ink/[0.06] bg-white px-4 shadow-[0_2px_10px_-4px_#33503f1f]">
+      <dl className="mt-4 divide-y divide-ink/[0.07] rounded-[1.3rem] border border-ink/[0.06] bg-card px-4 shadow-[0_2px_10px_-4px_#33503f1f]">
         {e.location && (
           <Fact icon={<MapPin className="size-[1.05rem]" />} label="場所">
             {e.location}
@@ -279,7 +281,7 @@ function EventSheetBody({
               {ymdText(car.endAt) !== ymdText(car.startAt) && `${dayWord(car.endAt, now)} `}
               {hhmm(car.endAt)}
             </span>
-            <span className="block font-normal text-[0.8125rem] text-ink/60">
+            <span className="block font-normal text-[0.8125rem] text-muted-foreground">
               <Phrases text={relationText(car, e)} />
             </span>
           </Fact>
@@ -308,7 +310,7 @@ function EventSheetBody({
         </Actions>
       )}
       {!e.mine && (
-        <p className="mt-3 text-center text-[0.8125rem] text-ink/55">
+        <p className="mt-3 text-center text-[0.8125rem] text-muted-foreground">
           変えられるのは、登録した人だけです。
         </p>
       )}
@@ -350,11 +352,11 @@ function DayStrip({
   const nowH = hour(now)
   const showNow = now >= s && now < s + DAY
   return (
-    <figure className="mt-4 rounded-[1.3rem] border border-ink/[0.06] bg-white p-4 shadow-[0_2px_10px_-4px_#33503f1f]">
-      <figcaption className="font-semibold text-[0.8125rem] text-ink/55">
+    <figure className="mt-4 rounded-[1.3rem] border border-ink/[0.06] bg-card p-4 shadow-[0_2px_10px_-4px_#33503f1f]">
+      <figcaption className="font-semibold text-[0.8125rem] text-muted-foreground">
         {dayWord(car.startAt, now)}の車の予約
       </figcaption>
-      <div className="relative mt-3 h-9 rounded-xl bg-[#f1eee6]">
+      <div className="relative mt-3 h-9 rounded-xl bg-muted">
         {dayCars.map((r) => {
           const self = r.id === car.id
           const m = members.find((x) => x.id === r.reservedBy)
@@ -377,14 +379,14 @@ function DayStrip({
         {showNow && nowH >= from && nowH <= to && (
           <span
             aria-hidden
-            className="absolute -inset-y-1 w-0.5 rounded-full bg-[#c0532d]"
+            className="absolute -inset-y-1 w-0.5 rounded-full bg-todo-strong"
             style={{ left: pos(nowH) }}
           />
         )}
       </div>
       <div
         aria-hidden
-        className="mt-1.5 flex justify-between text-[0.75rem] text-ink/45 tabular-nums"
+        className="mt-1.5 flex justify-between text-[0.75rem] text-muted-foreground tabular-nums"
       >
         {ticks.map((t) => (
           <span key={t}>{t}時</span>
@@ -424,7 +426,7 @@ function CarSheetBody({
     })
   return (
     <div className="sheet-car">
-      <p className="flex items-center gap-1.5 font-semibold text-[0.8125rem] text-ink/55">
+      <p className="flex items-center gap-1.5 font-semibold text-[0.8125rem] text-muted-foreground">
         <CarFront aria-hidden className="size-4" />
         {dayWord(car.startAt, now)}の車の予約
       </p>
@@ -433,7 +435,7 @@ function CarSheetBody({
       </h2>
       <p className="mt-1.5 flex flex-wrap items-center gap-x-2 tabular-nums">
         <span className="sheet-big">{hhmm(car.startAt)}</span>
-        <span className="text-[1.25rem] text-ink/40">–</span>
+        <span className="text-[1.25rem] text-muted-foreground">–</span>
         {endDay && (
           <span className="font-semibold text-[0.9375rem]">{dayWord(car.endAt, now)}</span>
         )}
@@ -441,10 +443,12 @@ function CarSheetBody({
       </p>
       <div className="mt-2.5 flex flex-wrap items-center gap-2">
         <Status live={status.live}>{status.text}</Status>
-        <span className="text-[0.875rem] text-ink/55">{durationText(car.endAt - car.startAt)}</span>
+        <span className="text-[0.875rem] text-muted-foreground">
+          {durationText(car.endAt - car.startAt)}
+        </span>
       </div>
 
-      <dl className="mt-4 divide-y divide-ink/[0.07] rounded-[1.3rem] border border-ink/[0.06] bg-white px-4 shadow-[0_2px_10px_-4px_#33503f1f]">
+      <dl className="mt-4 divide-y divide-ink/[0.07] rounded-[1.3rem] border border-ink/[0.06] bg-card px-4 shadow-[0_2px_10px_-4px_#33503f1f]">
         <Fact icon={<UserRound className="size-[1.05rem]" />} label="予約した人">
           <span className="mt-0.5 inline-flex items-center gap-1.5">
             {reserver && <MemberAvatar size="large" member={reserver} />}
@@ -454,7 +458,7 @@ function CarSheetBody({
         {linked && (
           <Fact icon={<Link2 className="size-[1.05rem]" />} label="紐づく予定">
             {linked.title}
-            <span className="block font-normal text-[0.8125rem] text-ink/60 tabular-nums">
+            <span className="block font-normal text-[0.8125rem] text-muted-foreground tabular-nums">
               <Phrases
                 text={`${linkedDay ? `${dayWord(linked.startAt, now)} ` : ''}${timeLabel(linked, ymdOf(linked.startAt))}・${relationText(car, linked)}`}
               />
@@ -478,7 +482,7 @@ function CarSheetBody({
 
       <DayStrip car={car} cars={cars} now={now} members={members} />
 
-      <p className="mt-3 text-center text-[0.8125rem] text-ink/55">
+      <p className="mt-3 text-center text-[0.8125rem] text-muted-foreground">
         予約の時間です。車の場所や、実際に使っているかはわかりません。
       </p>
       {onNavigate && (

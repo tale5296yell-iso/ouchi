@@ -3,7 +3,7 @@ import { useEffect, useId, useState } from 'react'
 import { api } from '@/lib/api'
 import { reminderOptions } from './reminder'
 
-const field = 'min-h-11 rounded-xl border border-ink/20 bg-white px-3'
+const field = 'min-h-11 rounded-xl border border-input bg-card px-3'
 
 /** 通知の時間を選ぶ（値は親が持つ） */
 export function ReminderSelect({

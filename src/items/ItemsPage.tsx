@@ -220,7 +220,7 @@ function ItemRows({
             >
               <span className="block truncate font-semibold">{item.name}</span>
               {(item.location || item.inList || item.needsCheck) && (
-                <span className="block truncate text-ink/60 text-xs">
+                <span className="block truncate text-muted-foreground text-xs">
                   {[
                     item.needsCheck ? '在庫を確かめてください' : null,
                     item.location,
@@ -277,7 +277,9 @@ function StockControl({
       return (
         <span
           className={`shrink-0 rounded-full px-3 py-1 font-semibold text-xs ${
-            item.low ? 'bg-[#f6e3d6] text-[#9a4a1c]' : 'bg-(--tab-selected) text-(--tab-strong)'
+            item.low
+              ? 'bg-caution text-caution-foreground'
+              : 'bg-(--tab-selected) text-(--tab-strong)'
           }`}
         >
           {stockText(item)}
@@ -295,8 +297,8 @@ function StockControl({
             onClick={() => level(l.id)}
             className={`min-h-11 flex-1 rounded-xl border px-2 font-semibold text-sm ${
               item.level === l.id
-                ? 'border-(--tab-strong) bg-(--tab-strong) text-white'
-                : 'border-ink/15 bg-white'
+                ? 'border-(--tab-strong) bg-(--tab-strong) text-on-strong'
+                : 'border-input bg-card'
             }`}
           >
             {l.label}
@@ -312,13 +314,13 @@ function StockControl({
         aria-label={`${item.name}を1つ減らす`}
         disabled={busy || item.quantity <= 0}
         onClick={() => count(-1)}
-        className="grid size-11 place-items-center rounded-full border border-ink/15 bg-white disabled:opacity-40"
+        className="grid size-11 place-items-center rounded-full border border-input bg-card disabled:opacity-40"
       >
         <Minus aria-hidden className="size-4" />
       </button>
       <span
         aria-live="polite"
-        className={`min-w-12 text-center font-semibold tabular-nums ${item.low ? 'text-[#9a4a1c]' : ''}`}
+        className={`min-w-12 text-center font-semibold tabular-nums ${item.low ? 'text-caution-foreground' : ''}`}
       >
         {stockText(item)}
       </span>
@@ -327,7 +329,7 @@ function StockControl({
         aria-label={`${item.name}を1つ増やす`}
         disabled={busy}
         onClick={() => count(1)}
-        className="grid size-11 place-items-center rounded-full border border-ink/15 bg-white disabled:opacity-40"
+        className="grid size-11 place-items-center rounded-full border border-input bg-card disabled:opacity-40"
       >
         <Plus aria-hidden className="size-4" />
       </button>
@@ -451,8 +453,8 @@ function ItemForm({
                 onClick={() => set('mode', m)}
                 className={`min-h-11 flex-1 rounded-xl border font-semibold ${
                   d.mode === m
-                    ? 'border-(--tab-strong) bg-(--tab-strong) text-white'
-                    : 'border-ink/15 bg-white'
+                    ? 'border-(--tab-strong) bg-(--tab-strong) text-on-strong'
+                    : 'border-input bg-card'
                 }`}
               >
                 {label}
@@ -495,7 +497,7 @@ function ItemForm({
                 onChange={(e) => set('reorderPoint', e.target.value)}
                 placeholder="なし"
               />
-              <span className="text-ink/60 text-xs">この数以下で買い物リストへ</span>
+              <span className="text-muted-foreground text-xs">この数以下で買い物リストへ</span>
             </label>
           </div>
         ) : (
@@ -508,8 +510,8 @@ function ItemForm({
                 onClick={() => set('level', l.id)}
                 className={`min-h-11 flex-1 rounded-xl border px-2 font-semibold text-sm ${
                   d.level === l.id
-                    ? 'border-(--tab-strong) bg-(--tab-strong) text-white'
-                    : 'border-ink/15 bg-white'
+                    ? 'border-(--tab-strong) bg-(--tab-strong) text-on-strong'
+                    : 'border-input bg-card'
                 }`}
               >
                 {l.label}
@@ -541,7 +543,7 @@ function ItemForm({
             placeholder="https://"
           />
         </label>
-        {message && <p className="text-[#9a2d1c] text-sm">{message}</p>}
+        {message && <p className="text-destructive text-sm">{message}</p>}
         <div className="flex gap-2">
           <Button type="submit" disabled={busy || !d.name.trim()}>
             保存
@@ -691,7 +693,7 @@ function ItemDetail({ id, onNavigate }: { id: string; onNavigate: Nav }) {
             </p>
           )}
           {item.needsCheck && (
-            <div className="flex flex-col gap-2 rounded-xl bg-[#f6e3d6] px-3 py-3 text-[#7a3a14] text-sm">
+            <div className="flex flex-col gap-2 rounded-xl bg-caution px-3 py-3 text-caution-foreground text-sm">
               <p>
                 買い物の取り消しの前に、だれかが在庫を変えていたので、在庫は戻していません。棚を見て、数を確かめてください。
               </p>
@@ -715,7 +717,7 @@ function ItemDetail({ id, onNavigate }: { id: string; onNavigate: Nav }) {
               </Button>
             </div>
           )}
-          {message && <p className="text-[#9a2d1c] text-sm">{message}</p>}
+          {message && <p className="text-destructive text-sm">{message}</p>}
         </div>
       </Card>
       <Section title="買った記録">
@@ -734,11 +736,11 @@ function ItemDetail({ id, onNavigate }: { id: string; onNavigate: Nav }) {
                         : undefined
                   }
                 >
-                  <span className={p.undoneAt ? 'text-ink/45 line-through' : ''}>
+                  <span className={p.undoneAt ? 'text-muted-foreground line-through' : ''}>
                     {purchaseDate(p.purchasedAt)}
                   </span>
                   {p.purchasedBy && (
-                    <span className="ml-2 text-ink/60 text-sm">{p.purchasedBy}</span>
+                    <span className="ml-2 text-muted-foreground text-sm">{p.purchasedBy}</span>
                   )}
                 </Row>
               </li>
@@ -756,7 +758,7 @@ function ItemDetail({ id, onNavigate }: { id: string; onNavigate: Nav }) {
             className="ui-row flex min-h-[3.375rem] items-center gap-3 py-3"
           >
             <span className="flex-1">通販のページ</span>
-            <ExternalLink aria-hidden className="size-4 text-ink/50" />
+            <ExternalLink aria-hidden className="size-4 text-muted-foreground" />
           </a>
         ) : (
           <Row aside="未設定">通販のページ</Row>
@@ -805,7 +807,7 @@ function ItemDetail({ id, onNavigate }: { id: string; onNavigate: Nav }) {
       <Card padded>
         <Photos parentType="item" parentId={item.id} />
       </Card>
-      <Button variant="plain" onClick={remove} className="text-[#9a2d1c]">
+      <Button variant="plain" onClick={remove} className="text-destructive">
         この日用品を消す
       </Button>
     </>

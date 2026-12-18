@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from 'react'
 
-const keys = { first: 'ouchi:home-first', size: 'ouchi:todo-size' }
+const keys = { first: 'ouchi:home-first', size: 'ouchi:todo-size', theme: 'ouchi:theme' }
 type Display = {
+  theme: 'light' | 'dark' | 'system'
   first: 'schedule' | 'todo' | 'dinner'
   size: 'normal' | 'small'
 }
-const defaults: Display = { first: 'schedule', size: 'normal' }
+const defaults: Display = { first: 'schedule', size: 'normal', theme: 'light' }
 type Field = keyof Display
 
 // このタブで開いたときに一度だけ読む。別タブの変更で、操作中の欄や戻る先を動かさない。
@@ -27,7 +28,9 @@ function getState() {
   if (!state) {
     const first = read('first')
     const size = read('size')
+    const theme = read('theme')
     state = {
+      theme: theme === 'dark' || theme === 'system' ? theme : defaults.theme,
       first: first === 'todo' || first === 'dinner' ? first : defaults.first,
       size: size === 'small' ? size : defaults.size,
       unsaved: failed.size > 0,
@@ -70,5 +73,6 @@ export function setDisplay<K extends Field>(field: K, value: Display[K]) {
 export function resetDisplay() {
   save('first')
   save('size')
+  save('theme')
   update(defaults)
 }

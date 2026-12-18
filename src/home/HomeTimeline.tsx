@@ -196,7 +196,10 @@ function Timeline({
                   {label(end)}
                 </span>
                 {interactive && (
-                  <ChevronRight aria-hidden className="timeline-arrow size-4 text-ink/50" />
+                  <ChevronRight
+                    aria-hidden
+                    className="timeline-arrow size-4 text-muted-foreground"
+                  />
                 )}
               </span>
               <span aria-hidden className="timeline-track">

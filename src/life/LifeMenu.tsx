@@ -53,13 +53,13 @@ export function LifeMenu({
       <button
         type="button"
         onClick={() => onNavigate('/prep')}
-        className="relative isolate flex min-h-36 w-full flex-col gap-2 overflow-hidden rounded-[1.3rem] bg-linear-125 from-[#e9e4f1] to-[#f1eef4] px-5 py-5 text-left shadow-[inset_0_1px_1px_#ffffff91,0_5px_10px_#514d2307]"
+        className="relative isolate flex min-h-36 w-full flex-col gap-2 overflow-hidden rounded-[1.3rem] ui-feature px-5 py-5 text-left"
       >
         <span className="flex items-center gap-1 font-bold font-heading text-[1.15rem] text-(--tab-strong)">
           明日の準備
           <ChevronRight aria-hidden className="size-4" />
         </span>
-        <span className="max-w-[60%] text-ink/70 text-sm">
+        <span className="max-w-[60%] text-muted-foreground text-sm">
           {left === null
             ? '起床の目安・傘・ゴミ・車と持ち物'
             : total === 0
@@ -69,10 +69,7 @@ export function LifeMenu({
                 : `持ち物はあと${left}つです`}
         </span>
         {total > 0 && (
-          <span
-            aria-hidden
-            className="mt-1 h-1.5 w-[58%] overflow-hidden rounded-full bg-[#dcd6e4]"
-          >
+          <span aria-hidden className="mt-1 h-1.5 w-[58%] overflow-hidden rounded-full bg-life/25">
             <span
               className="block h-full rounded-full bg-(--tab-strong)"
               style={{ width: `${((total - (left ?? 0)) / total) * 100}%` }}

@@ -2,7 +2,7 @@ import { Check, ChevronLeft, ChevronRight, Lock, Plus, Repeat } from 'lucide-rea
 import { useEffect, useState } from 'react'
 
 import { cameFromHome, useSearch } from '@/app/usePath'
-
+import { memberInk } from '@/family/colors'
 import { ApiError, api } from '@/lib/api'
 import type { Todo } from '@/todo/types'
 import { CarConflicts } from './CarConflicts'
@@ -128,7 +128,7 @@ function DaysView({
         <button
           type="button"
           onClick={onRetry}
-          className="min-h-11 self-start rounded-xl border border-ink/20 px-4 font-bold"
+          className="min-h-11 self-start rounded-xl border border-input px-4 font-bold"
         >
           もう一度
         </button>
@@ -145,7 +145,7 @@ function DaysView({
     .filter((d) => !compact || d.items.length > 0)
   if (list.length === 0) {
     return (
-      <p className="rounded-2xl bg-white p-4 text-ink/70 shadow-sm">この期間の予定はありません。</p>
+      <p className="rounded-2xl bg-card p-4 text-ink/70 shadow-sm">この期間の予定はありません。</p>
     )
   }
   return (
@@ -173,7 +173,7 @@ function DaysView({
             )}
           </div>
           {items.length === 0 ? (
-            <p className="px-1 text-ink/50 text-sm">予定なし</p>
+            <p className="px-1 text-muted-foreground text-sm">予定なし</p>
           ) : (
             <ul className="flex flex-col gap-2">
               {items.map((e) => (
@@ -392,7 +392,7 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
         <button
           type="button"
           onClick={() => setView({ kind: 'form', event: e, mode: 'occurrence' })}
-          className="min-h-12 rounded-xl bg-schedule-strong font-bold text-white"
+          className="min-h-12 rounded-xl bg-schedule-strong font-bold text-on-strong"
         >
           この回だけ（{dayLabel(ymdOf(e.startAt))}）
         </button>
@@ -421,7 +421,7 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
               setReload((n) => n + 1)
             }
           }}
-          className="min-h-12 rounded-xl border border-ink/20 font-bold"
+          className="min-h-12 rounded-xl border border-input font-bold"
         >
           この回以降
         </button>
@@ -437,7 +437,7 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
               setReload((n) => n + 1)
             }
           }}
-          className="min-h-12 rounded-xl border border-ink/20 font-bold"
+          className="min-h-12 rounded-xl border border-input font-bold"
         >
           すべての回
         </button>
@@ -484,7 +484,10 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
         </p>
       )}
       {missing && (
-        <div role="alert" className="flex items-start gap-3 rounded-2xl bg-[#fbeee6] p-3.5 text-sm">
+        <div
+          role="alert"
+          className="flex items-start gap-3 rounded-2xl bg-destructive-soft p-3.5 text-sm"
+        >
           <p className="flex-1">
             予定が見つかりませんでした。取り消されたか、見られない予定です。この日の予定を出しています。
           </p>
@@ -500,7 +503,7 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
       {data.status === 'ok' && data.savedAt === undefined && (
         <CarConflicts key={reload} onChanged={() => setReload((n) => n + 1)} />
       )}
-      <fieldset className="grid grid-cols-3 gap-1 rounded-[0.9rem] bg-[#e8ecef] p-1">
+      <fieldset className="grid grid-cols-3 gap-1 rounded-[0.9rem] bg-(--tab-selected) p-1">
         <legend className="sr-only">表示の形</legend>
         {(['month', 'week', 'list'] as const).map((m) => (
           <button
@@ -510,8 +513,8 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
             onClick={() => setMode(m)}
             className={`min-h-10 rounded-[0.7rem] text-sm transition ${
               mode === m
-                ? 'bg-white font-bold text-schedule-strong shadow-[0_1px_3px_#1d39321a]'
-                : 'text-ink/65'
+                ? 'bg-card font-bold text-schedule-strong inset-ring inset-ring-current'
+                : 'text-muted-foreground'
             }`}
           >
             {MODE_LABELS[m]}
@@ -564,7 +567,7 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
       {mode === 'month' && (
         <>
           <section aria-label="月の予定" className="ui-card p-2">
-            <div className="grid grid-cols-7 text-center text-ink/60 text-sm">
+            <div className="grid grid-cols-7 text-center text-muted-foreground text-sm">
               {WEEKDAYS.map((w) => (
                 <div key={w} className="py-1">
                   {w}
@@ -589,7 +592,7 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
                     onClick={() => setSelected(day)}
                     className={`flex min-h-12 flex-col items-center justify-start gap-0.5 rounded-xl py-1 ${
                       isSelected
-                        ? 'bg-schedule-strong font-bold text-white'
+                        ? 'bg-schedule-strong font-bold text-on-strong'
                         : isToday
                           ? 'font-bold text-schedule-strong'
                           : ''
@@ -602,7 +605,7 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
                           key={`${e.id}:${e.startAt}`}
                           className="size-1.5 rounded-full"
                           style={{
-                            backgroundColor: isSelected ? 'white' : dotColor(e, members),
+                            backgroundColor: isSelected ? 'currentColor' : dotColor(e, members),
                           }}
                         />
                       ))}
@@ -627,14 +630,14 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
                 <button
                   type="button"
                   onClick={() => setReload((n) => n + 1)}
-                  className="min-h-11 self-start rounded-xl border border-ink/20 px-4 font-bold"
+                  className="min-h-11 self-start rounded-xl border border-input px-4 font-bold"
                 >
                   もう一度
                 </button>
               </div>
             )}
             {data.status === 'ok' && dayEvents.length === 0 && (
-              <p className="rounded-2xl bg-white p-4 text-ink/70 shadow-sm">
+              <p className="rounded-2xl bg-card p-4 text-ink/70 shadow-sm">
                 この日の予定はありません。
               </p>
             )}
@@ -660,20 +663,22 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
                     <span
                       aria-hidden
                       className={`grid size-6 shrink-0 place-items-center rounded-full border-2 ${
-                        t.done ? 'border-todo-strong bg-todo-strong text-white' : 'border-ink/30'
+                        t.done ? 'border-todo-strong bg-todo-strong text-on-strong' : 'border-input'
                       }`}
                     >
                       {t.done && <Check className="size-4" strokeWidth={3} />}
                     </span>
                     <span className="min-w-0">
                       <span
-                        className={`line-clamp-2 break-words ${t.done ? 'text-ink/50 line-through' : ''}`}
+                        className={`line-clamp-2 break-words ${t.done ? 'text-muted-foreground line-through' : ''}`}
                       >
                         {t.title}
                       </span>
                       <span className="sr-only">{t.done ? '（完了）' : '（未完了）'}</span>
                       {t.eventTitle && dayEventIds.has(t.eventId ?? '') && (
-                        <span className="block text-ink/60 text-xs">予定：{t.eventTitle}</span>
+                        <span className="block text-muted-foreground text-xs">
+                          予定：{t.eventTitle}
+                        </span>
                       )}
                     </span>
                   </li>
@@ -688,7 +693,7 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
                 車の予約
               </h2>
               {dayCars.length === 0 ? (
-                <p className="rounded-2xl bg-white p-4 text-ink/70 shadow-sm">
+                <p className="rounded-2xl bg-card p-4 text-ink/70 shadow-sm">
                   この日は車の予約はありません。
                 </p>
               ) : (
@@ -723,8 +728,8 @@ function MemberMark({ m }: { m: Member }) {
   return (
     <span
       title={m.displayName}
-      className="grid size-7 shrink-0 place-items-center rounded-full font-bold text-sm text-white"
-      style={{ backgroundColor: m.color }}
+      className="grid size-7 shrink-0 place-items-center rounded-full font-bold text-sm"
+      style={{ backgroundColor: m.color, color: memberInk(m.color) }}
     >
       <span aria-hidden>{m.shortLabel}</span>
       <span className="sr-only">{m.displayName}</span>
@@ -766,7 +771,7 @@ function EventRow({
       type="button"
       onClick={onOpen}
       disabled={!onOpen}
-      className="flex w-full items-start gap-3 rounded-2xl bg-white p-4 text-left shadow-sm"
+      className="flex w-full items-start gap-3 rounded-2xl bg-card p-4 text-left shadow-sm"
       style={{ borderLeft: `4px solid ${owner?.color ?? BUSY_COLOR}` }}
     >
       <div className="min-w-0 flex-1">
@@ -777,13 +782,13 @@ function EventRow({
           {e.location ? ` ・ ${e.location}` : ''}
         </p>
         {e.rrule && (
-          <p className="mt-1 flex items-center gap-1 text-ink/60 text-xs">
+          <p className="mt-1 flex items-center gap-1 text-muted-foreground text-xs">
             <Repeat aria-hidden className="size-3" />
             {describeRule(e.rrule, ymdOf(e.startAt))}
           </p>
         )}
         {e.mine && e.visibility !== 'full' && (
-          <p className="mt-1 inline-flex items-center gap-1 text-ink/60 text-xs">
+          <p className="mt-1 inline-flex items-center gap-1 text-muted-foreground text-xs">
             <Lock aria-hidden className="size-3" />
             {e.visibility === 'private' ? '自分だけ' : '家族には時間だけ'}
           </p>

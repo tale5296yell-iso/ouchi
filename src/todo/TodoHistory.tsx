@@ -48,7 +48,7 @@ export function TodoHistory({ members, onBack }: { members: Member[]; onBack: ()
         <span className="font-bold">件名で探す</span>
         <input
           type="search"
-          className="min-h-11 rounded-xl border border-ink/20 bg-white px-3"
+          className="min-h-11 rounded-xl border border-input bg-card px-3"
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
@@ -58,7 +58,7 @@ export function TodoHistory({ members, onBack }: { members: Member[]; onBack: ()
           <span className="text-sm">この日から</span>
           <input
             type="date"
-            className="min-h-11 rounded-xl border border-ink/20 bg-white px-3"
+            className="min-h-11 rounded-xl border border-input bg-card px-3"
             value={from}
             onChange={(e) => setFrom(e.target.value)}
           />
@@ -67,7 +67,7 @@ export function TodoHistory({ members, onBack }: { members: Member[]; onBack: ()
           <span className="text-sm">この日まで</span>
           <input
             type="date"
-            className="min-h-11 rounded-xl border border-ink/20 bg-white px-3"
+            className="min-h-11 rounded-xl border border-input bg-card px-3"
             value={to}
             onChange={(e) => setTo(e.target.value)}
           />
@@ -75,7 +75,7 @@ export function TodoHistory({ members, onBack }: { members: Member[]; onBack: ()
       </div>
       {error && <p role="alert">履歴を読み込めませんでした。{error}</p>}
       {rows && rows.length === 0 && (
-        <p className="rounded-2xl bg-white p-4 text-ink/70 shadow-sm">見つかりませんでした。</p>
+        <p className="rounded-2xl bg-card p-4 text-ink/70 shadow-sm">見つかりませんでした。</p>
       )}
       {rows && rows.length > 0 && (
         <ul className="flex flex-col gap-2">
@@ -92,7 +92,7 @@ export function TodoHistory({ members, onBack }: { members: Member[]; onBack: ()
       <button
         type="button"
         onClick={onBack}
-        className="min-h-11 rounded-xl border border-ink/20 font-bold"
+        className="min-h-11 rounded-xl border border-input font-bold"
       >
         もどる
       </button>

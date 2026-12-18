@@ -1,5 +1,7 @@
+import { TriangleAlert } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
 
+import { memberInk } from '@/family/colors'
 import { ApiError, api } from '@/lib/api'
 import { ReminderSelect } from '@/notify/ReminderPicker'
 import {
@@ -460,9 +462,11 @@ export function EventForm({
                     <label
                       key={m.id}
                       className={`flex min-h-11 items-center gap-2 rounded-full border px-3 ${
-                        on ? 'border-transparent text-white' : 'border-ink/20'
+                        on ? 'border-current' : 'border-input'
                       }`}
-                      style={on ? { backgroundColor: m.color } : undefined}
+                      style={
+                        on ? { backgroundColor: m.color, color: memberInk(m.color) } : undefined
+                      }
                     >
                       <input
                         type="checkbox"
@@ -551,7 +555,7 @@ export function EventForm({
               </p>
               <button
                 type="button"
-                className="min-h-11 self-start rounded-xl border border-ink/20 bg-white px-4 font-bold"
+                className="min-h-11 self-start rounded-xl border border-input bg-card px-4 font-bold"
                 onClick={() => {
                   const latest = status.latest as DetailedEvent
                   // この回以降のときは、最新の内容でも選んだ回の日時に合わせる（系列の初日に戻さない）
@@ -578,8 +582,11 @@ export function EventForm({
 
       {status.kind === 'car' && (
         <div role="alert" className="flex flex-col gap-3">
-          <div className="rounded-[1.1rem] bg-[#fff0d9] px-4 py-3.5 text-[#7c4918]">
-            <p className="font-bold font-heading">車の予約が重なっています</p>
+          <div className="rounded-[1.1rem] bg-caution px-4 py-3.5 text-caution-foreground">
+            <p className="font-bold font-heading">
+              <TriangleAlert aria-hidden className="mr-1 inline size-4 align-text-bottom" />
+              車の予約が重なっています
+            </p>
             {overlapText(status.conflicts, carOf(draft)) && (
               <p className="text-sm">{overlapText(status.conflicts, carOf(draft))}</p>
             )}
@@ -594,7 +601,7 @@ export function EventForm({
           </p>
           <button
             type="button"
-            className="min-h-12 rounded-[0.9375rem] bg-schedule-strong font-bold text-white shadow-sm"
+            className="min-h-12 rounded-[0.9375rem] bg-schedule-strong font-bold text-on-strong shadow-sm"
             onClick={() => {
               setStatus({ kind: 'idle' })
               document.getElementById('car-start')?.focus()
@@ -619,14 +626,14 @@ export function EventForm({
       <button
         type="submit"
         disabled={status.kind === 'saving' || status.kind === 'conflict' || status.kind === 'split'}
-        className="min-h-12 rounded-xl bg-schedule-strong font-bold text-white disabled:opacity-50"
+        className="min-h-12 rounded-xl bg-schedule-strong font-bold text-on-strong disabled:opacity-50"
       >
         {status.kind === 'saving' ? '保存しています…' : '保存する'}
       </button>
       <button
         type="button"
         onClick={onCancel}
-        className="min-h-11 rounded-xl border border-ink/20 font-bold"
+        className="min-h-11 rounded-xl border border-input font-bold"
       >
         やめる
       </button>
@@ -640,7 +647,7 @@ export function EventForm({
           </p>
           <button
             type="button"
-            className="min-h-11 self-start rounded-xl border border-ink/20 bg-white px-4 font-bold"
+            className="min-h-11 self-start rounded-xl border border-input bg-card px-4 font-bold"
             onClick={() => void save(draft, true)}
           >
             消して保存する
@@ -664,14 +671,14 @@ export function EventForm({
                 type="button"
                 onClick={() => void remove()}
                 disabled={status.kind === 'saving'}
-                className="min-h-11 rounded-xl bg-todo-strong px-4 font-bold text-white"
+                className="min-h-11 rounded-xl bg-todo-strong px-4 font-bold text-on-strong"
               >
                 消す
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmDelete(false)}
-                className="min-h-11 rounded-xl border border-ink/20 px-4"
+                className="min-h-11 rounded-xl border border-input px-4"
               >
                 消さない
               </button>
@@ -861,9 +868,9 @@ function CarTimeline({
             <b className="mr-3">{r.who}</b>
             {hhmm(r.at.startAt)} – {hhmm(r.at.endAt)}
           </span>
-          <span aria-hidden className="relative h-3.5 rounded-md bg-[#edece7]">
+          <span aria-hidden className="relative h-3.5 rounded-md bg-muted">
             <span
-              className={`absolute inset-y-0 rounded-md ${r.mine ? 'bg-[#d9a05b]' : 'bg-[#80b39a]'}`}
+              className={`absolute inset-y-0 rounded-md ${r.mine ? 'bg-kondate-strong' : 'bg-home-strong'}`}
               style={{
                 left: `${((r.at.startAt - from) / span) * 100}%`,
                 width: `${((r.at.endAt - r.at.startAt) / span) * 100}%`,

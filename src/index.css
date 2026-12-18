@@ -1,9 +1,14 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "@fontsource/zen-maru-gothic/700.css";
+@import "./dark.css";
+
+/* 端末を優先するかどうかは表示設定に任せる。こんだての dark: も同じ条件。 */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /* 配色は docs/design/README.md の「配色の決定事項｜Ver.3.1」 */
 @theme {
+  --color-on-strong: #fff;
   --color-paper: #fcfaf5;
   --color-ink: #1d3932;
   --color-home: #216b54;
@@ -96,24 +101,24 @@ h3 {
 
 /*
  * こんだての画面（src/kondate/。旧 kondate-ui の shadcn/ui の部品）の色。おうちの配色に寄せて、主の色はこんだてのタブの色。
- * ダイアログ・シート・トーストは body の直下に出るので、:root に置く。おうちの画面はこの名前の色を使っていない。
+ * カードや入力などの色を他のタブと共用する。ダイアログ・シート・トーストは body の直下に出るので、:root に置く。
  * 角丸と本文の大きさはおうちのまま（こんだての値に変えると、おうちの画面が変わるため）。
  */
 :root {
-  --background: #fcfaf5;
-  --foreground: #1d3932;
+  --background: var(--color-paper);
+  --foreground: var(--color-ink);
   --card: #ffffff;
-  --card-foreground: #1d3932;
+  --card-foreground: var(--color-ink);
   --popover: #ffffff;
-  --popover-foreground: #1d3932;
+  --popover-foreground: var(--color-ink);
   --primary: #885510;
   --primary-foreground: #ffffff;
   --secondary: #f6efe3;
-  --secondary-foreground: #1d3932;
+  --secondary-foreground: var(--color-ink);
   --muted: #f6efe3;
-  --muted-foreground: #5d6460;
+  --muted-foreground: #516259;
   --accent: #f8efe1;
-  --accent-foreground: #1d3932;
+  --accent-foreground: var(--color-ink);
   --success: #4e6b46;
   --success-foreground: #ffffff;
   --success-soft: #e6efe2;
@@ -122,8 +127,10 @@ h3 {
   --destructive-soft: #fbe9e7;
   --caution: #f8ebcf;
   --caution-foreground: #6b4a00;
+  --outline-card: #eae6dc;
+  --divider: #eeeae2;
   --border: #e8dfd2;
-  --input: #8c8174;
+  --input: #717e75;
   --ring: #885510;
 }
 
@@ -181,10 +188,10 @@ body {
   background: linear-gradient(155deg, #f7f3e9 0, #fdfbf6 27%, #faf8f2 92%) fixed;
 }
 
-/* 白いカード：細い枠と、やわらかい2重の影、角丸 18px */
+/* カード：細い枠と、やわらかい2重の影、角丸 18px */
 .ui-card {
-  background: #fff;
-  border: 1px solid #eae6dc;
+  background: var(--card);
+  border: 1px solid var(--outline-card);
   border-radius: 1.125rem;
   box-shadow:
     0 3px 5px #59431d04,
@@ -196,9 +203,9 @@ body {
   margin-inline: 1rem;
   width: calc(100% - 2rem);
 }
-.ui-card > .ui-row + .ui-row,
-.ui-card > li + li > .ui-row {
-  border-top: 1px solid #eeeae2;
+.ui-card > li + li > .ui-row,
+.ui-card > .ui-row + .ui-row {
+  border-top: 1px solid var(--divider);
 }
 
 /* 丸いチェック（見本のやること・持ち物）。押せる所は 44px の行で確保する */
@@ -208,17 +215,17 @@ body {
   width: 1.375rem;
   height: 1.375rem;
   border-radius: 9999px;
-  border: 1.5px solid #85988c;
+  border: 1.5px solid var(--input);
   display: inline-grid;
   place-content: center;
-  background: #fff;
+  background: var(--card);
   cursor: pointer;
 }
 .ui-check::after {
   content: "";
   width: 0.4rem;
   height: 0.7rem;
-  border: solid #fff;
+  border: solid var(--color-on-strong);
   border-width: 0 2.2px 2.2px 0;
   transform: translateY(-1px) rotate(45deg);
   opacity: 0;
@@ -255,22 +262,26 @@ html[data-text-size="17"] .ui-art {
   }
 }
 
-/* 入力欄（予定・Todo のフォームなど）。生成りに近い白、細い枠、押すとタブの色の縁 */
+/* 入力欄（予定・Todo のフォームなど）。押すとタブの色の縁 */
 .ui-field {
   min-height: 2.75rem;
   width: 100%;
   border-radius: 0.8rem;
-  border: 1px solid #e2ddd2;
-  background: #fdfcf9;
+  border: 1px solid var(--input);
+  background: var(--card);
   padding-inline: 0.75rem;
 }
 .ui-field:focus-visible {
   outline: 2px solid var(--tab-strong);
   outline-offset: 1px;
-  background: #fff;
 }
 textarea.ui-field {
   padding-block: 0.5rem;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted-foreground);
 }
 
 /* 端末の標準のチェック・丸の選択も、タブの色にそろえる */
@@ -285,11 +296,22 @@ input[type="radio"] {
   :is(.rounded-xl, .rounded-2xl, .rounded-lg).bg-card.border:not([class*="border-destructive"]):not(
     [class*="border-caution"]
   ):not([class*="border-primary"]):not([class*="border-success"]) {
-  border-color: #eae6dc;
+  border-color: var(--outline-card);
   border-radius: 1.125rem;
   box-shadow:
     0 3px 5px #59431d04,
     0 7px 18px #59431d06;
+}
+
+/* 各タブ先頭の案内。タブの色を淡く重ねる。 */
+.ui-feature {
+  background: linear-gradient(125deg, var(--tab-header), var(--tab-selected));
+  box-shadow:
+    inset 0 1px 1px #ffffff30,
+    0 5px 10px #514d2307;
+}
+.ui-todo-add {
+  background: linear-gradient(135deg, #a3492f, #8a3f2a);
 }
 
 /* ホームの上部（U2-1）：丘・すりガラスの補足カード・大きな数字 */
@@ -425,7 +447,7 @@ input[type="radio"] {
   box-shadow: 0 2px 6px -2px #1b624f88;
 }
 .sheet-car-other {
-  background: repeating-linear-gradient(-45deg, #c9d6cd, #c9d6cd 4px, #d8e2da 4px, #d8e2da 8px);
+  background: repeating-linear-gradient(-45deg, #65776d 0 4px, #73867a 4px 8px);
 }
 /* 予約中・予定の最中の小さな点 */
 .sheet-pulse {
