@@ -3,7 +3,9 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { route } from '@/test/route'
-import { startOfDay } from './date'
+import { loadMonth } from './cache'
+import { calendarResponse } from './calendarFixture'
+import { DAY, monthGrid, startOfDay } from './date'
 import { SchedulePage } from './SchedulePage'
 
 /* 予定のタブ：月間の表示と選んだ日の一覧（src/schedule/SchedulePage.tsx） */
@@ -33,9 +35,8 @@ const full = (over: Record<string, unknown> = {}) => ({
 
 function serve(events: unknown[] | (() => Response)) {
   return route({
-    'GET /api/events': () => (typeof events === 'function' ? events() : Response.json({ events })),
+    'GET /api/events': () => (typeof events === 'function' ? events() : calendarResponse(events)),
     'GET /api/family': () => Response.json({ members: MEMBERS }),
-    'GET /api/car': () => Response.json({ reservations: [] }),
   })
 }
 
@@ -55,7 +56,7 @@ describe('予定のタブ', () => {
       'true',
     )
     expect(calls.find((c) => c.key.startsWith('GET /api/events'))?.key).toBe(
-      `GET /api/events?from=${startOfDay({ y: 2026, m: 12, d: 1 })}&to=${startOfDay({ y: 2027, m: 1, d: 1 })}`,
+      `GET /api/events?from=${startOfDay({ y: 2026, m: 12, d: 1 })}&to=${startOfDay({ y: 2027, m: 1, d: 1 })}&calendar=1`,
     )
   })
 
@@ -136,7 +137,7 @@ describe('予定のタブ', () => {
     serve(() =>
       fail
         ? Response.json({ error: { message: 'サーバーでエラーが起きました' } }, { status: 500 })
-        : Response.json({ events: [] }),
+        : calendarResponse([]),
     )
     render(<SchedulePage userId="u1" today={TODAY} />)
     expect(await screen.findByRole('alert')).toHaveTextContent('予定を読み込めませんでした')
@@ -160,9 +161,9 @@ describe('週・リストの表示（3-5）', () => {
     expect(screen.getByRole('region', { name: '12月13日（日）' })).toHaveTextContent('予定なし')
     expect(screen.getByRole('region', { name: '12月19日（土）' })).toHaveTextContent('スイミング')
     const from = startOfDay({ y: 2026, m: 12, d: 13 })
-    expect(calls.some((c) => c.key === `GET /api/events?from=${from}&to=${from + 7 * 86400}`)).toBe(
-      true,
-    )
+    expect(
+      calls.some((c) => c.key === `GET /api/events?from=${from}&to=${from + 7 * 86400}&calendar=1`),
+    ).toBe(true)
     // 次の週へ（月をまたぐ）
     await user.click(screen.getByRole('button', { name: '次の週' }))
     expect(await screen.findByRole('heading', { name: '12月20日〜26日' })).toBeInTheDocument()
@@ -204,7 +205,49 @@ describe('週・リストの表示（3-5）', () => {
 })
 
 describe('予定と車のタイムライン', () => {
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  })
+
+  it.each([
+    { mode: '月', ...monthGrid(TODAY.y, TODAY.m) },
+    { mode: '週', from: S - 6 * DAY, to: S + DAY },
+    { mode: 'リスト', from: S, to: S + 30 * DAY },
+  ])(
+    '$mode：家族が内容まで共有した予定と車を1枚にまとめ、車の時刻から詳細を開ける',
+    async ({ mode, from, to }) => {
+      const user = userEvent.setup()
+      const car = {
+        id: 'c1',
+        mine: false,
+        reservedBy: 'm2',
+        label: '車の予約あり',
+        startAt: S + 13.5 * 3600,
+        endAt: S + 15.5 * 3600,
+      }
+      const calls = serve(() => calendarResponse([full()], [car], [{ eventIndex: 0, carIndex: 0 }]))
+      render(<SchedulePage userId="u1" today={TODAY} />)
+      await screen.findByText('スイミング')
+      if (mode !== '月') await user.click(screen.getByRole('button', { name: mode }))
+      const day = await screen.findByRole('region', { name: '12月19日（土）' })
+      const row = await within(day).findByRole('listitem')
+      expect(row).toHaveTextContent('スイミング')
+      expect(row).toHaveTextContent('13:30 – 15:30')
+      expect(calls.some((c) => /^GET \/api\/car(?:\?|$)/.test(c.key))).toBe(false)
+      await user.click(within(row).getByText('13:30'))
+      expect(await screen.findByRole('heading', { name: 'スイミング' })).toBeVisible()
+      expect(screen.getByText('13:30 – 15:30（予約者 はな）')).toBeVisible()
+      expect(screen.queryByLabelText('件名')).not.toBeInTheDocument()
+
+      // 応答の組や他人の詳細が、月・週・リストのどの控えにも残らない。
+      const saved = loadMonth('u1', from, to)
+      expect(saved?.events[0]).toMatchObject({ visibility: 'busy', startAt: S + 14 * 3600 })
+      expect(JSON.stringify(localStorage)).not.toMatch(
+        /pairs|eventIndex|carIndex|スイミング|プール/,
+      )
+    },
+  )
 
   it('月・週・リストで終日、車、予定の順。日を選び直すとその日の明細が先頭になる', async () => {
     const user = userEvent.setup()
@@ -218,15 +261,11 @@ describe('予定と車のタイムライン', () => {
     }
     route({
       'GET /api/events': () =>
-        Response.json({
-          events: [
-            full(),
-            full({ id: 'a', allDay: true, title: '記念日', startAt: S, endAt: S + 86400 }),
-          ],
-        }),
+        calendarResponse(
+          [full(), full({ id: 'a', allDay: true, title: '記念日', startAt: S, endAt: S + 86400 })],
+          [car, { ...car, id: 'c2', startAt: S - 3600, endAt: S }],
+        ),
       'GET /api/family': () => Response.json({ members: MEMBERS }),
-      'GET /api/car': () =>
-        Response.json({ reservations: [car, { ...car, id: 'c2', startAt: S - 3600, endAt: S }] }),
     })
     render(<SchedulePage userId="u1" today={TODAY} />)
     for (const mode of ['月', '週', 'リスト']) {
@@ -256,5 +295,60 @@ describe('予定と車のタイムライン', () => {
       other.compareDocumentPosition(screen.getByText('今週のほかの日')) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
+  })
+})
+
+describe('車の対応の再確認', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  })
+
+  it('ほかの家族でログインし直した場合、一覧を採用せず本人情報を確かめ直す', async () => {
+    const mismatch = vi.fn()
+    serve([full()])
+    render(
+      <SchedulePage
+        userId="u1"
+        memberId="m1"
+        familyId="other"
+        today={TODAY}
+        onMismatch={mismatch}
+      />,
+    )
+    expect(await screen.findByRole('alert')).toHaveTextContent('ログイン状態')
+    expect(mismatch).toHaveBeenCalledOnce()
+    expect(screen.queryByText('スイミング')).toBeNull()
+    const { from, to } = monthGrid(TODAY.y, TODAY.m)
+    expect(loadMonth('u1', from, to)).toBeNull()
+  })
+
+  it('詳細を開いたまま共有が縮小されたら、復帰時に予定も対応も隠す', async () => {
+    const user = userEvent.setup()
+    const car = {
+      id: 'c1',
+      mine: false,
+      label: '車の予約あり',
+      reservedBy: 'm2',
+      startAt: S + 13.5 * 3600,
+      endAt: S + 15.5 * 3600,
+    }
+    let shared = true
+    serve(() =>
+      shared
+        ? calendarResponse([full()], [car], [{ eventIndex: 0, carIndex: 0 }])
+        : calendarResponse([], [car]),
+    )
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(await screen.findByRole('button', { name: /スイミング/ }))
+    expect(await screen.findByText(/予約者 はな/)).toBeVisible()
+    shared = false
+    fireEvent(document, new Event('visibilitychange'))
+    expect(await screen.findByRole('status')).toHaveTextContent('詳細を確認できません')
+    expect(screen.queryByText('スイミング')).toBeNull()
+    expect(screen.queryByText(/予約者 はな/)).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'もどる' }))
+    expect(screen.getByRole('heading', { name: '車の予約' })).toBeVisible()
+    expect(screen.queryByText('スイミング')).toBeNull()
   })
 })

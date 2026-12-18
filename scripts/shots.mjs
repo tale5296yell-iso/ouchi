@@ -51,6 +51,7 @@ const TYPES = {
   '.css': 'text/css',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.webp': 'image/webp',
   '.woff2': 'font/woff2',
   '.woff': 'font/woff',
   '.json': 'application/json',
@@ -490,7 +491,18 @@ await context.route('**/api/**', (route) => {
   const to = Number(url.searchParams.get('to'))
   if (body && from && to && (url.pathname === '/api/events' || url.pathname === '/api/car')) {
     const key = url.pathname === '/api/events' ? 'events' : 'reservations'
-    body = { [key]: body[key].filter((x) => x.startAt < to && x.endAt > from) }
+    const inRange = (x) => x.startAt < to && x.endAt > from
+    body = { [key]: body[key].filter(inRange) }
+    if (key === 'events' && url.searchParams.get('calendar') === '1') {
+      const home = API['/api/home/schedule']
+      body.viewer = home.viewer
+      body.reservations = homeCars.filter(inRange)
+      body.pairs = home.pairs.flatMap((pair) => {
+        const eventIndex = body.events.indexOf(homeEvents[pair.eventIndex])
+        const carIndex = body.reservations.indexOf(homeCars[pair.carIndex])
+        return eventIndex >= 0 && carIndex >= 0 ? [{ eventIndex, carIndex }] : []
+      })
+    }
   }
   return body
     ? route.fulfill({ status: 200, json: body })

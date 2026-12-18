@@ -59,10 +59,8 @@ type Schedule = {
   pairs: { eventIndex: number; carIndex: number }[]
 }
 
-// test/d1 の batch は書き込み専用。読み取りの1回だけ同じ SQLite で全行を返す。
-const readAll = (stmts: D1PreparedStatement[]) => Promise.all(stmts.map((s) => s.all()))
 async function schedule(env: TestEnv, cookie: string, query = '') {
-  const batch = vi.spyOn(env.DB, 'batch').mockImplementationOnce(readAll)
+  const batch = vi.spyOn(env.DB, 'batch')
   const res = await api(env, cookie, path + query)
   expect(res.status).toBe(200)
   expect(res.headers.get('cache-control')).toBe('no-store')
@@ -104,9 +102,10 @@ describe('ホームの予定と車の対応', () => {
   it('認証から予定の読み取りまでに役割が変わっていたら何も見せない', async () => {
     const { env, db, admin, adult } = await family()
     await create(env, admin)
+    const batch = env.DB.batch.bind(env.DB)
     vi.spyOn(env.DB, 'batch').mockImplementationOnce((stmts) => {
       db.exec("UPDATE members SET role='child' WHERE role='adult'")
-      return readAll(stmts)
+      return batch(stmts)
     })
     const res = await api(env, adult, path)
     expect(res.status).toBe(403)
@@ -271,5 +270,139 @@ describe('ホームの予定と車の対応', () => {
       cars: [cross],
       pairs: [{ eventIndex: 0, carIndex: 0 }],
     })
+  })
+})
+
+describe('予定タブの確定予約との対応', () => {
+  const range = `?from=${midnight}&to=${midnight + day * 2}`
+  const url = `/events${range}&calendar=1`
+  async function calendar(env: TestEnv, cookie: string) {
+    const res = await api(env, cookie, url)
+    expect(res.status).toBe(200)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    return (await res.json()) as Omit<Schedule, 'cars'> & { reservations: Schedule['cars'] }
+  }
+
+  it('従来の両一覧と同じ表示項目に、閲覧者と同じ応答内の対応だけを添える', async () => {
+    const { env, admin, adult, db } = await family()
+    await create(env, admin)
+    for (const cookie of [admin, adult]) {
+      const { viewer } = await schedule(env, cookie)
+      const batch = vi.spyOn(env.DB, 'batch')
+      const result = await calendar(env, cookie)
+      expect(batch).toHaveBeenCalledTimes(1)
+      expect(batch.mock.calls[0][0]).toHaveLength(5)
+      batch.mockRestore()
+      expect(result.viewer).toEqual(viewer)
+      expect(result.pairs).toEqual([{ eventIndex: 0, carIndex: 0 }])
+      expect(await (await api(env, cookie, `/events${range}`)).json()).toEqual({
+        events: result.events,
+      })
+      expect(await (await api(env, cookie, `/car${range}`)).json()).toEqual({
+        reservations: result.reservations,
+      })
+    }
+    db.exec("UPDATE members SET role='child' WHERE role='adult'")
+    expect((await calendar(env, adult)).pairs).toEqual([])
+  })
+
+  it('他人の時間帯のみ・非公開は独立予約と同じ。本人の対応は残る', async () => {
+    const { env, admin, adult, db } = await family()
+    const id = await create(env, admin)
+    for (const visibility of ['busy', 'private']) {
+      db.prepare('UPDATE events SET visibility=?').run(visibility)
+      const shared = await calendar(env, adult)
+      expect(shared.pairs).toEqual([])
+      expect(shared.events).toHaveLength(visibility === 'private' ? 0 : 1)
+      expect(JSON.stringify(shared)).not.toMatch(
+        /習い事|eventId|version|occurrenceKey|rrule|carRule|carOff/,
+      )
+      expect((await calendar(env, admin)).pairs).toHaveLength(1)
+      db.exec('UPDATE car_reservations SET event_id=NULL, occurrence_key=NULL')
+      expect(await calendar(env, adult)).toEqual(shared)
+      db.prepare('UPDATE car_reservations SET event_id=?, occurrence_key=0').run(id)
+    }
+  })
+
+  it('移動した回は元のキーで照合し、7日を超える実予約も拾う。車なし・競合中の枠は結び付けない', async () => {
+    const { env, admin, adult, db } = await family()
+    const id = await create(env, admin, { rrule: daily })
+    const key = start + 2 * day
+    await changeOccurrence(env, admin, id, key, {
+      title: '変更した回',
+      startAt: start - 9 * day,
+      endAt: midnight + hour,
+    })
+    db.prepare('INSERT INTO car_exceptions VALUES (?, ?, 0)').run(id, start)
+    db.prepare("UPDATE car_reservations SET status='conflict' WHERE occurrence_key=?").run(
+      start + day,
+    )
+    const result = await calendar(env, adult)
+    expect(result.events).toMatchObject([
+      { title: '変更した回' },
+      { title: '習い事' },
+      { title: '習い事' },
+    ])
+    expect(result.reservations).toMatchObject([{ startAt: car.startAt - 9 * day }, car])
+    expect(result.pairs).toEqual([{ eventIndex: 0, carIndex: 0 }])
+    expect(JSON.stringify(result)).not.toMatch(/eventId|version|occurrenceKey|rrule|carRule|carOff/)
+    const mine = await calendar(env, admin)
+    expect(mine.events[1]).toMatchObject({
+      carOff: true,
+      occurrenceKey: start,
+      carRule: { beforeMin: 30, afterMin: 30 },
+    })
+    expect(await (await api(env, admin, `/events${range}`)).json()).toEqual({ events: mine.events })
+    db.prepare('INSERT INTO car_exceptions VALUES (?, ?, 0)').run(id, key)
+    expect((await calendar(env, admin)).events[0]).toMatchObject({
+      carOff: true,
+      occurrenceKey: key,
+    })
+    expect((await calendar(env, adult)).pairs).toEqual([])
+  })
+
+  it('回の移動・取消と無関係な予約が同じ期間にあっても、整列後の正しい番号だけを返す', async () => {
+    const { env, admin, adult } = await family()
+    const id = await create(env, admin, { rrule: daily })
+    await changeOccurrence(env, admin, id, start, { cancelled: true })
+    const moved = start + 4 * hour
+    await changeOccurrence(env, admin, id, start + 2 * day, {
+      version: 2,
+      title: '追加の教室',
+      startAt: moved,
+    })
+    await create(env, admin, {
+      title: '同時刻の別件',
+      startAt: moved,
+      endAt: moved + hour,
+      car: null,
+    })
+    expect((await api(env, admin, '/car', 'POST', car)).status).toBe(201)
+    const { events, reservations, pairs } = await calendar(env, adult)
+    expect(events).toHaveLength(3)
+    expect(reservations).toHaveLength(3)
+    expect(
+      pairs.map(({ eventIndex: i, carIndex: j }) => [events[i].title, reservations[j].startAt]),
+    ).toEqual([
+      ['追加の教室', moved - 1800],
+      ['習い事', car.startAt + day],
+    ])
+  })
+
+  it('認証失効や読み取り直前の所属変更は保存不可で拒否する', async () => {
+    const { env, admin, adult, db } = await family()
+    await create(env, admin)
+    const guest = await api(env, '', url)
+    expect(guest.status).toBe(401)
+    expect(guest.headers.get('cache-control')).toBe('no-store')
+    const batch = env.DB.batch.bind(env.DB)
+    vi.spyOn(env.DB, 'batch').mockImplementationOnce((stmts) => {
+      db.exec("UPDATE members SET role='child' WHERE role='adult'")
+      return batch(stmts)
+    })
+    const res = await api(env, adult, url)
+    expect(res.status).toBe(403)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(await res.text()).not.toContain('習い事')
   })
 })
