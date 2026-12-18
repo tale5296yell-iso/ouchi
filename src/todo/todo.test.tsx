@@ -1,9 +1,11 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
-import { startOfDay, ymdOf } from '@/schedule/date'
+import { DAY, startOfDay, ymdOf } from '@/schedule/date'
 import { route } from '@/test/route'
+import { END_OF_DAY } from './group'
+import { todayProgress } from './TodayProgress'
 import { TodoPage } from './TodoPage'
 import type { Todo } from './types'
 
@@ -75,6 +77,139 @@ describe('Todo のタブ', () => {
     serve([])
     render(<TodoPage />)
     expect(await screen.findByText('やることはありません。')).toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('今日の分は今日が期限・持ち越し・期限なしの毎日。済ませた持ち越しはその日だけ残す', () => {
+    const done = { by: 'm1', at: today }
+    const before = { by: 'm1', at: today - 60 }
+    expect(
+      todayProgress(
+        [
+          todo({ dueAt: today + END_OF_DAY, done: before }),
+          todo({ dueAt: today - DAY }),
+          todo({ dueAt: today - DAY, done }),
+          todo({ repeat: 'daily' }),
+          todo({ dueAt: today - DAY, done: before }),
+          todo({ dueAt: today + DAY }),
+          todo({ repeat: 'weekly' }),
+          todo(),
+        ],
+        today,
+      ),
+    ).toEqual({ total: 4, done: 2 })
+  })
+
+  it('完了の保存が反映されたら全件達成を知らせる', async () => {
+    const user = userEvent.setup()
+    const item = todo({ dueAt: today })
+    serve([item], {
+      'POST /api/todos/t1/complete': () => {
+        item.done = { by: 'm1', at: today }
+        return Response.json({ ok: true })
+      },
+    })
+    render(<TodoPage />)
+    const progress = await screen.findByRole('status')
+    expect(progress).toHaveTextContent('1件中 0件 完了')
+    await user.click(screen.getByRole('button', { name: /を完了にする/ }))
+    expect(progress).not.toHaveTextContent('今日の分、完了！')
+    expect(await screen.findByText('今日の分、完了！')).toBeInTheDocument()
+    expect(progress).toHaveTextContent('100%')
+  })
+
+  it('縦移動は無視し、左スワイプで確認、右で閉じる。確定時のみ同時刻の明日へ変更', async () => {
+    const user = userEvent.setup()
+    const item = todo({ dueAt: today - DAY + 9 * 3600, version: 3 })
+    const calls = serve([item], {
+      'GET /api/todos/t1': () => Response.json({ todo: item }),
+      'PATCH /api/todos/t1': () => {
+        item.dueAt = today + DAY + 9 * 3600
+        return Response.json({ todo: item })
+      },
+    })
+    render(<TodoPage />)
+    const el = await screen.findByText(item.title)
+    const swipe = (dx: number, dy: number) => {
+      fireEvent.touchStart(el, { touches: [{ identifier: 1, clientX: 150, clientY: 70 }] })
+      fireEvent.touchEnd(el, {
+        changedTouches: [{ identifier: 1, clientX: 150 + dx, clientY: 70 + dy }],
+      })
+    }
+    swipe(-60, 90)
+    expect(screen.queryByText('明日に延ばす')).not.toBeInTheDocument()
+    swipe(-80, 5)
+    expect(screen.getByText('明日に延ばす')).toBeInTheDocument()
+    swipe(80, 5)
+    expect(screen.queryByText('明日に延ばす')).not.toBeInTheDocument()
+    swipe(-80, 5)
+    expect(calls.some((c) => c.key.endsWith('/t1'))).toBe(false)
+    await user.click(screen.getByText('明日に延ばす'))
+    expect(await screen.findByRole('region', { name: 'これから' })).toHaveTextContent(item.title)
+    expect(calls.filter((c) => c.key.startsWith('PATCH'))).toEqual([
+      { key: 'PATCH /api/todos/t1', body: { version: 3, dueAt: today + DAY + 9 * 3600 } },
+    ])
+  })
+
+  it('子どもは自分の個人用だけ。期限なし、繰り返し、完了済み、明日以降には延期を出さない', async () => {
+    const user = userEvent.setup()
+    const personal = todo({ kind: 'personal', dueAt: today + END_OF_DAY })
+    const calls = serve(
+      [
+        personal,
+        { ...personal, id: 'other', mine: false },
+        { ...personal, id: 'date', dueAt: today + DAY },
+        { ...personal, id: 'done', done: { by: 'm1', at: today } },
+        { ...personal, id: 'daily', repeat: 'daily', occurrenceKey: 'D' },
+        { ...personal, id: 'none', dueAt: null },
+        todo({ id: 'shared', dueAt: today }),
+        todo({ id: 'assigned', kind: 'assigned', assigneeMemberId: 'm1', dueAt: today }),
+      ],
+      {
+        'GET /api/todos/t1': () => Response.json({ todo: personal }),
+        'PATCH /api/todos/t1': () => Response.json({ todo: personal }),
+      },
+    )
+    render(<TodoPage isChild />)
+    const action = await screen.findByRole('button', { name: /の期限を明日に延ばす/ })
+    action.focus()
+    await user.keyboard('{Enter}{Tab}')
+    expect(screen.getByText('明日に延ばす')).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(calls.find((c) => c.key.startsWith('PATCH'))?.body).toEqual({
+      version: 1,
+      dueAt: today + DAY + END_OF_DAY,
+    })
+  })
+
+  it('ほかの人が先に完了していたときは、版が同じでも延期しない', async () => {
+    const user = userEvent.setup()
+    const item = todo({ dueAt: today })
+    const calls = serve([item], {
+      'GET /api/todos/t1': () =>
+        Response.json({ todo: { ...item, done: { by: 'm2', at: today } } }),
+    })
+    render(<TodoPage />)
+    await user.click(await screen.findByRole('button', { name: /の期限を明日に延ばす/ }))
+    await user.click(screen.getByText('明日に延ばす'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('期限を確認')
+    expect(calls.some((c) => c.key.startsWith('PATCH'))).toBe(false)
+  })
+
+  it('延期の通信失敗で予定を移動したり達成済みにしたりしない', async () => {
+    const user = userEvent.setup()
+    const item = todo({ dueAt: today })
+    serve([item], {
+      'GET /api/todos/t1': () => Response.json({ todo: item }),
+      'PATCH /api/todos/t1': () => {
+        throw new Error('offline')
+      },
+    })
+    render(<TodoPage />)
+    await user.click(await screen.findByRole('button', { name: /の期限を明日に延ばす/ }))
+    await user.click(screen.getByText('明日に延ばす'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('通信が戻ったら')
+    expect(screen.getByRole('status')).toHaveTextContent('1件中 0件 完了')
   })
 
   it('完了を押すとチェックが弾み、今の回の識別子で送る', async () => {
@@ -108,6 +243,7 @@ describe('Todo のタブ', () => {
     })
     render(<TodoPage />)
     await user.click(await screen.findByRole('button', { name: 'やることを追加' }))
+    expect(screen.getByRole('dialog', { name: 'やることを追加' })).toBeInTheDocument()
     await user.type(screen.getByLabelText('件名'), '上履きを洗う')
     await user.click(screen.getByLabelText('担当者を決める'))
     await user.selectOptions(screen.getByLabelText('担当者'), 'こたろう')
