@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 
 import { type Navigate, takeHomeScroll } from '@/app/usePath'
 
@@ -22,6 +22,8 @@ import { TextSizeSetting } from '@/settings/TextSizeSetting'
 import { TrialSection } from '@/trial/TrialSection'
 
 /* 各タブの中身。M0 は枠だけで、機能は M2 から入れる（roadmap.md） */
+
+const Guide = lazy(() => import('@/life/Guide'))
 
 function Card({ children }: { children: React.ReactNode }) {
   return <section className="flex flex-col gap-2 ui-card p-4">{children}</section>
@@ -160,6 +162,16 @@ export function LifePage({
   onNavigate?: (path: string) => void
 }) {
   const sub = path.replace(/\/$/, '')
+  if (onNavigate && sub === '/life/guide') {
+    return (
+      <>
+        <BackToLife onNavigate={onNavigate} />
+        <Suspense fallback={<p>使い方を読み込んでいます…</p>}>
+          <Guide />
+        </Suspense>
+      </>
+    )
+  }
   if (me.member && onNavigate && sub === '/life/garbage') {
     return (
       <>
@@ -184,6 +196,15 @@ export function LifePage({
   }
   return (
     <>
+      {!me.member && onNavigate && (
+        <button
+          type="button"
+          className="min-h-11 font-bold text-life-strong"
+          onClick={() => onNavigate('/life/guide')}
+        >
+          使い方ガイド
+        </button>
+      )}
       {me.member && onNavigate && <BackToLife onNavigate={onNavigate} />}
       {me.member && (
         <Card>

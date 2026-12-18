@@ -32,6 +32,7 @@ export function tabFromPath(pathname: string): Tab {
 const TITLES: Record<string, string> = {
   '/todo': 'やること',
   '/prep': '明日の準備',
+  '/life/guide': '使い方ガイド',
   '/life/garbage': 'ゴミ出し',
   '/life/items': '日用品',
   '/life/settings': '設定',
