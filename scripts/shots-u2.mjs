@@ -4,7 +4,7 @@
  * 架空のデータと代わりの家・車の絵だけを使う。画像は手元に置き、リポジトリ・PR には置かない。
  *
  *   pnpm build
- *   node scripts/shots-u2.mjs <出力先> [--base <main のビルドのフォルダー>] [--path /]
+ *   node scripts/shots-u2.mjs <出力先> [--base <main のビルドのフォルダー>] [--path /] [--only 1310,1410-sheet*]
  *
  * main のビルドの作り方の例：
  *   git worktree add /tmp/ouchi-main origin/main && (cd /tmp/ouchi-main && pnpm install && pnpm build)
@@ -23,6 +23,8 @@ const opt = (name) => {
 }
 const base = opt('--base')
 const target = opt('--path') ?? '/'
+/** 撮る場面を絞る（id。カンマ区切り。末尾の * は前方一致） */
+const only = opt('--only')?.split(',')
 
 /** 場面（home-u2.md の 12.4） */
 export const SCENES = [
@@ -86,6 +88,54 @@ export const SCENES = [
     env: { SHOTS_TIME: '23:10', SHOTS_SCENE: 'midnight', SHOTS_WIDTH: '320', SHOTS_TEXT: '1.3' },
   },
   {
+    id: '1540-event-soon',
+    label: '15:40 次の予定が3時間以内（主役 5）',
+    env: { SHOTS_TIME: '15:40' },
+  },
+  // U2-3 のシート（変更の前には無いので、後だけを撮る）
+  {
+    id: '1310-sheet-car',
+    label: '13:10 家族の車の予約のシート',
+    env: { SHOTS_TIME: '13:10' },
+    path: '/#詳しく',
+    afterOnly: true,
+  },
+  {
+    id: '1410-next-sheet-car',
+    label: '14:10 自分の車の予約のシート（紐づく予定あり）',
+    env: { SHOTS_TIME: '14:10', SHOTS_SCENE: 'next-car' },
+    path: '/#次の予約',
+    afterOnly: true,
+  },
+  {
+    id: '1540-sheet-event',
+    label: '15:40 自分の予定のシート',
+    env: { SHOTS_TIME: '15:40' },
+    path: '/#詳しく',
+    afterOnly: true,
+  },
+  {
+    id: '1410-sheet-family-event',
+    label: '14:10 家族の予定（内容まで共有）のシート',
+    env: { SHOTS_TIME: '14:10' },
+    path: '/#スイミング',
+    afterOnly: true,
+  },
+  {
+    id: '1410-sheet-busy',
+    label: '14:10 家族の予定（時間帯のみ）のシート',
+    env: { SHOTS_TIME: '14:10' },
+    path: '/#予定あり',
+    afterOnly: true,
+  },
+  {
+    id: '1410-next-sheet-car-w320-text',
+    label: '14:10 自分の車の予約のシート・幅320px・文字1.3倍',
+    env: { SHOTS_TIME: '14:10', SHOTS_SCENE: 'next-car', SHOTS_WIDTH: '320', SHOTS_TEXT: '1.3' },
+    path: '/#次の予約',
+    afterOnly: true,
+  },
+  {
     id: '2010-reduced',
     label: '20:10 動きを減らす設定',
     env: { SHOTS_TIME: '20:10', SHOTS_REDUCED: '1' },
@@ -94,7 +144,7 @@ export const SCENES = [
 
 function shoot(dist, dir, scene) {
   mkdirSync(dir, { recursive: true })
-  const r = spawnSync('node', ['scripts/shots.mjs', dir, target], {
+  const r = spawnSync('node', ['scripts/shots.mjs', dir, scene.path ?? target], {
     env: { ...process.env, SHOTS_DIST: dist, SHOTS_WAIT: '800', SHOTS_VIEWPORT: '1', ...scene.env },
     stdio: 'inherit',
   })
@@ -104,9 +154,13 @@ function shoot(dist, dir, scene) {
 }
 
 const rows = []
-for (const scene of SCENES) {
+for (const scene of SCENES.filter(
+  (x) =>
+    !only || only.some((o) => (o.endsWith('*') ? x.id.startsWith(o.slice(0, -1)) : x.id === o)),
+)) {
   const after = shoot('dist', path.join(outDir, 'after', scene.id), scene)
-  const before = base ? shoot(base, path.join(outDir, 'before', scene.id), scene) : null
+  const before =
+    base && !scene.afterOnly ? shoot(base, path.join(outDir, 'before', scene.id), scene) : null
   rows.push({ scene, before, after })
 }
 
@@ -131,7 +185,7 @@ img{width:300px;border:1px solid #ccc;border-radius:8px;background:#fff}
 ${rows
   .map(
     (r) =>
-      `<h2>${r.scene.label}</h2><div class="row"><div class="col"><b>変更の前（main）</b>${cell(r.before)}</div><div class="col"><b>変更の後</b>${cell(r.after)}</div></div>`,
+      `<h2>${r.scene.label}</h2><div class="row">${r.scene.afterOnly ? '' : `<div class="col"><b>変更の前（main）</b>${cell(r.before)}</div>`}<div class="col"><b>変更の後</b>${cell(r.after)}</div></div>`,
   )
   .join('')}`
 writeFileSync(path.join(outDir, 'index.html'), html)

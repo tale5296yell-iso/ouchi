@@ -374,3 +374,97 @@ input[type="radio"] {
 .hero-mound.is-night {
   background: #2a4b4e;
 }
+
+/* 下から開くシート（U2-3。src/ui/Sheet.tsx）。位置は transform だけで決める。動きを減らす設定では sheet-motion を付けない */
+.sheet-panel {
+  transform: translateY(100%);
+}
+.sheet-panel.is-open {
+  transform: translateY(0);
+}
+.sheet-grip {
+  touch-action: none;
+  user-select: none;
+}
+.sheet-panel.sheet-motion {
+  transition: transform 0.26s cubic-bezier(0.22, 0.8, 0.24, 1);
+}
+.sheet-backdrop.sheet-motion {
+  transition: opacity 0.26s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sheet-panel.sheet-motion,
+  .sheet-backdrop.sheet-motion {
+    transition: none;
+  }
+}
+
+/* シートの中の色。予定は予定のタブの色、車は家の深緑 */
+.sheet-schedule {
+  --sheet-strong: var(--color-schedule-strong);
+  --sheet-deep: #26496b;
+  --sheet-soft: color-mix(in srgb, var(--color-schedule) 13%, white);
+}
+.sheet-car {
+  --sheet-strong: var(--color-home-strong);
+  --sheet-deep: #164c42;
+  --sheet-soft: color-mix(in srgb, var(--color-home) 12%, white);
+}
+/* 車の予約の時刻：主役の大きな数字と同じ字 */
+.sheet-big {
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-weight: 555;
+  font-size: clamp(1.75rem, 9.4vw, 2.25rem);
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sheet-car-self {
+  background: linear-gradient(135deg, #2c7f63, #1b624f);
+  box-shadow: 0 2px 6px -2px #1b624f88;
+}
+.sheet-car-other {
+  background: repeating-linear-gradient(-45deg, #c9d6cd, #c9d6cd 4px, #d8e2da 4px, #d8e2da 8px);
+}
+/* 予約中・予定の最中の小さな点 */
+.sheet-pulse {
+  animation: sheet-pulse 1.6s ease-out infinite;
+}
+@keyframes sheet-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sheet-pulse {
+    animation: none;
+  }
+}
+
+/* 上部の押せる所（主役・補足カード）：押したときに少し沈む */
+.hero-press {
+  transition: transform 0.12s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.hero-press:active {
+  transform: scale(0.985);
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-press {
+    transition: none;
+  }
+}
+
+/* シートの面：上の方に、中身の種類の色を淡く敷く */
+.sheet-tone-car {
+  background: linear-gradient(180deg, #e3f0e8 0, #f4f8f2 5.5rem, #fffdf8 11rem);
+}
+.sheet-tone-schedule {
+  background: linear-gradient(180deg, #e2ebf4 0, #f3f6f8 5.5rem, #fffdf8 11rem);
+}

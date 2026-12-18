@@ -78,7 +78,11 @@ describe('主役の選び方（pickHero）', () => {
       now: day0 + 23 * 3600,
     })
     expect(night).toMatchObject({ day: '明日', big: '0:00', after: 'まで' })
-    expect(night.support).toEqual({ label: '次の予約', value: '明日 0:00から　パパ' })
+    expect(night.support).toEqual({
+      label: '次の予約',
+      value: '明日 0:00から　パパ',
+      target: { kind: 'car', id: 'c3' },
+    })
   })
 
   it('1a・1b の警告は、予約より優先する', () => {

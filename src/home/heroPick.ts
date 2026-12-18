@@ -2,8 +2,8 @@ import { hhmm } from '@/schedule/date'
 
 /*
  * ホームの主役と補足カードを選ぶ（段階U2 の U2-1。docs/plans/home-u2.md の 4章）。純粋な関数。
- * 優先順：1a 車の重なり → 1b アレルギー → 2 予約中 → 3 次の予約まで60分以内 → 6 通常時。
- * （4 夜の持ち物は U2-2、5 次の予定は U2-3 で足す）
+ * 優先順：1a 車の重なり → 1b アレルギー → 2 予約中 → 3 次の予約まで60分以内 → 5 次の予定が3時間以内 → 6 通常時。
+ * （4 夜の持ち物は U2-2 で足す）。押した先（target）は U2-3：車はその予約の詳細、予定はその回の詳細のシート
  * 車の文は予約の話にとどめ、出発・送迎・返却・車の所在は推測しない（「送迎」「出発」「返却」は使わない）。
  * 取得中・失敗のときは「空いています」と言わない（7章）。
  */
@@ -15,6 +15,22 @@ export type HeroCar = {
   startAt: number
   endAt: number
 }
+
+/** ホームの一覧で持っている予定（見る人の権限で API が削った後の値）。title が null は「予定あり」（時間帯のみ） */
+export type HeroEvent = {
+  id: string
+  startAt: number
+  endAt: number
+  allDay: boolean
+  title: string | null
+}
+
+/** 主役・補足カードを押した先 */
+export type HeroTarget =
+  | { kind: 'car'; id: string }
+  | { kind: 'event'; id: string; startAt: number }
+  | { kind: 'conflicts' }
+  | { kind: 'kondate' }
 
 export type HeroCarState =
   | { kind: 'ok'; list: HeroCar[] }
@@ -30,6 +46,8 @@ export type HeroInput = {
   allergy: boolean
   /** 家族の人の名前（予約者の表示用） */
   nameOf: (memberId: string | null) => string
+  /** 今日と明日の予定（主役 5。取れていなければ空） */
+  events?: HeroEvent[]
 }
 
 /**
@@ -37,7 +55,7 @@ export type HeroInput = {
  * 最後に by（予約者）を出す。見本の「車の予約まで／あと 20 分／予約者 ママ」の3段
  */
 export type Hero = {
-  kind: '1a' | '1b' | '2' | '3' | '6' | 'checking' | 'error'
+  kind: '1a' | '1b' | '2' | '3' | '5' | '6' | 'checking' | 'error'
   lines: string[]
   /** 大きな数字の上に小さく出す日（日付をまたぐ予約の「明日」）。数字の行を短く保ち、家の絵と重ねない */
   day?: string
@@ -50,8 +68,10 @@ export type Hero = {
   /** 主役の下の小さな1行 */
   /** 文節のかたまり。狭い幅ではかたまりの間でだけ折る */
   note?: string[]
-  /** 補足カード（事実があるときだけ） */
-  support?: { label: string; value: string }
+  /** 補足カード（事実があるときだけ）。target があるときだけ押せる（› を付ける） */
+  support?: { label: string; value: string; target?: HeroTarget }
+  /** 主役を押した先（無ければ押せない） */
+  target?: HeroTarget
   /** 背景の家の絵：予約中なら away */
   away: boolean
   /** 主役の文の言い方を変えるための印（警告は目立たせる） */
@@ -59,6 +79,8 @@ export type Hero = {
 }
 
 export const SOON_SEC = 60 * 60
+/** 主役 5：次の予定が3時間以内 */
+export const EVENT_SOON_SEC = 3 * 60 * 60
 
 /** 日本時間の日付の番号（日付が変わったかを見る） */
 const jstDay = (sec: number) => Math.floor((sec + 9 * 3600) / 86400)
@@ -80,8 +102,11 @@ export function pickHero(input: HeroInput): Hero {
         ? `明日 ${hhmm(sec)}`
         : hhmm(sec)
   const range = (r: HeroCar) => `${at(r.startAt)}–${hhmm(r.endAt)}`
+  const fresh = car.kind === 'ok'
+  const carTarget = (r: HeroCar): HeroTarget | undefined =>
+    fresh ? { kind: 'car', id: r.id } : undefined
   const nextFact = (r: HeroCar | undefined) =>
-    r ? { label: '次の車の予約', value: `${range(r)}　${who(r)}` } : undefined
+    r ? { label: '次の車の予約', value: `${range(r)}　${who(r)}`, target: carTarget(r) } : undefined
 
   // 1a 車の重なり（本人の物）
   if (input.conflicts && input.conflicts > 0) {
@@ -91,6 +116,7 @@ export function pickHero(input: HeroInput): Hero {
       big: String(input.conflicts),
       after: '件',
       note: ['予定のタブで、', '回ごとに', '決めてください'],
+      target: { kind: 'conflicts' },
       away,
       tone: 'warn',
     }
@@ -101,6 +127,7 @@ export function pickHero(input: HeroInput): Hero {
       kind: '1b',
       lines: ['アレルギーに', '注意の料理が', 'あります'],
       note: ['今日のこんだてを', '確かめてください'],
+      target: { kind: 'kondate' },
       away,
       tone: 'warn',
     }
@@ -113,7 +140,11 @@ export function pickHero(input: HeroInput): Hero {
       car.kind !== 'ok'
         ? undefined
         : following
-          ? { label: '次の予約', value: `${at(following.startAt)}から　${who(following)}` }
+          ? {
+              label: '次の予約',
+              value: `${at(following.startAt)}から　${who(following)}`,
+              target: carTarget(following),
+            }
           : next
             ? nextFact(next)
             : {
@@ -130,6 +161,7 @@ export function pickHero(input: HeroInput): Hero {
       by: `予約者 ${who(current)}`,
       support,
       note: car.kind === 'ok' ? undefined : ['最新の予約を', '確かめています'],
+      target: carTarget(current),
       away,
       tone: 'normal',
     }
@@ -157,6 +189,25 @@ export function pickHero(input: HeroInput): Hero {
       after: '分',
       by: `予約者 ${who(next)}`,
       support: nextFact(next),
+      target: carTarget(next),
+      away,
+      tone: 'normal',
+    }
+  }
+  // 5 次の予定が3時間以内（終日の予定は除く）。件名は API が削った後の値だけ。時間帯のみは「予定あり」
+  const soon = (input.events ?? [])
+    .filter((e) => !e.allDay && e.startAt > now && e.startAt - now <= EVENT_SOON_SEC)
+    .sort((a, b) => a.startAt - b.startAt)[0]
+  if (soon) {
+    return {
+      kind: '5',
+      lines: [soon.title === null ? '予定あり' : '次の予定'],
+      ...(jstDay(soon.startAt) === jstDay(now) + 1 ? { day: '明日' } : {}),
+      big: hhmm(soon.startAt),
+      after: 'から',
+      by: soon.title ?? undefined,
+      support: nextFact(next),
+      target: { kind: 'event', id: soon.id, startAt: soon.startAt },
       away,
       tone: 'normal',
     }

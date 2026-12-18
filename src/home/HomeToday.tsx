@@ -1,18 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
 
+import type { Navigate } from '@/app/usePath'
+
 import { api } from '@/lib/api'
-import { DAY, startOfDay, timeLabel, ymdOf } from '@/schedule/date'
+import { DAY, dateInput, startOfDay, timeLabel, ymdOf } from '@/schedule/date'
 import { type EventView, isDetailed, type Member } from '@/schedule/types'
 import { dueLabel, groupTodos } from '@/todo/group'
 import type { Todo } from '@/todo/types'
 import { Card, Note, Row, Section, SectionAction } from '@/ui/ui'
 import { HomeKondate } from './HomeKondate'
+import type { SheetTarget } from './HomeSheets'
 
 /*
  * ホームの「今日」（PR 3-4、requirements.md の 4.10・6.3・6.4）。
  * 今日の予定（だれの予定か）・今日のやること・こんだてへの入口。
  * 予定・Todo はサーバーが見る人に合わせて削った物だけ（時間帯のみは「予定あり」）。
  * 欄ごとに読み、読めなかった欄だけ「読み込めませんでした」と「もう一度」を出す。
+ * U2-3：予定の行を押すと、この一覧の値でその回の詳細のシートを開く（取り直さない）。追加はその日の入力へ。
+ * 予定とやることが読み終わったら onSettled を呼ぶ（戻ったときの位置の復元は、一覧が描けた後に行う）
  */
 
 export { KONDATE_URL } from './HomeKondate'
@@ -66,7 +71,15 @@ function Failed({ what, onRetry }: { what: string; onRetry: () => void }) {
   )
 }
 
-export function HomeToday({ onNavigate }: { onNavigate?: (path: string) => void }) {
+export function HomeToday({
+  onNavigate,
+  onOpenSheet,
+  onSettled,
+}: {
+  onNavigate?: Navigate
+  onOpenSheet?: (t: SheetTarget) => void
+  onSettled?: () => void
+}) {
   const now = Math.floor(Date.now() / 1000)
   const today = ymdOf(now)
   const from = startOfDay(today)
@@ -82,6 +95,12 @@ export function HomeToday({ onNavigate }: { onNavigate?: (path: string) => void 
   const family = useLoad<{ members: Member[] }>('/family', reload)
   const members = family.status === 'ok' ? family.value.members : []
   const byId = (id: string | null) => members.find((m) => m.id === id)
+  const settled = events.status !== 'loading' && todos.status !== 'loading'
+  const onSettledRef = useRef(onSettled)
+  onSettledRef.current = onSettled
+  useEffect(() => {
+    if (settled) onSettledRef.current?.()
+  }, [settled])
   const [done, setDone] = useState<Record<string, boolean>>({})
   const [todoError, setTodoError] = useState<string | null>(null)
 
@@ -117,7 +136,10 @@ export function HomeToday({ onNavigate }: { onNavigate?: (path: string) => void 
         title="今日の予定"
         action={
           onNavigate && (
-            <SectionAction icon="add" onClick={() => onNavigate('/schedule')}>
+            <SectionAction
+              icon="add"
+              onClick={() => onNavigate(`/schedule?d=${dateInput(from)}&new=1`, { fromHome: true })}
+            >
               追加
             </SectionAction>
           )
@@ -144,7 +166,11 @@ export function HomeToday({ onNavigate }: { onNavigate?: (path: string) => void 
                   <li key={`${e.id}:${e.startAt}`}>
                     <Row
                       aside={who.length > 0 ? who.map((m) => m.displayName).join('・') : undefined}
-                      onClick={onNavigate ? () => onNavigate('/schedule') : undefined}
+                      onClick={
+                        onOpenSheet
+                          ? () => onOpenSheet({ kind: 'event', event: e, members, now })
+                          : undefined
+                      }
                     >
                       <span className="line-clamp-2 break-words font-bold">
                         {isDetailed(e) ? e.title : '予定あり'}
