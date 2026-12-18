@@ -1,91 +1,212 @@
-import { BookOpen, ChevronLeft, ChevronRight } from 'lucide-react'
+import { BookOpen, ChevronLeft, ChevronRight, Settings, Sparkles } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
-import { addDays, type GarbageData, todayYmd } from '@/garbage/types'
-import { api } from '@/lib/api'
-import { Card, Row, Section, SectionAction } from '@/ui/ui'
+import { addDays, dateLabel, type GarbageData, todayYmd } from '@/garbage/types'
+import type { HomeData } from '@/kondate/api/schema'
+import { ApiError, api } from '@/lib/api'
+import { Card, Row } from '@/ui/ui'
+import { LifeArt, type LifePicture } from './LifeArt'
 
-/*
- * 暮らしのタブの入口（段階U の U-3。見本 01 の右の画面）。
- * 上に「明日の準備」の大きな入口（持ち物の残り・進み具合・リュックの絵）、
- * その下に「家族のこと」「買い物と在庫」（買い物リスト・日用品）の行、最後に「設定」への入口。
- */
-
+type Navigate = (path: string) => void
 type Item = { checked: boolean }
+
+/** 通信失敗や未開通を空のリストと区別する。ほかのカードの表示は待たせない。 */
+function useInfo<T extends object>(path: string) {
+  const [data, setData] = useState<T | string>('読み込み中…')
+  useEffect(() => {
+    let live = true
+    api<T>(path)
+      .then((result) => live && setData(result))
+      .catch((e: unknown) => {
+        if (!live) return
+        const error = e instanceof ApiError && e.status === 403 && e.data.error
+        const closed =
+          error && typeof error === 'object' && 'code' in error && error.code === 'kondate_closed'
+        setData(closed ? 'こんだての利用前' : '取得できません')
+      })
+    return () => {
+      live = false
+    }
+  }, [path])
+  return data
+}
+
+function garbageSummary(data: GarbageData | string, tomorrow: string) {
+  if (typeof data === 'string') return data
+  const names = data.days?.find((d) => d.date === tomorrow)?.names
+  if (names?.length) return `明日は${names.join('、')}`
+  if (!data.days || !data.rules) return '取得できません'
+  return data.rules.length ? '明日は収集なし' : '収集日を設定'
+}
+
+function stockSummary(data: { items: { low: boolean }[] } | string) {
+  if (typeof data === 'string') return data
+  if (!data.items) return '取得できません'
+  if (!data.items.length) return '日用品を登録'
+  const low = data.items.filter((i) => i.low).length
+  return low ? `残り少ない${low}品` : '残り少ない物なし'
+}
+
+function shoppingSummary(data: HomeData | string, today: string) {
+  if (typeof data === 'string') return data
+  if (!data.shopping || data.date !== today) return '取得できません'
+  const { total, checked } = data.shopping
+  if (!Number.isInteger(total) || !Number.isInteger(checked) || checked < 0 || total < checked)
+    return '取得できません'
+  if (!total) return 'いつでも 0品'
+  return checked === total ? 'いつでも 購入済み' : `いつでも あと${total - checked}品`
+}
+
+function Tile({
+  picture,
+  title,
+  value,
+  color,
+  onClick,
+}: {
+  picture: LifePicture
+  title: string
+  value: string
+  color: string
+  onClick: () => void
+}) {
+  return (
+    <button className={`ui-card ${color}`} type="button" onClick={onClick}>
+      <span className="mb-1 flex items-center justify-between">
+        <LifeArt picture={picture} />
+        <ChevronRight aria-hidden className="size-4" />
+      </span>
+      <span className="font-bold font-heading leading-snug">{title}</span>
+      <span
+        className={`mt-1 text-ink text-sm leading-snug tabular-nums ${picture === 'garbage' ? 'line-clamp-2' : 'text-pretty'}`}
+      >
+        {value}
+      </span>
+    </button>
+  )
+}
 
 export function LifeMenu({
   onNavigate,
   tomorrow,
-  now = Date.now(),
+  now,
 }: {
-  onNavigate: (path: string) => void
-  /** 明日の日付（YYYY-MM-DD） */
+  onNavigate: Navigate
   tomorrow: string
   now?: number
 }) {
-  const [items, setItems] = useState<Item[] | null>(null)
-  const [garbage, setGarbage] = useState<GarbageData | null>(null)
-  const [lowItems, setLowItems] = useState<number | null>(null)
+  const [date, setDate] = useState(tomorrow)
   useEffect(() => {
-    let live = true
-    api<{ items: Item[] }>(`/prep/items?date=${tomorrow}`)
-      .then((r) => live && setItems(r.items))
-      .catch(() => {})
-    api<GarbageData>('/garbage?days=2')
-      .then((r) => live && setGarbage(r))
-      .catch(() => {})
-    // こんだてを使い始める前の家族では断られる（そのときは何も出さない）
-    api<{ items: { low: boolean }[] }>('/kondate/items')
-      .then((r) => live && setLowItems(r.items.filter((i) => i.low).length))
-      .catch(() => {})
-    return () => {
-      live = false
+    setDate(tomorrow)
+    if (now !== undefined) return
+    // 暮らしを開いたまま日本時間で日付をまたぐときだけ、表示と取得対象を切り替える。
+    let timer: number
+    function schedule() {
+      window.clearTimeout(timer)
+      const next = addDays(todayYmd(), 1)
+      timer = window.setTimeout(update, Date.parse(`${next}T00:00:00+09:00`) - Date.now() + 50)
     }
-  }, [tomorrow])
+    function update() {
+      setDate(addDays(todayYmd(), 1))
+      schedule()
+    }
+    schedule()
+    document.addEventListener('visibilitychange', update)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', update)
+    }
+  }, [tomorrow, now])
+  return <Dashboard key={date} tomorrow={date} onNavigate={onNavigate} />
+}
 
-  const left = items ? items.filter((i) => !i.checked).length : null
+function Dashboard({ onNavigate, tomorrow }: { onNavigate: Navigate; tomorrow: string }) {
+  const today = addDays(tomorrow, -1)
+  const prep = useInfo<{ items: Item[] }>(`/prep/items?date=${tomorrow}`)
+  const garbage = useInfo<GarbageData>('/garbage?days=2')
+  const stock = useInfo<{ items: { low: boolean }[] }>('/kondate/items')
+  // 既存の集計は「いつでも」だけ。この一覧を直接開き、来週の材料や在庫を含めない。
+  const shopping = useInfo<HomeData>(`/kondate/home?date=${today}`)
+  const items = typeof prep === 'string' ? null : prep.items
   const total = items?.length ?? 0
-  const tomorrowGarbage =
-    garbage?.days.find((d) => d.date === addDays(todayYmd(now), 1))?.names ?? []
+  const done = items?.filter((i) => i.checked).length ?? 0
+  const missing = typeof prep === 'string' ? prep : '取得できません'
 
   return (
     <>
       <button
         type="button"
         onClick={() => onNavigate('/prep')}
-        className="relative isolate flex min-h-36 w-full flex-col gap-2 overflow-hidden rounded-[1.3rem] ui-feature px-5 py-5 text-left"
+        className="life-hero ui-feature text-left text-life-strong"
       >
-        <span className="flex items-center gap-1 font-bold font-heading text-[1.15rem] text-(--tab-strong)">
-          明日の準備
-          <ChevronRight aria-hidden className="size-4" />
-        </span>
-        <span className="max-w-[60%] text-muted-foreground text-sm">
-          {left === null
-            ? '起床の目安・傘・ゴミ・車と持ち物'
-            : total === 0
-              ? '持ち物はまだありません'
-              : left === 0
-                ? '持ち物はそろっています'
-                : `持ち物はあと${left}つです`}
-        </span>
-        {total > 0 && (
-          <span aria-hidden className="mt-1 h-1.5 w-[58%] overflow-hidden rounded-full bg-life/25">
-            <span
-              className="block h-full rounded-full bg-(--tab-strong)"
-              style={{ width: `${((total - (left ?? 0)) / total) * 100}%` }}
-            />
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="font-semibold text-sm">{dateLabel(tomorrow)}</span>
+          <span className="flex items-center gap-1 font-bold font-heading text-[1.4rem] leading-snug">
+            明日の準備 <ChevronRight aria-hidden className="size-5 shrink-0" />
           </span>
-        )}
-        <img
-          src="/api/assets/art/backpack.png"
-          alt=""
-          aria-hidden
-          className="ui-art -translate-y-1/2 absolute top-1/2 right-4 -z-10 w-24"
-          onError={(e) => {
-            e.currentTarget.style.display = 'none'
-          }}
-        />
+          <span className="text-ink text-sm">
+            {!items
+              ? '起床の目安・傘・ゴミ・車と持ち物'
+              : total === 0
+                ? '持ち物はまだありません'
+                : done === total
+                  ? '持ち物はそろっています'
+                  : `持ち物はあと${total - done}つです`}
+          </span>
+          {total > 0 && (
+            <span aria-hidden className="mt-2 h-2 overflow-hidden rounded-full bg-life/20">
+              <span
+                className="block h-full rounded-full bg-life-strong"
+                style={{ width: `${(done / total) * 100}%` }}
+              />
+            </span>
+          )}
+        </span>
+        <span aria-hidden className="life-hero-art">
+          <Sparkles className="absolute top-0 right-0 size-5 text-kondate-strong" />
+          <img
+            src="/api/assets/art/backpack.png"
+            alt=""
+            className="drop-shadow-sm"
+            onError={(e) => {
+              if (e.currentTarget.parentElement) e.currentTarget.parentElement.hidden = true
+            }}
+          />
+        </span>
       </button>
+
+      <section className="life-grid" aria-label="暮らしの一覧">
+        <Tile
+          picture="garbage"
+          title="ゴミ出し"
+          value={garbageSummary(garbage, tomorrow)}
+          color="text-home-strong"
+          onClick={() => onNavigate('/life/garbage')}
+        />
+        <Tile
+          picture="bag"
+          title="明日の持ち物"
+          value={
+            !items ? missing : total === 0 ? '持ち物を追加' : `${total}点のうち${done}点準備済み`
+          }
+          color="text-life-strong"
+          onClick={() => onNavigate('/prep')}
+        />
+        <Tile
+          picture="stock"
+          title="日用品"
+          value={stockSummary(stock)}
+          color="text-schedule-strong"
+          onClick={() => onNavigate('/life/items')}
+        />
+        <Tile
+          picture="shopping"
+          title="買い物リスト"
+          value={shoppingSummary(shopping, today)}
+          color="text-kondate-strong"
+          onClick={() => onNavigate('/kondate/shopping?tab=buy')}
+        />
+      </section>
 
       <Card>
         <Row onClick={() => onNavigate('/life/guide')}>
@@ -94,41 +215,14 @@ export function LifeMenu({
             使い方ガイド
           </span>
         </Row>
+        <Row onClick={() => onNavigate('/life/settings')}>
+          <span className="flex flex-wrap items-center gap-x-2">
+            <Settings aria-hidden className="size-5 shrink-0 text-life-strong" />
+            設定
+            <span className="text-muted-foreground text-sm">家族・通知・文字</span>
+          </span>
+        </Row>
       </Card>
-      <Section id="life-family" title="家族のこと">
-        <Card>
-          <Row
-            aside={tomorrowGarbage.length > 0 ? `明日は${tomorrowGarbage.join('、')}` : undefined}
-            onClick={() => onNavigate('/life/garbage')}
-          >
-            ゴミ出し
-          </Row>
-        </Card>
-      </Section>
-
-      <Section id="life-shopping" title="買い物と在庫">
-        <Card>
-          <Row onClick={() => onNavigate('/kondate/shopping')}>買い物リスト</Row>
-          <Row
-            aside={lowItems ? `残り少ない${lowItems}つ` : undefined}
-            onClick={() => onNavigate('/life/items')}
-          >
-            日用品
-          </Row>
-        </Card>
-      </Section>
-
-      <Section
-        id="life-settings"
-        title="設定"
-        action={
-          <SectionAction icon="more" onClick={() => onNavigate('/life/settings')}>
-            家族・通知・文字
-          </SectionAction>
-        }
-      >
-        {null}
-      </Section>
     </>
   )
 }
