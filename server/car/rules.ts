@@ -24,16 +24,22 @@ export type CarRule = {
 
 export type Booking = { key: number; startAt: number; endAt: number }
 
-/** 期間 [from, to) に始まる回の、車を使う時間（前後の分を足した物） */
+type Margins = Pick<CarRule, 'beforeMin' | 'afterMin'>
+
+export function isAllDayCar(series: Pick<EventRecord, 'allDay'>, rule: Margins | null) {
+  return !!series.allDay && rule?.beforeMin === 0 && rule.afterMin === 0
+}
+
+/** 終日ちょうどの予約は進行中の回も含める。時間指定の予約は従来どおり期間内に始まる回だけ。 */
 export function bookings(
   series: EventRecord,
   xs: Exception[],
-  rule: Pick<CarRule, 'beforeMin' | 'afterMin'>,
+  rule: Margins,
   from: number,
   to: number,
 ): Booking[] {
   return occurrences(series, xs, from, to)
-    .filter((o) => o.startAt >= from && o.startAt < to)
+    .filter((o) => o.startAt >= from || isAllDayCar(series, rule))
     .map((o) => ({
       key: o.occurrenceKey as number,
       startAt: o.startAt - rule.beforeMin * 60,
@@ -46,20 +52,35 @@ export function bookings(
  * 回の予約の行を足す文。規則の版が ruleVersion のままで、この回だけ車なし・取消でないときだけ足す。
  * 既に行がある回は何もしない（取り消した回が復活しない）。重なれば conflict
  */
-export function insertBookings(
-  db: D1Database,
-  a: {
-    familyId: string
-    userId: string
-    eventId: string
-    ruleVersion: number
-    items: Booking[]
-    now: number
-    /** 追加の条件（予定の版など） */
-    guard?: { sql: string; args: unknown[] }
-  },
-): D1PreparedStatement | null {
-  if (a.items.length === 0) return null
+type BookingInsert = {
+  familyId: string
+  userId: string
+  eventId: string
+  ruleVersion: number
+  items: Booking[]
+  allDay?: boolean
+  now: number
+  /** 追加の条件（予定の版など） */
+  guard?: { sql: string; args: unknown[] }
+}
+
+/**
+ * 同じ INSERT の中の行同士は重複判定で見えない。終日の繰り返しで回同士が重なるときだけ、
+ * 同じ batch の中で文を分け、先に確定した行を後の文から判定できるようにする。
+ */
+export function insertBookings(db: D1Database, a: BookingInsert): D1PreparedStatement[] {
+  if (!a.items.length) return []
+  if (!a.allDay) return [insertGroup(db, a)]
+  const groups: Booking[][] = []
+  for (const item of a.items.toSorted((a, b) => a.startAt - b.startAt)) {
+    const free = groups.find((g) => g[g.length - 1].endAt <= item.startAt)
+    if (free) free.push(item)
+    else groups.push([item])
+  }
+  return groups.map((items) => insertGroup(db, { ...a, items }))
+}
+
+function insertGroup(db: D1Database, a: BookingInsert): D1PreparedStatement {
   const json = JSON.stringify(
     a.items.map((b) => ({ id: crypto.randomUUID(), k: b.key, s: b.startAt, e: b.endAt })),
   )
@@ -128,7 +149,7 @@ export async function blockedByRules(
     .prepare(
       `SELECT r.event_id AS eventId, r.before_min AS beforeMin, r.after_min AS afterMin,
               r.materialized_until AS materializedUntil,
-              e.start_at AS startAt, e.end_at AS endAt, e.rrule
+              e.start_at AS startAt, e.end_at AS endAt, e.all_day AS allDay, e.rrule
          FROM car_rules r JOIN events e ON e.id = r.event_id
         WHERE e.family_id = ? AND e.deleted_at IS NULL AND e.rrule IS NOT NULL
           AND r.materialized_until < ? AND r.event_id != ?`,
@@ -141,6 +162,7 @@ export async function blockedByRules(
       materializedUntil: number
       startAt: number
       endAt: number
+      allDay: number
       rrule: string
     }>()
   for (const r of rules.results) {

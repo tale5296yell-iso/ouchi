@@ -1,4 +1,13 @@
-import { addMonths, monthGrid, overlapsDay, startOfDay, timeLabel, ymdOf } from './date'
+import {
+  addMonths,
+  carTimeLabel,
+  DAY,
+  monthGrid,
+  overlapsDay,
+  startOfDay,
+  timeLabel,
+  ymdOf,
+} from './date'
 
 /* 日本時間の日付の計算（src/schedule/date.ts） */
 
@@ -30,6 +39,15 @@ describe('日本時間の日付', () => {
     expect(overlapsDay(allDay, { y: 2027, m: 1, d: 10 })).toBe(true)
     expect(overlapsDay(allDay, { y: 2027, m: 1, d: 11 })).toBe(false)
     expect(overlapsDay(allDay, { y: 2027, m: 1, d: 9 })).toBe(false)
+  })
+
+  it('車の利用時間は終了日の24時を使い、年越しなら両方の日付を明記する', () => {
+    const s = startOfDay({ y: 2026, m: 12, d: 31 })
+    expect(carTimeLabel(s + 9 * 3600, s + 17 * 3600)).toBe('9:00 – 17:00')
+    expect(carTimeLabel(s, s + DAY)).toBe('0:00 – 24:00')
+    expect(carTimeLabel(s + 23 * 3600, s + DAY)).toBe('23:00 – 24:00')
+    expect(carTimeLabel(s + 23 * 3600, s + DAY + 60)).toBe('12/31 23:00 – 1/1 0:01')
+    expect(carTimeLabel(s, s + 2 * DAY)).toBe('12/31 0:00 – 1/1 24:00')
   })
 
   it('時間の文：日をまたぐ予定は、その日の外の側を日付つきで書く', () => {

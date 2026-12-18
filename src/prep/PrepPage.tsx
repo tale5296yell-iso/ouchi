@@ -7,7 +7,7 @@ import { iconOf, iconSrc, sceneOf } from '@/home/weatherScene'
 import type { HomeData } from '@/kondate/api/schema'
 import { hasAllergy } from '@/kondate/lib/allergen'
 import { ApiError, api } from '@/lib/api'
-import { DAY, dayLabel, hhmm, startOfDay, timeLabel, ymdOf } from '@/schedule/date'
+import { carTimeLabel, DAY, dayLabel, startOfDay, timeLabel, ymdOf } from '@/schedule/date'
 import { type CarView, type EventView, isDetailed, type Member } from '@/schedule/types'
 import type { Todo } from '@/todo/types'
 import { Button, Card, Note, Row, Section, SectionAction } from '@/ui/ui'
@@ -204,18 +204,20 @@ export function PrepPage({
         <Quick title="車" className="border-life/30 border-t pt-3 pl-3">
           {!cars
             ? '…'
-            : carList.length === 0
-              ? '予約なし'
-              : carList.map((c) => (
-                  <span key={c.id} className="block">
-                    {hhmm(c.startAt)}–{hhmm(c.endAt)}
-                    {nameOfMember(c.reservedBy) && (
-                      <span className="block font-normal text-muted-foreground text-sm">
-                        {nameOfMember(c.reservedBy)}
-                      </span>
-                    )}
-                  </span>
-                ))}
+            : !cars.ok
+              ? '予約を確認できません'
+              : carList.length === 0
+                ? '予約なし'
+                : carList.map((c) => (
+                    <span key={c.id} className="block">
+                      {carTimeLabel(c.startAt, c.endAt)}
+                      {nameOfMember(c.reservedBy) && (
+                        <span className="block font-normal text-muted-foreground text-sm">
+                          {nameOfMember(c.reservedBy)}
+                        </span>
+                      )}
+                    </span>
+                  ))}
         </Quick>
       </section>
 

@@ -285,3 +285,261 @@ describe('Cron と単発の予約', () => {
     ).toBe(201)
   })
 })
+
+describe('終日の予定と車（日本時間の0時から、最終日の翌0時まで）', () => {
+  const start = firstWed - 16 * H
+  function allDay(startAt = start, days = 1) {
+    const range = { startAt, endAt: startAt + days * DAY }
+    return { ...range, allDay: true, car: range }
+  }
+  function reserve(env: TestEnv, cookie: string, fields: Json = {}) {
+    return api(env, cookie, '/events', 'POST', {
+      title: '遠出',
+      visibility: 'full',
+      ...allDay(),
+      ...fields,
+    })
+  }
+
+  it('前後の0時に接する枠と両立し、当日最後の1分でも重複は拒否する。非公開の内容は漏らさない', async () => {
+    const { env, admin, spouse } = await family()
+    const made = await reserve(env, admin, { visibility: 'private' })
+    expect(made.status).toBe(201)
+    const { event } = (await made.json()) as { event: { id: string } }
+    expect(event).toMatchObject(allDay())
+    for (const [startAt, endAt] of [
+      [start - H, start],
+      [start + DAY, start + DAY + H],
+    ]) {
+      expect((await api(env, spouse, '/car', 'POST', { startAt, endAt })).status).toBe(201)
+    }
+    const listed = await cars(env, spouse, start, start + DAY)
+    expect(listed).toMatchObject([allDay().car])
+    const res = await api(env, spouse, '/car', 'POST', {
+      startAt: start + DAY - M,
+      endAt: start + DAY,
+    })
+    expect(res.status).toBe(409)
+    const body = await res.json()
+    expect(body).toMatchObject({ conflicts: listed })
+    for (const value of ['遠出', event.id, 'eventId', 'occurrenceKey'])
+      expect(JSON.stringify(body)).not.toContain(value)
+    expect((await api(env, spouse, `/events/${event.id}`)).status).toBe(404)
+  })
+
+  it('時間指定から複数日の終日に変える。既存の予約と重なれば変更せず、本人の削除で全日を解放する', async () => {
+    const { env, admin, spouse } = await family()
+    const hours = { startAt: start + H, endAt: start + 3 * H }
+    const original = await reserve(env, admin, { allDay: false, ...hours, car: hours })
+    const { event } = (await original.json()) as { event: { id: string } }
+    const url = `/events/${event.id}`
+    const blocked = { startAt: start + 2 * DAY + H, endAt: start + 2 * DAY + 2 * H }
+    expect((await api(env, spouse, '/car', 'POST', blocked)).status).toBe(201)
+    const update = (days: number, cookie = admin) =>
+      api(env, cookie, url, 'PATCH', { version: 1, ...allDay(start, days) })
+    expect((await update(2, spouse)).status).toBe(403)
+    expect((await update(3)).status).toBe(409)
+    expect(await cars(env, admin, start, start + 3 * DAY)).toMatchObject([hours, blocked])
+    expect((await update(2)).status).toBe(200)
+    expect(await cars(env, admin, start + DAY, start + 2 * DAY)).toMatchObject([
+      allDay(start, 2).car,
+    ])
+    expect((await api(env, admin, `${url}?version=2`, 'DELETE')).status).toBe(200)
+    expect(await cars(env, admin, start, start + 3 * DAY)).toMatchObject([blocked])
+  })
+
+  it('直接指定は7日間まで。子どもは終日でも車を予約できない', async () => {
+    const { env, db, admin, spouse } = await family()
+    db.exec("UPDATE members SET role='child' WHERE role='adult'")
+    expect((await reserve(env, spouse)).status).toBe(403)
+    expect((await reserve(env, admin, allDay(start, 8))).status).toBe(400)
+    expect((await reserve(env, admin, allDay(start, 7))).status).toBe(201)
+    expect(await cars(env, admin, start + 6 * DAY, start + 7 * DAY)).toMatchObject([
+      allDay(start, 7).car,
+    ])
+    expect(await cars(env, admin, start + 7 * DAY, start + 8 * DAY)).toEqual([])
+  })
+
+  it('繰り返しの車を引き継ぐ変更と、この回だけ車を戻す場合も7日が上限', async () => {
+    const { env, db, admin } = await family()
+    const made = await reserve(env, admin, { rrule: 'FREQ=MONTHLY;COUNT=2' })
+    const { event } = (await made.json()) as { event: { id: string } }
+    const url = `/events/${event.id}`
+    const key = rows(db)[1].k
+    expect(
+      (await api(env, admin, url, 'PATCH', { version: 1, ...allDay(start, 8).car })).status,
+    ).toBe(400)
+    expect(
+      (await api(env, admin, `${url}/split`, 'POST', { version: 1, key, ...allDay(key, 8).car }))
+        .status,
+    ).toBe(400)
+    const change = (version: number, fields: Json) =>
+      api(env, admin, `${url}/occurrences/${key}`, 'PUT', { version, ...fields })
+    expect((await change(1, allDay(key, 8).car)).status).toBe(400)
+    expect((await change(1, { ...allDay(key, 8).car, car: false })).status).toBe(200)
+    expect((await change(2, { car: true })).status).toBe(400)
+    expect(rows(db, 'active')).toMatchObject([{ s: start, e: start + DAY }])
+    expect((await change(2, { ...allDay(key, 7).car, car: true })).status).toBe(200)
+    expect(rows(db, 'active')).toMatchObject([
+      { s: start, e: start + DAY },
+      { s: key, e: key + 7 * DAY },
+    ])
+  })
+
+  it('毎日なら前後の余白は0分。既存の予約がある日だけ未確定にして、ほかの回は個別に取り消せる', async () => {
+    const { env, db, admin, spouse } = await family()
+    const busy = { startAt: start + DAY + H, endAt: start + DAY + 2 * H }
+    expect((await api(env, spouse, '/car', 'POST', busy)).status).toBe(201)
+    const made = await reserve(env, admin, { rrule: 'FREQ=DAILY;COUNT=3' })
+    expect(made.status).toBe(201)
+    const result = (await made.json()) as { event: { id: string } }
+    expect(result).toMatchObject({
+      carConflicts: 1,
+      event: { carRule: { beforeMin: 0, afterMin: 0 } },
+    })
+    expect(rows(db, 'conflict')).toMatchObject([{ k: start + DAY }])
+    expect(await cars(env, spouse, start, start + 3 * DAY)).toMatchObject([
+      allDay().car,
+      busy,
+      allDay(start + 2 * DAY).car,
+    ])
+    expect(
+      (
+        await api(env, admin, `/events/${result.event.id}/occurrences/${start}`, 'PUT', {
+          version: 1,
+          cancelled: true,
+        })
+      ).status,
+    ).toBe(200)
+    expect(await cars(env, spouse, start, start + 3 * DAY)).toMatchObject([
+      busy,
+      allDay(start + 2 * DAY).car,
+    ])
+  })
+
+  it('日中に登録した今日の回も既存の予約と競合し、解除・再設定・削除で残さない', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime((start + 10 * H) * 1000)
+      const { env, db, admin, spouse } = await family()
+      const busy = { startAt: start + 14 * H, endAt: start + 15 * H }
+      expect((await api(env, spouse, '/car', 'POST', busy)).status).toBe(201)
+      const res = await reserve(env, admin, { rrule: 'FREQ=DAILY;COUNT=2' })
+      const { event } = (await res.json()) as { event: { id: string } }
+      const url = `/events/${event.id}`
+      expect(rows(db, 'conflict')).toMatchObject([{ k: start }])
+      expect(rows(db, 'active')).toMatchObject([{ k: start + DAY }])
+      expect((await api(env, admin, url, 'PATCH', { version: 1, car: null })).status).toBe(200)
+      expect(rows(db)).toEqual([])
+      expect((await api(env, admin, url, 'PATCH', { version: 2, car: allDay().car })).status).toBe(
+        200,
+      )
+      expect(rows(db, 'conflict')).toMatchObject([{ k: start }])
+      expect((await api(env, admin, `${url}?version=3`, 'DELETE')).status).toBe(200)
+      expect(await cars(env, admin, start, start + 2 * DAY)).toMatchObject([busy])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('昨日からの複数日の回を作り直し、0時に終わった回は過去として保持する', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime((start + DAY + 10 * H) * 1000)
+      const { env, db, admin } = await family()
+      const res = await reserve(env, admin, { ...allDay(start, 2), rrule: 'FREQ=WEEKLY;COUNT=2' })
+      const { event } = (await res.json()) as { event: { id: string } }
+      const url = `/events/${event.id}`
+      expect(rows(db, 'active').map((r) => r.s)).toEqual([start, start + WEEK])
+      expect(
+        (await api(env, admin, url, 'PATCH', { version: 1, ...allDay(start, 3) })).status,
+      ).toBe(200)
+      expect(rows(db, 'active').map((r) => r.e)).toEqual([start + 3 * DAY, start + WEEK + 3 * DAY])
+      vi.setSystemTime((start + 3 * DAY) * 1000)
+      expect((await api(env, admin, url, 'PATCH', { version: 2, car: null })).status).toBe(200)
+      expect(rows(db, 'active')).toMatchObject([{ s: start, e: start + 3 * DAY }])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('今日の終日から午後の時間指定に変更すると旧終日枠が残らない', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime((start + 10 * H) * 1000)
+      const { env, db, admin } = await family()
+      const made = await reserve(env, admin, { rrule: 'FREQ=WEEKLY;COUNT=2' })
+      const { event } = (await made.json()) as { event: { id: string } }
+      expect(rows(db, 'active').map((r) => r.s)).toEqual([start, start + WEEK])
+      const time = { startAt: start + 14 * H, endAt: start + 16 * H }
+      const changed = await api(env, admin, `/events/${event.id}`, 'PATCH', {
+        version: 1,
+        ...time,
+        allDay: false,
+        car: time,
+      })
+      expect(changed.status).toBe(200)
+      expect(rows(db, 'active').map((r) => r.s)).toEqual([time.startAt, time.startAt + WEEK])
+      expect(rows(db, 'conflict')).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('時間指定は進行中の回を新たに作らない。完了した終日も作らない', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime((start + 10 * H) * 1000)
+      const { env, db, admin } = await family()
+      const time = { startAt: start + 9 * H, endAt: start + 11 * H }
+      expect(
+        (
+          await reserve(env, admin, {
+            ...time,
+            allDay: false,
+            car: time,
+            rrule: 'FREQ=WEEKLY;COUNT=2',
+          })
+        ).status,
+      ).toBe(201)
+      expect(
+        (await reserve(env, admin, { ...allDay(start - DAY), rrule: 'FREQ=WEEKLY;COUNT=2' }))
+          .status,
+      ).toBe(201)
+      expect(rows(db).map((r) => r.s)).toEqual([start - DAY + WEEK, start + 9 * H + WEEK])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('回同士が重なっても二重に確定しない。定期補充でも同様', async () => {
+    const { env, admin, db } = await family()
+    const first = start + 30 * WEEK
+    for (const day of [start, first]) {
+      expect(
+        (await reserve(env, admin, { ...allDay(day, 2), rrule: 'FREQ=DAILY;COUNT=3' })).status,
+      ).toBe(201)
+    }
+    expect(rows(db, 'active').map((r) => r.s)).toEqual([start, start + 2 * DAY])
+    await extendCarRules(env, first - DAY)
+    expect(rows(db, 'active').map((r) => r.s)).toEqual([
+      start,
+      start + 2 * DAY,
+      first,
+      first + 2 * DAY,
+    ])
+    expect(rows(db, 'conflict').map((r) => r.s)).toEqual([start + DAY, first + DAY])
+  })
+
+  it('6か月より先でも複数日の最終日を判定し、翌0時からは予約できる', async () => {
+    const { env, admin, spouse } = await family()
+    expect((await reserve(env, admin, { ...allDay(start, 5), rrule: 'FREQ=WEEKLY' })).status).toBe(
+      201,
+    )
+    const endAt = start + 30 * WEEK + 5 * DAY
+    expect((await api(env, spouse, '/car', 'POST', { startAt: endAt - H, endAt })).status).toBe(409)
+    expect(
+      (await api(env, spouse, '/car', 'POST', { startAt: endAt, endAt: endAt + H })).status,
+    ).toBe(201)
+  })
+})

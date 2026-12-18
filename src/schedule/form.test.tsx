@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { route } from '@/test/route'
 import { clearEventCache, forCache, loadMonth, saveMonth } from './cache'
 import { calendarResponse } from './calendarFixture'
-import { monthGrid, startOfDay } from './date'
+import { DAY, monthGrid, startOfDay } from './date'
 import { SchedulePage } from './SchedulePage'
 import type { DetailedEvent } from './types'
 
@@ -142,6 +142,7 @@ describe('予定の追加', () => {
       allDay: true,
       startAt: S,
       endAt: S + 2 * 86400,
+      car: null,
     })
   })
 
@@ -405,6 +406,144 @@ describe('車を使う', () => {
     await user.type(screen.getByLabelText('終わりの時刻'), '15:00')
     await user.click(screen.getByLabelText('車を使う'))
   }
+
+  it('完全非公開でも車の予約と名前は家族に見えると伝え、当日0時から翌日0時まで予約する', async () => {
+    const user = userEvent.setup()
+    const calls = serve({
+      'POST /api/events': () => Response.json({ event: mine() }, { status: 201 }),
+    })
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(await screen.findByRole('button', { name: '予定を追加' }))
+    await user.type(screen.getByLabelText('件名'), '外出')
+    await user.click(screen.getByLabelText('終日'))
+    await user.click(screen.getByLabelText('完全非公開'))
+    expect(screen.getByLabelText('車を使う')).not.toBeChecked()
+    await user.click(screen.getByLabelText('車を使う'))
+    expect(screen.getByRole('note')).toHaveTextContent(/車の予約.+名前.+家族/)
+    expect(screen.queryByLabelText('出発')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('返却')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    expect(calls.find((c) => c.key === 'POST /api/events')?.body).toMatchObject({
+      visibility: 'private',
+      allDay: true,
+      startAt: S,
+      endAt: S + DAY,
+      car: { startAt: S, endAt: S + DAY },
+    })
+  })
+
+  it('時刻ありから終日に切り替えると前後の余裕を付けず、最終日の翌日0時まで予約する', async () => {
+    const user = userEvent.setup()
+    const calls = serve({
+      'POST /api/events': () => Response.json({ event: mine() }, { status: 201 }),
+    })
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await openNew(user)
+    expect(screen.getByLabelText('出発')).toHaveValue('13:30')
+    await user.click(screen.getByLabelText('終日'))
+    expect(screen.getByLabelText('車を使う')).toBeChecked()
+    await user.clear(screen.getByLabelText('終わりの日'))
+    await user.type(screen.getByLabelText('終わりの日'), '2026-12-21')
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    expect(calls.find((c) => c.key === 'POST /api/events')?.body).toMatchObject({
+      allDay: true,
+      startAt: S,
+      endAt: S + 3 * DAY,
+      car: { startAt: S, endAt: S + 3 * DAY },
+    })
+  })
+
+  it('8日間の終日予約を防ぎ、車だけ外せば予定を登録できる', async () => {
+    const user = userEvent.setup()
+    const calls = serve({
+      'POST /api/events': () => Response.json({ event: mine() }, { status: 201 }),
+    })
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await openNew(user)
+    await user.click(screen.getByLabelText('終日'))
+    expect(screen.getByText('1日（24時間）')).toBeInTheDocument()
+    await user.clear(screen.getByLabelText('終わりの日'))
+    await user.type(screen.getByLabelText('終わりの日'), '2026-12-26')
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    expect(screen.getByText(/期間を短くするか/)).toBeInTheDocument()
+    expect(calls.some((c) => c.key === 'POST /api/events')).toBe(false)
+    await user.click(screen.getByLabelText('車を使う'))
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    expect(calls.find((c) => c.key === 'POST /api/events')?.body).toMatchObject({
+      car: null,
+      endAt: S + 8 * DAY,
+    })
+  })
+
+  it('2日連続の終日予約を毎日繰り返すと、自分の予約が重なるので送信前に知らせる', async () => {
+    const user = userEvent.setup()
+    const calls = serve({})
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await openNew(user)
+    await user.click(screen.getByLabelText('終日'))
+    await user.clear(screen.getByLabelText('終わりの日'))
+    await user.type(screen.getByLabelText('終わりの日'), '2026-12-20')
+    expect(screen.getByText('2日間（48時間）')).toBeInTheDocument()
+    await user.click(screen.getByText('場所・メモ・繰り返し・通知'))
+    await user.selectOptions(screen.getByLabelText('繰り返し'), '毎日')
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    expect(screen.getByText(/毎日繰り返すと車の予約が重なります/)).toBeInTheDocument()
+    expect(calls.some((c) => c.key === 'POST /api/events')).toBe(false)
+  })
+
+  it('終日の繰り返しも、毎回予約することを伝えて予定と同じ範囲を送る', async () => {
+    const user = userEvent.setup()
+    const calls = serve({
+      'POST /api/events': () => Response.json({ event: mine() }, { status: 201 }),
+    })
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(await screen.findByRole('button', { name: '予定を追加' }))
+    await user.type(screen.getByLabelText('件名'), '試合')
+    await user.click(screen.getByLabelText('終日'))
+    await user.click(screen.getByLabelText('車を使う'))
+    await user.click(screen.getByText('場所・メモ・繰り返し・通知'))
+    await user.selectOptions(screen.getByLabelText('繰り返し'), '毎月（第3土曜日）')
+    expect(screen.getByText(/毎回、車を予約します/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    expect(calls.find((c) => c.key === 'POST /api/events')?.body).toMatchObject({
+      allDay: true,
+      rrule: 'FREQ=MONTHLY;BYDAY=3SA',
+      car: { startAt: S, endAt: S + DAY },
+    })
+  })
+
+  it.each([true, false])(
+    '終日予定の編集で車の予約を読み戻す。延長後の車の利用は %s',
+    async (useCar) => {
+      const user = userEvent.setup()
+      const event = mine({
+        allDay: true,
+        startAt: S,
+        endAt: S + DAY,
+        car: { id: 'c1', version: 1, startAt: S, endAt: S + DAY },
+      })
+      const calls = serve(
+        { 'PATCH /api/events/e1': () => Response.json({ event: { ...event, version: 2 } }) },
+        [event],
+      )
+      render(<SchedulePage userId="u1" today={TODAY} />)
+      await user.click(await screen.findByRole('button', { name: /スイミング/ }))
+      expect(screen.getByLabelText('終日')).toBeChecked()
+      expect(screen.getByLabelText('車を使う')).toBeChecked()
+      expect(screen.getByLabelText('終わりの日')).toHaveValue('2026-12-19')
+      await user.clear(screen.getByLabelText('終わりの日'))
+      await user.type(screen.getByLabelText('終わりの日'), '2026-12-20')
+      if (!useCar) await user.click(screen.getByLabelText('車を使う'))
+      await user.click(screen.getByRole('button', { name: '保存する' }))
+      expect(calls.find((c) => c.key === 'PATCH /api/events/e1')?.body).toMatchObject({
+        allDay: true,
+        version: 1,
+        startAt: S,
+        endAt: S + 2 * DAY,
+        car: useCar ? { startAt: S, endAt: S + 2 * DAY } : null,
+      })
+    },
+  )
 
   it('前後30分を提案し、予定を動かすと車も同じだけ動く', async () => {
     const user = userEvent.setup()
@@ -861,6 +1000,9 @@ describe('重なりの文', () => {
       '14:30 – 15:30 の1時間',
     )
     expect(overlapText([other], { startAt: at(15), endAt: at(16) })).toBe('15:00 – 15:30 の30分')
+    const full = { ...other, startAt: S, endAt: S + DAY }
+    expect(overlapText([full], full)).toBe('0:00 – 24:00 の24時間')
+    expect(overlapText([full], { startAt: S + DAY, endAt: S + 2 * DAY })).toBeNull()
     expect(overlapText([other], null)).toBeNull()
   })
 })
