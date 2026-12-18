@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 
+import { avatarNames } from '@/family/avatarCatalog'
 import { startOfDay, ymdOf } from '@/schedule/date'
 import type { DetailedEvent, Member } from '@/schedule/types'
 import { route } from '@/test/route'
@@ -35,6 +36,29 @@ const event: DetailedEvent = {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('ホームの家族アバター', () => {
+  it('一覧の28種類すべてで、保存キーに対応する画像を表示する', () => {
+    const keys = Object.keys(avatarNames)
+    expect(keys).toHaveLength(28)
+    const { container, rerender } = render(<MemberAvatar member={member} />)
+    for (const avatarKey of keys) {
+      rerender(<MemberAvatar member={{ ...member, avatarKey }} />)
+      const href = container.querySelector('image')?.getAttribute('href')
+      expect(href).toContain(`/avatar-${avatarKey}.webp`)
+    }
+  })
+  it('画像を読めなければ1文字に戻し、別の絵を選ぶと表示できる', () => {
+    const { container, rerender } = render(<MemberAvatar member={member} />)
+    const portrait = container.querySelector('image')
+    if (!portrait) throw new Error('うさぎの絵がない')
+    fireEvent.error(portrait)
+    expect(container).toHaveTextContent('ゆ')
+    rerender(<MemberAvatar member={{ ...member, avatarKey: 'cute-4' }} />)
+    expect(container.querySelector('image')).toHaveAttribute(
+      'href',
+      expect.stringContaining('cute-4'),
+    )
+    expect(container).not.toHaveTextContent('ゆ')
+  })
   it('略字を変えても選んだ絵を保つ。読み上げに名前を二重に載せない', () => {
     const { container, rerender } = render(<MemberAvatar member={member} />)
     const icon = container.querySelector('svg')
