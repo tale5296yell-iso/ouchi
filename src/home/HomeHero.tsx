@@ -248,7 +248,14 @@ export function HomeHero({
               <span className="min-w-0 flex-1">
                 <span className="block text-[#5d7068] text-[0.8125rem]">{hero.support.label}</span>
                 <b className="block font-semibold text-[0.98rem] tabular-nums">
-                  {hero.support.value}
+                  {/* 時刻と名前を、それぞれまとまりで折る（幅320px・文字1.3倍で名前が1文字ずつ折れない） */}
+                  {hero.support.value.split('　').map((part, i, all) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: 文の並びは変わらない
+                    <span key={i} className="inline-block">
+                      {part}
+                      {i < all.length - 1 ? '　' : ''}
+                    </span>
+                  ))}
                 </b>
               </span>
               {openSupport && (

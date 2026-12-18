@@ -140,23 +140,28 @@ export function Sheet({
         onKeyDown={(e) => {
           if (e.key === 'Escape') requestClose()
         }}
+        // 位置は transform だけで動かす（Tailwind の translate-y は translate を使うので、動きの対象とずれる）
         style={drag > 0 ? { transform: `translateY(${drag}px)`, transition: 'none' } : undefined}
         className={`sheet-panel absolute inset-x-0 bottom-0 mx-auto flex max-h-[88dvh] max-w-md flex-col overflow-hidden rounded-t-[1.75rem] bg-[#fffdf8] text-ink shadow-[0_-12px_32px_#14302824] outline-none ${tone ?? ''} ${
           motion ? 'sheet-motion' : ''
-        } ${visible ? 'translate-y-0' : 'translate-y-full'}`}
+        } ${visible ? 'is-open' : ''}`}
       >
+        {/* つまみの所：ブラウザーのスクロールに取られないよう touch-action を止め、指を捕まえて追う */}
         <div
-          className="relative flex shrink-0 justify-center pt-2.5 pb-1"
+          className="sheet-grip relative flex min-h-12 shrink-0 cursor-grab justify-center pt-2.5 pb-1"
           onPointerDown={(e) => {
+            if ((e.target as HTMLElement).closest('button')) return
             startY.current = e.clientY
+            e.currentTarget.setPointerCapture?.(e.pointerId)
           }}
           onPointerMove={(e) => {
             if (startY.current !== null) setDrag(Math.max(0, e.clientY - startY.current))
           }}
-          onPointerUp={() => {
-            if (drag > 90) requestClose()
+          onPointerUp={(e) => {
+            const moved = startY.current === null ? 0 : e.clientY - startY.current
             startY.current = null
             setDrag(0)
+            if (moved > 90) requestClose()
           }}
           onPointerCancel={() => {
             startY.current = null

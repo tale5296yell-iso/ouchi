@@ -375,7 +375,17 @@ input[type="radio"] {
   background: #2a4b4e;
 }
 
-/* 下から開くシート（U2-3。src/ui/Sheet.tsx）。動きを減らす設定では sheet-motion を付けない */
+/* 下から開くシート（U2-3。src/ui/Sheet.tsx）。位置は transform だけで決める。動きを減らす設定では sheet-motion を付けない */
+.sheet-panel {
+  transform: translateY(100%);
+}
+.sheet-panel.is-open {
+  transform: translateY(0);
+}
+.sheet-grip {
+  touch-action: none;
+  user-select: none;
+}
 .sheet-panel.sheet-motion {
   transition: transform 0.26s cubic-bezier(0.22, 0.8, 0.24, 1);
 }

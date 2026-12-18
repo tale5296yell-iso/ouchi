@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 
@@ -135,6 +135,28 @@ describe('予定の詳細のシート', () => {
     expect(document.body.style.position).toBe('')
   })
 
+  it('開くと is-open（位置は transform だけで動かす）。つまみを下へ 90px より大きく引くと閉じる', async () => {
+    const user = userEvent.setup()
+    serveToday([detailed()])
+    render(<Harness nav={vi.fn()} />)
+    await user.click(await screen.findByRole('button', { name: /歯医者/ }))
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() => expect(dialog).toHaveClass('is-open'))
+    expect(dialog.className).not.toMatch(/translate-y/)
+    const grip = dialog.querySelector('.sheet-grip') as HTMLElement
+    // 少しだけ引いて離すと閉じない
+    fireEvent.pointerDown(grip, { clientY: 100, pointerId: 1 })
+    fireEvent.pointerMove(grip, { clientY: 140, pointerId: 1 })
+    expect(dialog.style.transform).toBe('translateY(40px)')
+    fireEvent.pointerUp(grip, { clientY: 140, pointerId: 1 })
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    // 大きく引くと閉じる
+    fireEvent.pointerDown(grip, { clientY: 100, pointerId: 1 })
+    fireEvent.pointerMove(grip, { clientY: 260, pointerId: 1 })
+    fireEvent.pointerUp(grip, { clientY: 260, pointerId: 1 })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
   it('動きを減らす設定では、動きの印を付けない', async () => {
     const user = userEvent.setup()
     vi.stubGlobal('matchMedia', (q: string) => ({
@@ -255,6 +277,23 @@ describe('主役を押す（HomeHero）', () => {
     expect(open).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'car', car: expect.objectContaining({ id: 'c9' }) }),
     )
+  })
+
+  it('補足カードの時刻と名前は、それぞれまとまりで折る', async () => {
+    serve([
+      {
+        id: 'c9',
+        mine: false,
+        label: '車の予約あり',
+        reservedBy: 'm2',
+        startAt: now + 20 * 60,
+        endAt: now + 80 * 60,
+      },
+    ])
+    render(<HomeHero onOpenSheet={vi.fn()} onNavigate={vi.fn()} />)
+    const name = await screen.findByText('はな')
+    expect(name.tagName).toBe('SPAN')
+    expect(name).toHaveClass('inline-block')
   })
 
   it('取得中・失敗の主役は押せない（› を付けない）', async () => {
