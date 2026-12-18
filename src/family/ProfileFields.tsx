@@ -1,8 +1,13 @@
 import { MEMBER_COLORS, memberInk } from './colors'
 
-export type ProfileValue = { displayName: string; shortLabel: string; color: string }
+export type ProfileValue = {
+  displayName: string
+  shortLabel: string
+  color: string
+  avatarKey?: string | null
+}
 
-/** 名前・1文字・色の入力。小さい画面では1文字と色で人を見分ける */
+/** 名前・1文字・色の入力。イラストがない場合は1文字と色を使う */
 export function ProfileFields({
   value,
   onChange,
@@ -23,15 +28,17 @@ export function ProfileFields({
           onChange={(e) => onChange({ ...value, displayName: e.target.value })}
         />
       </label>
-      <label className="flex flex-col gap-1">
-        <span className="font-bold">1文字</span>
-        <input
-          className="min-h-11 w-20 rounded-xl border border-input bg-card px-3 text-center"
-          value={value.shortLabel}
-          maxLength={4}
-          onChange={(e) => onChange({ ...value, shortLabel: e.target.value })}
-        />
-      </label>
+      {!value.avatarKey && (
+        <label className="flex flex-col gap-1">
+          <span className="font-bold">1文字</span>
+          <input
+            className="min-h-11 w-20 rounded-xl border border-input bg-card px-3 text-center"
+            value={value.shortLabel}
+            maxLength={4}
+            onChange={(e) => onChange({ ...value, shortLabel: e.target.value })}
+          />
+        </label>
+      )}
       <fieldset className="flex flex-col gap-1">
         <legend className="mb-1 font-bold">色</legend>
         <div className="flex flex-wrap gap-2">
@@ -49,7 +56,7 @@ export function ProfileFields({
                 className="flex size-11 items-center justify-center rounded-full font-bold ring-offset-2 ring-offset-card peer-checked:ring-3 peer-checked:ring-ink peer-focus-visible:ring-3 peer-focus-visible:ring-ink/50"
                 style={{ background: c.value, color: memberInk(c.value) }}
               >
-                {value.color === c.value ? value.shortLabel || '✓' : ''}
+                {value.color === c.value ? (value.avatarKey ? '✓' : value.shortLabel || '✓') : ''}
                 <span className="sr-only">{c.label}</span>
               </span>
             </label>
@@ -57,17 +64,5 @@ export function ProfileFields({
         </div>
       </fieldset>
     </div>
-  )
-}
-
-export function MemberBadge({ color, shortLabel }: { color: string; shortLabel: string }) {
-  return (
-    <span
-      aria-hidden
-      className="flex size-9 shrink-0 items-center justify-center rounded-full font-bold"
-      style={{ background: color, color: memberInk(color) }}
-    >
-      {shortLabel}
-    </span>
   )
 }

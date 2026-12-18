@@ -104,3 +104,68 @@ describe('家族の画面', () => {
     expect(await screen.findByText('https://x/join?invite=t')).toBeInTheDocument()
   })
 })
+
+describe('家族アイコン', () => {
+  beforeEach(() => window.history.replaceState(null, '', '/life/settings'))
+  afterEach(() => vi.unstubAllGlobals())
+
+  function setup() {
+    let conflict = false
+    const calls = route({
+      'GET /api/me': () => Response.json({ user: USER, isAdmin: true, member: MEMBER }),
+      'GET /api/family': () =>
+        Response.json({
+          members: [
+            { ...MEMBER, avatarKey: 'cat' },
+            { ...MEMBER, id: 'm2', displayName: 'はな', avatarKey: conflict ? 'cool-2' : 'bear' },
+          ],
+        }),
+      'GET /api/family/invitations': () => Response.json({ invitations: [] }),
+      'PATCH /api/family/members/m1': (init) => {
+        if (JSON.parse(String(init?.body)).avatarKey === 'cool-2') {
+          conflict = true
+          return Response.json({ error: { message: '使用中です' } }, { status: 409 })
+        }
+        return Response.json({ ok: true })
+      },
+      'POST /api/family/members': () => Response.json({ id: 'm3' }, { status: 201 }),
+    })
+    render(<App />)
+    return calls
+  }
+
+  it('本人の絵を選び直せて、家族が使用中の絵は選べない。同時保存後は再選択できる', async () => {
+    const user = userEvent.setup()
+    const calls = setup()
+    await user.click((await screen.findAllByRole('button', { name: '直す' }))[0])
+    expect(screen.getByRole('button', { name: 'ねこ', pressed: true })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /くま.*はな.*使用中/ })).toBeDisabled()
+    await user.click(screen.getByText('かっこいい'))
+    await user.click(screen.getByRole('button', { name: 'キャップ' }))
+    await user.click(screen.getByText('保存'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('使用中')
+    expect(screen.getByRole('button', { name: /キャップ.*使用中/ })).toBeDisabled()
+    await user.click(screen.getByText('1文字に戻す'))
+    await user.click(screen.getByText('保存'))
+    expect(calls.filter((c) => c.key.startsWith('PATCH')).map((c) => c.body)).toMatchObject([
+      { avatarKey: 'cool-2', shortLabel: 'い' },
+      { avatarKey: null, shortLabel: 'い' },
+    ])
+  })
+
+  it('子どもを足すときにも人物を選べる', async () => {
+    const user = userEvent.setup()
+    const calls = setup()
+    await user.click(await screen.findByText('子どもを足す'))
+    await user.click(screen.getByText('かわいい'))
+    await user.click(screen.getByRole('button', { name: '黄色のニット帽' }))
+    await user.type(screen.getByLabelText('名前'), 'あお')
+    expect(screen.queryByLabelText('1文字')).toBeNull()
+    await user.click(screen.getByText('足す'))
+    expect(calls.find((c) => c.key === 'POST /api/family/members')?.body).toMatchObject({
+      avatarKey: 'cute-2',
+      shortLabel: 'あ',
+      role: 'child',
+    })
+  })
+})

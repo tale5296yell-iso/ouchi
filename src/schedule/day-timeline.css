@@ -39,7 +39,9 @@ button.agenda-row:enabled:active {
   background: var(--muted-foreground);
 }
 .agenda-person {
-  display: block;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
   max-width: 100%;
   font-size: 0.775rem;
   font-weight: 600;
@@ -49,7 +51,7 @@ button.agenda-row:enabled:active {
   border-radius: 0.65rem;
 }
 .agenda-row > .agenda-person {
-  max-width: 26%;
+  max-width: 34%;
 }
 .agenda-car {
   background: color-mix(in srgb, var(--color-home) 11%, var(--card));
