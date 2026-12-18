@@ -1,5 +1,14 @@
 import { WeatherEngine } from './weatherEngine'
-import { iconOf, iconSrc, sceneLabel, sceneOf, skyOf } from './weatherScene'
+import {
+  iconOf,
+  iconSrc,
+  isDarkSky,
+  isNightHour,
+  jstHour,
+  sceneLabel,
+  sceneOf,
+  skyOf,
+} from './weatherScene'
 
 /* ホームの天気の演出（段階U の U-8） */
 
@@ -62,5 +71,81 @@ describe('天気のアイコン', () => {
     expect(iconOf(sceneOf(73, false))).toBe('snow')
     expect(iconOf(sceneOf(95, false))).toBe('thunder')
     expect(iconSrc('rain')).toBe('/api/assets/art/weather-rain.png')
+  })
+})
+
+/* 日本時間の時刻と昼夜の境界。時刻はすべて固定の値（今の時計は使わない） */
+
+/** 日本時間の日時を、秒（UNIX 時刻）で表す */
+const jst = (y: number, mo: number, d: number, h: number, mi = 0, s = 0) =>
+  Date.UTC(y, mo - 1, d, h - 9, mi, s) / 1000
+
+/** ホームの家の欄と同じ順で、時刻と天気から演出を決める */
+const sceneAt = (sec: number, code: number | null | undefined) =>
+  sceneOf(code, isNightHour(jstHour(sec)))
+
+describe('日本時間の時と昼夜の境界', () => {
+  it('日付は日本時間の0時で切り替わる（世界標準時の15時）', () => {
+    expect(jstHour(Date.UTC(2026, 11, 17, 14, 59, 59) / 1000)).toBe(23)
+    expect(jstHour(Date.UTC(2026, 11, 17, 15, 0, 0) / 1000)).toBe(0)
+    // 年またぎも同じ
+    expect(jstHour(jst(2026, 12, 31, 23, 59, 59))).toBe(23)
+    expect(jstHour(jst(2027, 1, 1, 0, 0, 0))).toBe(0)
+    // 世界標準時の0時は、日本時間の9時
+    expect(jstHour(Date.UTC(2026, 11, 18, 0, 0, 0) / 1000)).toBe(9)
+  })
+
+  it.each([
+    ['日付が変わる直前', jst(2026, 12, 17, 23, 59, 59), true],
+    ['日付が変わった直後', jst(2026, 12, 18, 0, 0, 0), true],
+    ['朝5時の直前', jst(2026, 12, 18, 4, 59, 59), true],
+    ['朝5時ちょうど', jst(2026, 12, 18, 5, 0, 0), false],
+    ['朝5時の直後', jst(2026, 12, 18, 5, 0, 1), false],
+    ['夜19時の直前', jst(2026, 12, 18, 18, 59, 59), false],
+    ['夜19時ちょうど', jst(2026, 12, 18, 19, 0, 0), true],
+    ['夜19時の直後', jst(2026, 12, 18, 19, 0, 1), true],
+  ])('%s は夜=%s', (_, sec, night) => {
+    const scene = sceneAt(sec, 0)
+    expect(scene.night).toBe(night)
+    expect(isDarkSky(scene)).toBe(night)
+    expect(iconOf(scene)).toBe(night ? 'night-clear' : 'sunny')
+  })
+})
+
+describe('天気が分からないときの昼夜', () => {
+  it.each([null, undefined, -1])('天気が %s でも、昼夜は時刻で決まる', (code) => {
+    const day = sceneAt(jst(2026, 12, 18, 12), code)
+    const night = sceneAt(jst(2026, 12, 18, 22), code)
+    expect(day).toEqual({ kind: 'clear', intensity: 0.5, night: false })
+    expect(night).toEqual({ kind: 'clear', intensity: 0.5, night: true })
+    expect(sceneLabel(day)).toBe('晴れ')
+    expect(iconOf(day)).toBe('sunny')
+    expect(iconOf(night)).toBe('night-clear')
+    expect(skyOf(day, 12)).toContain('#cbe6ec')
+    expect(skyOf(night, 22)).toContain('#1f2c44')
+  })
+
+  it('天気が分からない朝・夕は、時刻の色になる（夜の境界の直前・直後）', () => {
+    const morning = sceneAt(jst(2026, 12, 18, 5), null)
+    const evening = sceneAt(jst(2026, 12, 18, 18, 59, 59), null)
+    const night = sceneAt(jst(2026, 12, 18, 19), null)
+    expect(skyOf(morning, 5)).toContain('#f6ead8')
+    expect(skyOf(evening, 18)).toContain('#f5dccb')
+    expect(skyOf(night, 19)).toContain('#1f2c44')
+    expect(sceneAt(jst(2026, 12, 18, 4, 59, 59), null).night).toBe(true)
+  })
+})
+
+describe('晴れの背景の時刻の切り替わり', () => {
+  it.each([
+    [5, '#f6ead8'],
+    [9, '#f6ead8'],
+    [10, '#cbe6ec'],
+    [15, '#cbe6ec'],
+    [16, '#f5dccb'],
+    [18, '#f5dccb'],
+  ])('%s時は %s', (hour, color) => {
+    expect(skyOf(sceneOf(0, false), hour)).toContain(color)
+    expect(skyOf(sceneOf(2, false), hour)).toContain(color)
   })
 })
