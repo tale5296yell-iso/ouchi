@@ -1,10 +1,14 @@
 import { CalendarDays, Check, ListChecks, Lock, Plus, Repeat as RepeatIcon } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 
 import { MemberAvatar } from '@/home/MemberAvatar'
 import { ApiError, api } from '@/lib/api'
+import { DAY, startOfDay, ymdOf } from '@/schedule/date'
 import type { Member } from '@/schedule/types'
+import { Sheet } from '@/ui/Sheet'
 import { dueLabel, GROUP_LABELS, type Groups, groupTodos } from './group'
+import { Postpone } from './Postpone'
+import { TodayProgress } from './TodayProgress'
 import { TodoForm } from './TodoForm'
 import { TodoHistory } from './TodoHistory'
 import { PRIORITIES, REPEAT_LABELS, type Todo } from './types'
@@ -17,13 +21,14 @@ import { PRIORITIES, REPEAT_LABELS, type Todo } from './types'
 type Data =
   | { status: 'loading' }
   | { status: 'error'; message: string }
-  | { status: 'ok'; todos: Todo[]; members: Member[] }
+  | { status: 'ok'; todos: Todo[]; members: Member[]; today: number }
 
 type View = { kind: 'list' } | { kind: 'form'; todo?: Todo } | { kind: 'history' }
 
 const nowSec = () => Math.floor(Date.now() / 1000)
 
-export function TodoPage() {
+export function TodoPage({ isChild = false }: { isChild?: boolean }) {
+  const titleId = useId()
   const [data, setData] = useState<Data>({ status: 'loading' })
   const [view, setView] = useState<View>({ kind: 'list' })
   const [reload, setReload] = useState(0)
@@ -32,9 +37,12 @@ export function TodoPage() {
 
   useEffect(() => {
     void reload
+    const today = startOfDay(ymdOf(nowSec()))
     let alive = true
     Promise.all([api<{ todos: Todo[] }>('/todos'), api<{ members: Member[] }>('/family')])
-      .then(([t, f]) => alive && setData({ status: 'ok', todos: t.todos, members: f.members }))
+      .then(
+        ([t, f]) => alive && setData({ status: 'ok', today, todos: t.todos, members: f.members }),
+      )
       .catch(
         (e: unknown) =>
           alive &&
@@ -47,6 +55,19 @@ export function TodoPage() {
       alive = false
     }
   }, [reload])
+
+  // 開いたまま日本の深夜を越えたときも、前の回を達成率に使わない。
+  useEffect(() => {
+    if (data.status !== 'ok') return
+    const timer = setTimeout(
+      () => {
+        setData({ status: 'loading' })
+        setReload((n) => n + 1)
+      },
+      Math.max(0, (data.today + DAY) * 1000 - Date.now()),
+    )
+    return () => clearTimeout(timer)
+  }, [data])
 
   // 画面に戻ったとき（翌朝の PWA など）は、回が変わっているかもしれないので取り直す
   useEffect(() => {
@@ -63,7 +84,7 @@ export function TodoPage() {
     setReload((n) => n + 1)
   }
 
-  if (view.kind === 'form') {
+  if (view.kind === 'form' && view.todo) {
     return (
       <TodoForm
         todo={view.todo}
@@ -122,6 +143,7 @@ export function TodoPage() {
     <>
       <ViewSwitch view="list" onChange={(v) => v === 'history' && setView({ kind: 'history' })} />
 
+      {data.status === 'ok' && <TodayProgress todos={data.todos} start={data.today} />}
       {error && (
         <p role="alert" className="rounded-xl bg-todo/10 p-3">
           {error}
@@ -144,6 +166,7 @@ export function TodoPage() {
         <p className="ui-card p-4 text-ink/70">やることはありません。</p>
       )}
       {groups &&
+        data.status === 'ok' &&
         (Object.keys(GROUP_LABELS) as (keyof Groups)[])
           .filter((k) => groups[k].length > 0)
           .map((k) => (
@@ -162,6 +185,12 @@ export function TodoPage() {
                   <li key={t.id}>
                     <TodoRow
                       todo={t}
+                      today={data.today}
+                      isChild={isChild}
+                      onReload={(message) => {
+                        setError(message ?? '')
+                        setReload((n) => n + 1)
+                      }}
                       members={members}
                       popped={popped === t.id}
                       onToggle={() => void toggle(t)}
@@ -176,11 +205,27 @@ export function TodoPage() {
         type="button"
         onClick={() => setView({ kind: 'form' })}
         disabled={data.status !== 'ok'}
-        className="inline-flex min-h-14 items-center justify-center gap-1.5 rounded-[0.9375rem] ui-todo-add font-bold text-on-strong shadow-sm disabled:opacity-40"
+        className="todo-add inline-flex min-h-14 items-center justify-center gap-1.5 rounded-[0.9375rem] ui-todo-add font-bold text-on-strong shadow-sm disabled:opacity-40"
       >
         <Plus aria-hidden className="size-5" />
         やることを追加
       </button>
+      {view.kind === 'form' && (
+        <Sheet
+          open
+          stickyActions
+          labelledBy={titleId}
+          tone="todo-sheet"
+          onClose={() => setView({ kind: 'list' })}
+        >
+          <TodoForm
+            titleId={titleId}
+            members={members}
+            onDone={back}
+            onCancel={() => setView({ kind: 'list' })}
+          />
+        </Sheet>
+      )}
     </>
   )
 }
@@ -189,12 +234,18 @@ function TodoRow({
   todo: t,
   members,
   popped,
+  today,
+  isChild,
+  onReload,
   onToggle,
   onOpen,
 }: {
   todo: Todo
   members: Member[]
   popped: boolean
+  today: number
+  isChild: boolean
+  onReload: (message?: string) => void
   onToggle: () => void
   onOpen: () => void
 }) {
@@ -203,89 +254,95 @@ function TodoRow({
   const doneBy = members.find((m) => m.id === t.done?.by)
   const sub = t.items.length ? `${t.items.filter((i) => i.done).length}/${t.items.length}` : ''
   return (
-    <div className="ui-row flex items-start gap-2 py-1.5">
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-label={t.done ? `「${t.title}」の完了を取り消す` : `「${t.title}」を完了にする`}
-        aria-pressed={Boolean(t.done)}
-        className="grid size-11 shrink-0 place-items-center"
-      >
-        <span
-          className={`grid size-[1.4rem] place-items-center rounded-full border-[1.5px] transition-colors ${
-            done ? 'border-todo-strong bg-todo-strong text-on-strong' : 'border-input'
-          } ${popped ? 'todo-pop' : ''}`}
-        >
-          {done && <Check aria-hidden className="size-3.5" strokeWidth={3} />}
-        </span>
-      </button>
-      <button
-        type="button"
-        onClick={onOpen}
-        className="flex min-w-0 flex-1 items-start gap-2 py-2 text-left"
-      >
-        <span className="min-w-0 flex-1">
-          <p
-            className={`line-clamp-2 break-words transition-colors ${
-              done ? 'text-muted-foreground line-through' : ''
-            }`}
+    <Postpone todo={t} today={today} isChild={isChild} checking={popped} onReload={onReload}>
+      {(saving) => (
+        <>
+          <button
+            type="button"
+            onClick={onToggle}
+            disabled={saving || popped}
+            aria-label={t.done ? `「${t.title}」の完了を取り消す` : `「${t.title}」を完了にする`}
+            aria-pressed={Boolean(t.done)}
+            className="grid size-11 shrink-0 place-items-center"
           >
-            {t.priority >= 2 && (
-              <span
-                className={`mr-1 rounded px-1.5 text-xs ${
-                  t.priority === 3
-                    ? 'bg-todo-strong text-on-strong'
-                    : 'border border-todo-strong text-todo-strong'
+            <span
+              className={`grid size-[1.4rem] place-items-center rounded-full border-[1.5px] transition-colors ${
+                done ? 'border-todo-strong bg-todo-strong text-on-strong' : 'border-input'
+              } ${popped ? 'todo-pop' : ''}`}
+            >
+              {done && <Check aria-hidden className="size-3.5" strokeWidth={3} />}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpen}
+            disabled={saving || popped}
+            className="todo-title flex min-h-11 min-w-0 flex-1 items-start gap-2 py-2 text-left"
+          >
+            <span className="min-w-0 flex-1">
+              <p
+                className={`line-clamp-2 break-words transition-colors ${
+                  done ? 'text-muted-foreground line-through' : ''
                 }`}
               >
-                {PRIORITIES[t.priority]}
-              </span>
-            )}
-            {t.title}
-          </p>
-          <p className="flex flex-wrap items-center gap-x-2 text-ink/70 text-sm">
-            {t.dueAt !== null && <span>{dueLabel(t.dueAt)}</span>}
-            {t.repeat && (
-              <span className="inline-flex items-center gap-0.5">
-                <RepeatIcon aria-hidden className="size-3" />
-                {REPEAT_LABELS[t.repeat]}
-              </span>
-            )}
-            {t.kind === 'personal' && (
-              <span className="inline-flex items-center gap-0.5">
-                <Lock aria-hidden className="size-3" />
-                自分だけ
-              </span>
-            )}
-            {sub && (
-              <span className="inline-flex items-center gap-0.5">
-                <ListChecks aria-hidden className="size-3" />
-                {sub}
-              </span>
-            )}
-            {t.eventTitle && (
-              <span className="inline-flex min-w-0 items-center gap-0.5">
-                <CalendarDays aria-hidden className="size-3 shrink-0" />
-                <span className="truncate">予定：{t.eventTitle}</span>
-              </span>
-            )}
-            {t.done && doneBy && <span>{doneBy.displayName}が完了</span>}
-          </p>
-        </span>
-        <span className="inline-flex max-w-[38%] shrink-0 items-center gap-1 pt-0.5 text-muted-foreground text-sm">
-          {assignee ? (
-            <>
-              <MemberAvatar member={assignee} size="small" />
-              <span className="wrap-anywhere">{assignee.displayName}</span>
-            </>
-          ) : t.kind === 'personal' ? (
-            ''
-          ) : (
-            '家族'
-          )}
-        </span>
-      </button>
-    </div>
+                {t.priority >= 2 && (
+                  <span
+                    className={`mr-1 rounded px-1.5 text-xs ${
+                      t.priority === 3
+                        ? 'bg-todo-strong text-on-strong'
+                        : 'border border-todo-strong text-todo-strong'
+                    }`}
+                  >
+                    {PRIORITIES[t.priority]}
+                  </span>
+                )}
+                {t.title}
+              </p>
+              <p className="flex flex-wrap items-center gap-x-2 text-ink/70 text-sm">
+                {t.dueAt !== null && <span>{dueLabel(t.dueAt)}</span>}
+                {t.repeat && (
+                  <span className="inline-flex items-center gap-0.5">
+                    <RepeatIcon aria-hidden className="size-3" />
+                    {REPEAT_LABELS[t.repeat]}
+                  </span>
+                )}
+                {t.kind === 'personal' && (
+                  <span className="inline-flex items-center gap-0.5">
+                    <Lock aria-hidden className="size-3" />
+                    自分だけ
+                  </span>
+                )}
+                {sub && (
+                  <span className="inline-flex items-center gap-0.5">
+                    <ListChecks aria-hidden className="size-3" />
+                    {sub}
+                  </span>
+                )}
+                {t.eventTitle && (
+                  <span className="inline-flex min-w-0 items-center gap-0.5">
+                    <CalendarDays aria-hidden className="size-3 shrink-0" />
+                    <span className="truncate">予定：{t.eventTitle}</span>
+                  </span>
+                )}
+                {t.done && doneBy && <span>{doneBy.displayName}が完了</span>}
+              </p>
+            </span>
+            <span className="todo-assignee inline-flex min-w-0 items-center gap-1 text-muted-foreground text-sm">
+              {assignee ? (
+                <>
+                  <MemberAvatar member={assignee} />
+                  <span className="wrap-anywhere">{assignee.displayName}</span>
+                </>
+              ) : t.kind === 'personal' ? (
+                ''
+              ) : (
+                '家族'
+              )}
+            </span>
+          </button>
+        </>
+      )}
+    </Postpone>
   )
 }
 

@@ -92,7 +92,12 @@ export function App() {
           ) : (
             <PlaceholderPage what="予定と車の予約" />
           ))}
-        {tab.id === 'todo' && (me.member ? <TodoPage /> : <PlaceholderPage what="Todo" />)}
+        {tab.id === 'todo' &&
+          (me.member ? (
+            <TodoPage isChild={me.member.role === 'child'} />
+          ) : (
+            <PlaceholderPage what="Todo" />
+          ))}
         {tab.id === 'kondate' &&
           (me.member ? (
             <Suspense fallback={<p className="text-ink/70">読み込んでいます…</p>}>

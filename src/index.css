@@ -9,6 +9,7 @@
 @import "./schedule/day-timeline.css";
 @import "./schedule/month-calendar.css";
 @import "./schedule/week-overview.css";
+@import "./todo/todo.css";
 
 /* 端末を優先するかどうかは表示設定に任せる。こんだての dark: も同じ条件。 */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));

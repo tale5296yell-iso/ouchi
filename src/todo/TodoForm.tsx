@@ -1,7 +1,7 @@
 import { Trash2 } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
-
 import { Photos } from '@/attach/Photos'
+import { MemberAvatar } from '@/home/MemberAvatar'
 import { ApiError, api } from '@/lib/api'
 import {
   DAY,
@@ -109,11 +109,13 @@ const field = 'ui-field'
 
 export function TodoForm({
   todo,
+  titleId,
   members,
   onDone,
   onCancel,
 }: {
   todo?: Todo
+  titleId?: string
   members: Member[]
   onDone: () => void
   onCancel: () => void
@@ -125,6 +127,7 @@ export function TodoForm({
   const [busy, setBusy] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const id = useId()
+  const assignee = members.find((m) => m.id === draft.assigneeMemberId)
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }))
   // 種類を変えられるのは作った本人だけ（サーバーも断る）
   const kindLocked = Boolean(todo && !todo.mine)
@@ -178,13 +181,15 @@ export function TodoForm({
 
   return (
     <form
-      className="flex flex-col gap-4"
+      className="todo-form flex flex-col gap-4"
       onSubmit={(e) => {
         e.preventDefault()
         void save()
       }}
     >
-      <h2 className="text-xl text-todo-strong">{todo ? 'やることを変える' : 'やることを追加'}</h2>
+      <h2 id={titleId} className="text-xl text-todo-strong">
+        {todo ? 'やることを変える' : 'やることを追加'}
+      </h2>
 
       <label className="flex flex-col gap-1">
         <span className="font-bold">件名</span>
@@ -220,7 +225,9 @@ export function TodoForm({
 
       {draft.kind === 'assigned' && (
         <label className="flex flex-col gap-1">
-          <span className="font-bold">担当者</span>
+          <span className="inline-flex items-center gap-2 font-bold">
+            担当者{assignee && <MemberAvatar member={assignee} />}
+          </span>
           <select
             className={field}
             value={draft.assigneeMemberId}
@@ -261,7 +268,7 @@ export function TodoForm({
         </div>
       </fieldset>
 
-      <fieldset className="grid grid-cols-2 gap-2">
+      <fieldset className="todo-due grid grid-cols-2 gap-2">
         <legend className="mb-1 font-bold">期限（なくてもよい）</legend>
         <input
           type="date"
@@ -380,35 +387,38 @@ export function TodoForm({
         <p className="text-ink/70 text-sm">写真は、保存した後に開き直すと足せます。</p>
       )}
 
-      {error && (
-        <div role="alert" className="flex flex-col gap-2 rounded-xl bg-todo/10 p-3">
-          <p>{error}</p>
-          {latest && (
-            <button
-              type="button"
-              className="min-h-11 self-start rounded-xl border border-input bg-card px-4 font-bold"
-              onClick={() => {
-                setDraft(draftOf(latest))
-                setVersion(latest.version)
-                setLatest(null)
-                setError('')
-              }}
-            >
-              最新の内容で編集し直す
-            </button>
-          )}
-        </div>
-      )}
+      <div className="todo-save flex flex-col gap-2">
+        {error && (
+          <div role="alert" className="flex flex-col gap-2 rounded-xl bg-todo/10 p-3">
+            <p>{error}</p>
+            {latest && (
+              <button
+                type="button"
+                className="min-h-11 self-start rounded-xl border border-input bg-card px-4 font-bold"
+                onClick={() => {
+                  setDraft(draftOf(latest))
+                  setVersion(latest.version)
+                  setLatest(null)
+                  setError('')
+                }}
+              >
+                最新の内容で編集し直す
+              </button>
+            )}
+          </div>
+        )}
 
-      <button
-        type="submit"
-        disabled={busy || latest !== null}
-        className="min-h-12 rounded-xl bg-todo-strong font-bold text-on-strong disabled:opacity-50"
-      >
-        {busy ? '保存しています…' : '保存する'}
-      </button>
+        <button
+          type="submit"
+          disabled={busy || latest !== null}
+          className="min-h-12 rounded-xl bg-todo-strong font-bold text-on-strong disabled:opacity-50"
+        >
+          {busy ? '保存しています…' : '保存する'}
+        </button>
+      </div>
       <button
         type="button"
+        disabled={busy}
         onClick={onCancel}
         className="min-h-11 rounded-xl border border-input font-bold"
       >
@@ -470,7 +480,11 @@ function EventPicker({
         setEvents(
           r.events
             .filter(isDetailed)
-            .filter((e) => (seen.has(e.id) ? false : (seen.add(e.id), true)))
+            .filter((e) => {
+              if (seen.has(e.id)) return false
+              seen.add(e.id)
+              return true
+            })
             .map((e) => ({ id: e.id, label: `${e.allDay ? '終日' : hhmm(e.startAt)} ${e.title}` })),
         )
       })
