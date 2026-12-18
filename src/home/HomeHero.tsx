@@ -3,8 +3,6 @@ import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'reac
 
 import { jstLabels } from '@/app/Layout'
 import type { Navigate } from '@/app/usePath'
-import type { HomeData } from '@/kondate/api/schema'
-import { hasAllergy } from '@/kondate/lib/allergen'
 import type { DayForecast } from '@/prep/weather'
 import { DAY, dateInput, startOfDay, type Ymd, ymdOf } from '@/schedule/date'
 import { type CarConflict, isDetailed, type Member } from '@/schedule/types'
@@ -45,7 +43,6 @@ export function HomeHero({
   const [broken, setBroken] = useState<Record<string, boolean>>({})
   const today: Ymd = ymdOf(now)
   const from = startOfDay(today)
-  const ymd = `${today.y}-${String(today.m).padStart(2, '0')}-${String(today.d).padStart(2, '0')}`
 
   const hour = jstHour(now)
   const tomorrow = hour >= 20 ? dateInput(from + DAY) : null
@@ -60,7 +57,6 @@ export function HomeHero({
     days?: DayForecast[]
   }>('/weather', tick)
   const conflictsFresh = useFresh<{ conflicts: CarConflict[] }>('/car/conflicts', tick)
-  const kondate = useFresh<HomeData>(`/kondate/home?date=${ymd}`, tick)
   // 主役 5（次の予定）とシートの中身。見る人の権限で API が削った後の値だけ
   const { cars, events } = schedule
   const members = family.status === 'ok' ? family.value.members : []
@@ -75,9 +71,7 @@ export function HomeHero({
     conflictsFresh.status === 'ok'
       ? conflictsFresh.value.conflicts.length
       : (conflictsFresh.last?.value.conflicts.length ?? null)
-  const allergy =
-    kondate.status === 'ok' &&
-    kondate.value.meals.some((m) => m.dishes.some((d) => hasAllergy(d.ngMatches)))
+  const allergy = feed.meals.status === 'ok' && feed.meals.allergy
   const visibleEvents = events.map((e) => ({
     id: e.id,
     startAt: e.startAt,
@@ -292,6 +286,23 @@ export function HomeHero({
           })()}
       </section>
       {children}
+      {allergy && hero.kind !== '1b' && (
+        <button
+          type="button"
+          className="min-h-11 rounded-xl border border-red-700 p-3 text-left font-bold text-red-700"
+          onClick={opener({ kind: 'kondate' })}
+        >
+          アレルギーに注意の料理があります。今日のこんだてを見る
+        </button>
+      )}
+      {feed.meals.status === 'error' && (
+        <p role="alert" className="text-sm text-red-700">
+          アレルギーの注意を確認できません。
+          <button type="button" className="min-h-11 px-2 underline" onClick={feed.meals.retry}>
+            献立を再確認
+          </button>
+        </p>
+      )}
       {tomorrow && (
         <HomeTonight
           state={prep}

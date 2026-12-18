@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
-import { startOfDay, ymdOf } from '@/schedule/date'
+import { dateInput, startOfDay, ymdOf } from '@/schedule/date'
 import { route } from '@/test/route'
 import { HomeToday, homeResponse, KONDATE_URL } from './homeFixture'
 
@@ -37,7 +37,8 @@ const todo = (over: Record<string, unknown>) => ({
 
 function serve(over: Record<string, () => Response> = {}) {
   return route({
-    'GET /api/kondate/status': () => Response.json({ enabled: false, ngConfirmed: false }),
+    'GET /api/kondate/home': () =>
+      Response.json({ error: { code: 'kondate_closed' } }, { status: 403 }),
     'GET /api/home/schedule': () =>
       homeResponse([
         {
@@ -160,10 +161,9 @@ describe('ホームの「今日」', () => {
         : [],
     })
     serve({
-      'GET /api/kondate/status': () => Response.json({ enabled: true, ngConfirmed: true }),
       'GET /api/kondate/home': () =>
         Response.json({
-          date: '2026-12-17',
+          date: dateInput(now),
           weekPlannedCount: 1,
           meals: [
             { slot: 'lunch', dishes: [] },

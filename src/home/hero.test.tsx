@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 
+import { dateInput } from '@/schedule/date'
 import { route } from '@/test/route'
 import { type HeroCar, type HeroInput, pickHero } from './heroPick'
 import { HomeHero, homeResponse } from './homeFixture'
@@ -214,4 +215,28 @@ describe('20時以降の持ち物の優先順', () => {
     expect(at(3600)).toBe('3')
     expect(at(3601)).toBe('4')
   })
+})
+
+it('車の重なりと同時でも献立のアレルギーを確認できる', async () => {
+  const calls = route({
+    'GET /api/family': () => Response.json({ members: [] }),
+    'GET /api/weather': () => Response.json({ current: null }),
+    'GET /api/home/schedule': () => homeResponse(),
+    'GET /api/car/conflicts': () => Response.json({ conflicts: [{ id: 'c1' }] }),
+    'GET /api/kondate/home': () =>
+      Response.json({
+        date: dateInput(Math.floor(Date.now() / 1000)),
+        meals: [
+          { slot: 'dinner', dishes: [{ ngMatches: [{ severity: 'allergy', ngName: 'えび' }] }] },
+        ],
+      }),
+  })
+  render(<HomeHero onNavigate={vi.fn()} />)
+  expect(
+    await screen.findByRole('button', {
+      name: /アレルギーに注意の料理があります。今日のこんだてを見る/,
+    }),
+  ).toBeInTheDocument()
+  expect(screen.getByText('重なって')).toBeInTheDocument()
+  expect(calls.filter((c) => c.key.startsWith('GET /api/kondate/home?'))).toHaveLength(1)
 })

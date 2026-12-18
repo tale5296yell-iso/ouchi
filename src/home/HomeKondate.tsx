@@ -1,23 +1,20 @@
 import { ExternalLink, MoonStar, ShoppingBasket, Sun, TriangleAlert } from 'lucide-react'
-import { useEffect, useState } from 'react'
-
-import type { HomeData, PlanDish, TodayMeal } from '@/kondate/api/schema'
-import { today } from '@/kondate/lib/date'
-import { api } from '@/lib/api'
+import type { PlanDish, TodayMeal } from '@/kondate/api/schema'
 import { Card, Section } from '@/ui/ui'
+import type { HomeMeals } from './useHomeMeals'
 import './homeKondate.css'
 
 /*
  * ホームの「こんだて」（K-2、docs/plans/kondate-merge.md の 4.1）。
  * - こんだてを使い始めた家族：今日の昼と夜。料理を押すとレシピ、枠を押すと献立へ
  * - まだの家族（いその家族は K-5 まで）：今のこんだてのアプリへのリンクだけ
- * - 読めなかったときも、リンクだけを出す（ホームの他の欄を止めない）
+ * - 読めなかったときは、利用前と区別して再試行を出す
  */
 
 /** こんだて（今のアプリ。移し替えの後に消す） */
 export const KONDATE_URL = 'https://kondate.kondate-home.workers.dev'
 
-type State = { status: 'loading' } | { status: 'closed' } | { status: 'ok'; home: HomeData }
+type Props = { state: HomeMeals; onNavigate?: Navigate }
 
 type Navigate = (path: string) => void
 
@@ -106,25 +103,18 @@ function Meal({ meal, onNavigate }: { meal: TodayMeal; onNavigate: Navigate }) {
   )
 }
 
-function HomeKondateBody({ onNavigate }: { onNavigate?: Navigate }) {
-  const [state, setState] = useState<State>({ status: 'loading' })
-  useEffect(() => {
-    let alive = true
-    ;(async () => {
-      const st = await api<{ enabled: boolean }>('/kondate/status')
-      if (!st.enabled) return { status: 'closed' } as const
-      const home = await api<HomeData>(`/kondate/home?date=${today()}`)
-      return { status: 'ok', home } as const
-    })()
-      .then((s) => alive && setState(s))
-      .catch(() => alive && setState({ status: 'closed' }))
-    return () => {
-      alive = false
-    }
-  }, [])
-
+function HomeKondateBody({ state, onNavigate }: Props) {
+  if (state.status === 'error')
+    return (
+      <p>
+        今日のこんだてを確認できません。
+        <button className="min-h-11 px-2 underline" type="button" onClick={state.retry}>
+          もう一度読み込む
+        </button>
+      </p>
+    )
   if (state.status === 'loading') return <p className="text-ink/70">読み込んでいます…</p>
-  if (state.status === 'closed' || !onNavigate) {
+  if (state.status !== 'ok' || !onNavigate) {
     return (
       <a
         href={KONDATE_URL}
@@ -161,11 +151,11 @@ function HomeKondateBody({ onNavigate }: { onNavigate?: Navigate }) {
 }
 
 /** ホームの「今日のこんだて」（見出しはカードの外。段階U の U-2） */
-export function HomeKondate({ onNavigate }: { onNavigate?: Navigate }) {
+export function HomeKondate(props: Props) {
   return (
     <Section id="home-kondate" title="今日のこんだて">
       <Card className="flex flex-col gap-2 p-[16px]">
-        <HomeKondateBody onNavigate={onNavigate} />
+        <HomeKondateBody {...props} />
       </Card>
     </Section>
   )
