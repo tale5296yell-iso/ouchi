@@ -1,11 +1,13 @@
 # AI レビューの入口（dev-kit のひな形）
 #
 # PR が「レビュー待ち」になったときと、その後のプッシュのたびに、PR 全体の変更の大きさを見て、レビューを回すかを決める。
-# 後からのプッシュでは、前より重いレベル（回さない → Codex → 両方）になったときと、自動修正の直後に回す（2026-12-16。後から足した変更が
-# レビューを抜けないように）。回したレベルは PR のラベル ai-review:codex・ai-review:full に残す。
-#   文書だけ・小さい変更 → 回さない（CI だけ）
-#   ふつうの変更           → Codex だけ
-#   大きい・危ない所       → Codex と Claude
+# 重要度（level）と依頼先（mode）を分ける。ai-review:claude と ai-review:codex は同じ標準の印。
+# ai-review:full は重要箇所の印。どのラベルも確認完了の証明には使わない。
+#   skip  文書だけ・小さい変更は省略
+#   codex 標準。codex/* は Claude、ほかは Codex。初回の自動修正直後は Codex
+#   full  重要箇所は両者。ワークフロー変更時は Codex と本人が確認し、自動修正しない。
+#         同時に .github/ 内を変えても同様。他の重要箇所や強制確認を含めば両者が必要なため別 PR を推奨。
+# 一度依頼した後は重要度が上がったときと、初回の自動修正直後だけ再依頼する。
 # 判定に AI は使わない。人はラベル「review:full」「review:skip」で上書きできる。
 # 下書き（draft）の PR では何も回らない。
 #
@@ -41,10 +43,16 @@ jobs:
       issues: write
     outputs:
       level: ${{ steps.decide.outputs.level }}
+      mode: ${{ steps.decide.outputs.mode }}
+      workflow: ${{ steps.decide.outputs.workflow }}
       follow: ${{ steps.decide.outputs.follow }}
     steps:
       - uses: actions/checkout@v6
         with:
+          # PR 側で危険箇所の指定が消されても、基点の規則で判定する。
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: .github
+          persist-credentials: false
           fetch-depth: 1
       - id: decide
         env:
@@ -57,11 +65,13 @@ jobs:
           SMALL: ${{ vars.AI_REVIEW_SMALL_LINES || '30' }}
         run: |
           set -euo pipefail
-          # 信頼する修正報告に記録した「修正前→修正後」のプッシュだけを再確認する。
           info=$(gh api "repos/$REPO/pulls/$PR")
-          if ! jq -e --arg head "$HEAD_SHA" '.state=="open" and (.draft|not) and .head.sha==$head' <<<"$info" >/dev/null; then exit 0; fi
+          if ! jq -e --arg head "$HEAD_SHA" '.state=="open" and .draft==false and .head.sha==$head' <<<"$info" >/dev/null; then exit 0; fi
+          branch=$(jq -er '.head.ref | select(type=="string" and length>0)' <<<"$info")
           labels=$(jq -r '.labels[].name' <<<"$info")
-          if grep -qx '人の確認待ち' <<<"$labels"; then exit 0; fi
+          if grep -Exq '人の確認待ち|review:skip' <<<"$labels"; then echo 'ラベルで skip'; exit 0; fi
+
+          # 信頼する修正報告に記録した「修正前→修正後」のプッシュだけを再確認する。
           follow=no
           if [ "$ACTION" = synchronize ] && grep -qx 'AIの直し-v2-1' <<<"$labels"; then
             marker="<!-- ai-fix:v2 1 $BEFORE $HEAD_SHA -->"
@@ -69,70 +79,87 @@ jobs:
             if grep -Fxq -- "$marker" <<<"$notes"; then follow=yes; fi
           fi
           echo "follow=$follow" >>"$GITHUB_OUTPUT"
-          if grep -qx 'review:skip' <<<"$labels"; then echo "level=skip" >>"$GITHUB_OUTPUT"; echo "ラベルで skip"; exit 0; fi
           rank() { case "$1" in full) echo 2 ;; codex) echo 1 ;; *) echo 0 ;; esac; }
           prev=skip
           if grep -qx 'ai-review:full' <<<"$labels"; then prev=full
-          elif grep -qx 'ai-review:codex' <<<"$labels"; then prev=codex
+          elif grep -Exq 'ai-review:(codex|claude)' <<<"$labels"; then prev=codex
           fi
-          # 決めたレベルで回すか（後からのプッシュでは、前より重いときだけ）。回すなら印のラベルを付ける
-          finish() {
-            local level=$1
-            if [ "$follow" = yes ]; then
-              if [ "$prev" = full ] || [ "$level" = full ]; then level=full; else level=codex; fi
-            elif [ "$ACTION" = synchronize ] && [ "$(rank "$level")" -le "$(rank "$prev")" ]; then
-              echo "前に回したレベル（$prev）より重くないので、回さない（$level）"
-              level=skip
-            fi
-            if [ "$level" != skip ]; then
-              gh api "repos/$REPO/issues/$PR/labels" -f "labels[]=ai-review:$level" >/dev/null
-            fi
-            echo "level=$level" >>"$GITHUB_OUTPUT"
-            exit 0
-          }
-          if grep -qx 'review:full' <<<"$labels"; then echo "ラベルで full"; finish full; fi
-
-          files=$(gh pr view "$PR" --json files --jq '.files[].path')
-          lines=$(gh pr view "$PR" --json additions,deletions --jq '.additions + .deletions')
-
+          # 全ページを確認し、移動元も含める。一部しか取得できなければ依頼先を決めない。
+          count=$(jq -er '.changed_files' <<<"$info")
+          files=$(gh api "repos/$REPO/pulls/$PR/files?per_page=100" --paginate --slurp |
+            jq -er --argjson count "$count" '
+              add | if length != $count then error("変更一覧が不完全です") else .[] end |
+              (.filename, .previous_filename // empty) |
+              if length==0 or test("[\r\n]") then error("変更パスが不正です") else . end')
+          lines=$(jq -er '.additions + .deletions' <<<"$info")
+          workflow=no
           risky=no
-          if [ -f .github/ai-review-paths.txt ]; then
-            while IFS= read -r f; do
-              while IFS= read -r p; do
-                p=${p%$'\r'}  # Windows で書いた CRLF の行末を落とす
-                case "$p" in ''|'#'*) continue ;; esac
-                # shellcheck disable=SC2053
-                if [[ "$f" == $p ]]; then risky=yes; echo "危ない所：$f（$p）"; fi
-              done < .github/ai-review-paths.txt
-            done <<<"$files"
-          fi
-
+          github_risky=no
           docs_only=yes
           while IFS= read -r f; do
+            if [[ "$f" == .github/workflows/* ]]; then workflow=yes; continue; fi
             case "$f" in *.md|docs/*) ;; *) docs_only=no ;; esac
+            while IFS= read -r p || [ -n "$p" ]; do
+              p=${p%$'\r'}
+              case "$p" in ''|'#'*) continue ;; esac
+              # shellcheck disable=SC2053
+              if [[ "$f" == $p ]]; then
+                if [[ "$f" == .github/* ]]; then github_risky=yes; else risky=yes; fi
+                break
+              fi
+            done < .github/ai-review-paths.txt
           done <<<"$files"
-
-          if [ "$risky" = yes ]; then level=full
+          echo "workflow=$workflow" >>"$GITHUB_OUTPUT"
+          if grep -qx 'review:full' <<<"$labels"; then risky=yes; fi
+          if [ "$risky" = yes ] || [ "$github_risky" = yes ] || [ "$workflow" = yes ]; then level=full
           elif [ "$docs_only" = yes ]; then level=skip
           elif [ "$lines" -lt "$SMALL" ]; then level=skip
           else level=codex
           fi
-          echo "変えた行：$lines、文書だけ：$docs_only、危ない所：$risky → $level"
-          finish "$level"
+          if [ "$follow" = yes ]; then
+            if [ "$prev" = full ] || [ "$level" = full ]; then level=full; else level=codex; fi
+          elif [ "$(rank "$level")" -le "$(rank "$prev")" ]; then
+            level=skip
+          fi
+
+          mode=$level
+          label="ai-review:$level"
+          if [ "$level" = codex ] && [ "$follow" = no ] && [[ "$branch" == codex/?* ]]; then
+            mode=claude
+            label=ai-review:claude
+          elif [ "$level" = full ] && [ "$workflow" = yes ] && [ "$risky" = no ] &&
+              ! { [ "$prev" = full ] && [ "$follow" = yes ]; }; then
+            mode=codex
+            echo '::notice::ワークフローの変更です。マージ前に本人の確認も必要です。'
+          fi
+          if [ "$level" != skip ]; then
+            # 一覧の取得中に対象が変わったら、新しい版の依頼を古いラベルで妨げない。
+            latest=$(gh api "repos/$REPO/pulls/$PR")
+            if ! jq -e --arg head "$HEAD_SHA" '.state=="open" and .draft==false and .head.sha==$head and
+              all(.labels[]; .name!="review:skip" and .name!="人の確認待ち")' <<<"$latest" >/dev/null; then exit 0; fi
+            gh api "repos/$REPO/issues/$PR/labels" -f "labels[]=$label" |
+              jq -e --arg expected "$label" 'any(.[]; .name==$expected)' >/dev/null
+          fi
+          echo "変更行数 $lines、重要度 $level、依頼先 $mode"
+          echo "level=$level" >>"$GITHUB_OUTPUT"
+          echo "mode=$mode" >>"$GITHUB_OUTPUT"
 
   codex:
     name: Codex にレビューを頼む
     needs: gate
-    if: needs.gate.outputs.level == 'codex' || needs.gate.outputs.level == 'full'
+    if: needs.gate.outputs.mode == 'codex' || needs.gate.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       pull-requests: write
+    outputs:
+      requested: ${{ steps.request.outputs.requested }}
     steps:
       # Codex は、ボット（github-actions）が書いた「@codex review」を無視する（2026-12-15、quiz-rpg で確かめた）。
       # だから人のトークン（シークレット AI_PUSH_TOKEN。リポジトリを絞った fine-grained PAT）で書く。
       # 無ければ、人が自分で書くように頼むコメントを残す。
-      - env:
+      - id: request
+        env:
           GH_TOKEN: ${{ secrets.AI_PUSH_TOKEN || github.token }}
           HAS_PAT: ${{ secrets.AI_PUSH_TOKEN != '' }}
           PR: ${{ github.event.pull_request.number }}
@@ -152,6 +179,7 @@ jobs:
             gh pr comment "$PR" --repo "$REPO" --body "@codex review
           $scope
           日本語で、P0・P1 の指摘だけを書いてください。"
+            echo "requested=yes" >>"$GITHUB_OUTPUT"
           else
             echo "::warning::AI_PUSH_TOKEN が無いので、Codex を呼べません"
             gh pr comment "$PR" --repo "$REPO" --body "シークレット AI_PUSH_TOKEN が無いので、Codex を呼べませんでした（Codex はボットの呼びかけに応じない）。人が「@&#8203;codex review」と書いてください。"
@@ -160,7 +188,7 @@ jobs:
   claude:
     name: Claude のレビュー
     needs: gate
-    if: needs.gate.outputs.level == 'full'
+    if: needs.gate.outputs.mode == 'claude' || needs.gate.outputs.mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -174,7 +202,21 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 1
+          persist-credentials: false
+      - id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          info=$(gh api "repos/$REPO/pulls/$PR")
+          if jq -e --arg head "$HEAD_SHA" '.state=="open" and .draft==false and .head.sha==$head and all(.labels[]; .name!="review:skip" and .name!="人の確認待ち")' <<<"$info" >/dev/null; then
+            echo "go=yes" >>"$GITHUB_OUTPUT"
+          fi
       - id: review
+        if: steps.current.outputs.go == 'yes'
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -185,13 +227,39 @@ jobs:
             --allowedTools "mcp__github_inline_comment__create_inline_comment" --max-turns 30
             --append-system-prompt "PR への投稿は日本語です。対象は ${{ github.event.pull_request.head.sha }} です。対象の版の確認を完了したときだけ complete を true にしてください。head は確認した40桁の版、required は今回の P0・P1・必須の指摘だけをファイル名、行、再現条件とともに1件ずつ記載し、なければ空配列にします。"
             --json-schema '{"type":"object","properties":{"head":{"type":"string"},"complete":{"type":"boolean"},"required":{"type":"array","items":{"type":"string"}}},"required":["head","complete","required"]}'
+      # 成功表示だけで完了と見なさない。指摘の本文はログに出さない。
+      - name: Claude の確認対象と結果を照合
+        id: receipt
+        if: steps.current.outputs.go == 'yes'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RESULT: ${{ steps.review.outputs.structured_output }}
+        run: |
+          set -euo pipefail
+          if status=$(jq -ser --arg head "$HEAD_SHA" '
+            if length != 1 then error("件数不明") else .[0] end |
+            if .head != $head or .complete != true or (.required|type) != "array"
+              or any(.required[]; type != "string" or (test("\\S") | not)) then error("未完了")
+            elif (.required|length)==0 then "clean" else "findings" end' <<<"$RESULT" 2>/dev/null); then
+            echo "status=$status" >>"$GITHUB_OUTPUT"
+          else
+            echo "::warning::Claude の確認結果を現版と照合できません"
+          fi
+      - name: Claude の完了を確認（必須なし）
+        if: steps.receipt.outputs.status == 'clean'
+        run: echo "対象の版を確認済み"
+      - name: Claude の完了を確認（必須あり）
+        if: steps.receipt.outputs.status == 'findings'
+        run: echo "修正結果の確認が必要"
 
   claude-fix:
-    name: 両方の結果を集めて1回だけ判定
+    name: Claude 単独または両者の結果で1回だけ判定
     needs: [gate, codex, claude]
     if: >-
-      !cancelled() && needs.gate.outputs.level == 'full' &&
-      needs.codex.result == 'success'
+      !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.workflow == 'no' &&
+      ((needs.gate.outputs.mode == 'claude' && needs.codex.result == 'skipped') ||
+       (needs.gate.outputs.mode == 'full' && needs.codex.result == 'success' &&
+        needs.codex.outputs.requested == 'yes'))
     permissions:
       contents: write
       pull-requests: write
@@ -199,5 +267,6 @@ jobs:
       id-token: write
     uses: ./.github/workflows/ai-fix.yml
     with:
+      review_mode: ${{ needs.gate.outputs.mode }}
       claude_result: ${{ needs.claude.result == 'success' && needs.claude.outputs.result || '{}' }}
     secrets: inherit

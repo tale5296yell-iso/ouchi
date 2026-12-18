@@ -1,4 +1,4 @@
-# 標準は Codex のレビュー投稿、両者確認は ai-review からの集約だけを通す。
+# Codex 単独はレビュー投稿、Claude 単独と両者確認は ai-review からの集約だけを通す。
 # .github/scripts/ai-fix*.mjs と ai-review.yml を同じ版で導入する。
 name: AI の直し
 on:
@@ -6,6 +6,9 @@ on:
     types: [submitted]
   workflow_call:
     inputs:
+      review_mode:
+        type: string
+        required: true
       claude_result:
         type: string
         required: true
@@ -35,6 +38,7 @@ jobs:
       REPO: ${{ github.repository }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       COLLECT: ${{ github.event_name == 'pull_request' }}
+      REVIEW_MODE: ${{ github.event_name == 'pull_request_review' && 'codex' || inputs.review_mode }}
       CODEX_BOT: ${{ vars.CODEX_BOT || 'chatgpt-codex-connector[bot]' }}
       MAX_ROUNDS: ${{ vars.AI_FIX_MAX_ROUNDS || '2' }}
     steps:
@@ -55,6 +59,11 @@ jobs:
               exit 0
             fi
           done
+          if ! grep -Fxq '// ai-fix:review-mode-v1' rules/.github/scripts/ai-fix.mjs; then
+            echo '::notice::基点が担当別の確認に未対応です。自動修正をせず、手動で確認してください。'
+            echo 'go=no' >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
           cp rules/.github/scripts/ai-fix{,-guard}.mjs "$RUNNER_TEMP/"
           echo 'go=yes' >>"$GITHUB_OUTPUT"
       - name: 対象の照合と修正の予約
