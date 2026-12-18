@@ -27,7 +27,7 @@ export function codexEvidence({
     return 'missing'
   const byBot = (item) => item?.user?.type === 'Bot' && item.user.login === bot
   let clean = false
-  let unresolved = false
+  let unresolved = null // 現版の集計が届くまでは解消済みと扱わない。
   const optional = new Set()
   let findings = false
 
@@ -57,8 +57,8 @@ export function codexEvidence({
       typeof state.has_unresolved_findings !== 'boolean'
     )
       return 'invalid'
-    if (state.has_unresolved_findings) unresolved = true
-    else clean = true
+    unresolved ||= state.has_unresolved_findings
+    if (!unresolved) clean = true
   }
 
   for (const r of reviews) {
@@ -81,6 +81,23 @@ export function codexEvidence({
   if (optional.size) {
     // 必須の印がないだけでは足りない。現版の全指摘が正式レビューに紐づく P2/P3 の場合だけ例外。
     const minor = /^(?:\*\*)?(?:<sub>)*!?\[?P[23](?= Badge\]|\]|\s|[：:])/u
+    // 未解決の集計は版をまたぐ。旧版の必須指摘や、軽微と確認できない記録を見落とさない。
+    if (unresolved !== false) {
+      const earlier = new Set()
+      for (const r of reviews) {
+        if (!byBot(r) || r.pull_request_url !== pull.url || r.commit_id === head) continue
+        if (r.state === 'CHANGES_REQUESTED') return 'findings'
+        if (r.state !== 'COMMENTED') continue
+        const result = codexResult(pull, r, lines, bot)
+        if (!result || result.required.length) return 'findings'
+        earlier.add(r.id)
+      }
+      for (const l of lines) {
+        if (!byBot(l) || l.original_commit_id === head || l.in_reply_to_id != null) continue
+        if (!earlier.has(l.pull_request_review_id) || !minor.test(l.body.trimStart()))
+          return 'findings'
+      }
+    }
     for (const l of lines) {
       if (!byBot(l) || l.original_commit_id !== head || l.in_reply_to_id != null) continue
       if (
