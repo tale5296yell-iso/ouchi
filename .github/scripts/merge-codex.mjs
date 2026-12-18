@@ -27,6 +27,8 @@ export function codexEvidence({
     return 'missing'
   const byBot = (item) => item?.user?.type === 'Bot' && item.user.login === bot
   let clean = false
+  let unresolved = false
+  const optional = new Set()
   let findings = false
 
   // 指摘なしの定型文だけでは未解決の指摘が残る場合がある。冒頭の機械用記録を照合する。
@@ -55,7 +57,7 @@ export function codexEvidence({
       typeof state.has_unresolved_findings !== 'boolean'
     )
       return 'invalid'
-    if (state.has_unresolved_findings) findings = true
+    if (state.has_unresolved_findings) unresolved = true
     else clean = true
   }
 
@@ -72,8 +74,24 @@ export function codexEvidence({
       const result = codexResult(pull, r, lines, bot)
       if (!result) return 'invalid'
       if (result.required.length) findings = true
+      else optional.add(r.id)
     } else return 'missing'
   }
   if (findings) return 'findings'
+  if (optional.size) {
+    // 必須の印がないだけでは足りない。現版の全指摘が正式レビューに紐づく P2/P3 の場合だけ例外。
+    const minor = /^(?:\*\*)?(?:<sub>)*!?\[?P[23](?= Badge\]|\]|\s|[：:])/u
+    for (const l of lines) {
+      if (!byBot(l) || l.original_commit_id !== head || l.in_reply_to_id != null) continue
+      if (
+        l.pull_request_url !== pull.url ||
+        !optional.has(l.pull_request_review_id) ||
+        !minor.test(l.body.trimStart())
+      )
+        return 'invalid'
+    }
+    return 'clean'
+  }
+  if (unresolved) return 'findings'
   return clean ? 'clean' : 'missing'
 }

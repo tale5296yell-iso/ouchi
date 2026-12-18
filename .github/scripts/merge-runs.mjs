@@ -17,16 +17,15 @@ function runsFor({ get, repo, number, head }) {
 const succeeded = (item) => item.status === 'completed' && item.conclusion === 'success'
 const active = (run) => run.status !== 'completed'
 
-function runJob({ get, repo, head, number }, run, name, base) {
+// pull_requests の先頭と基点は後で変わる。PR 番号だけを使い、版は実行とジョブで照合する。
+function runJob({ get, repo, head, number }, run, name) {
   if (
     !run ||
     active(run) ||
     !['success', 'skipped'].includes(run.conclusion) ||
     !Number.isSafeInteger(run.run_attempt) ||
     run.head_repository?.full_name !== repo ||
-    !run.pull_requests?.some(
-      (pr) => pr.number === number && pr.head?.sha === head && (!base || pr.base?.sha === base),
-    )
+    !run.pull_requests?.some((pr) => pr.number === number)
   )
     return null
   const jobs = get(`repos/${repo}/actions/runs/${run.id}/jobs?per_page=100`)
@@ -50,9 +49,9 @@ export function inspectRuns(options) {
   const runs = runsFor(options)
   const reasons = []
   if (needTest) {
-    // 実行履歴の PR 情報だけに頼らず、確認時点の組も照合する。
+    // 基点はテストで実際に確認したマージコミットの親の記録で確かめる。
     const run = runs('check')[0]
-    const steps = passedSteps(run, runJob(options, run, 'check', base))
+    const steps = passedSteps(run, runJob(options, run, 'check'))
     if (!base || !steps.includes('確認') || !steps.includes(`確認した組 ${base} ${head}`)) {
       reasons.push('現版と最新の基点を組み合わせたテストの成功を確認できません。')
     }

@@ -166,6 +166,8 @@ jobs:
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           FOLLOW: ${{ needs.gate.outputs.follow }}
+          WORKFLOW: ${{ needs.gate.outputs.workflow }}
+          MODE: ${{ needs.gate.outputs.mode }}
         run: |
           set -euo pipefail
           info=$(gh api "repos/$REPO/pulls/$PR")
@@ -176,14 +178,18 @@ jobs:
           scope="対象の版 $HEAD_SHA"
           if [ "$FOLLOW" = yes ]; then scope="$scope の直前の自動修正だけを確認してください。"; fi
           if [ "$HAS_PAT" = true ]; then
-            gh pr comment "$PR" --repo "$REPO" --body "@codex review
+            body="@codex review
           $scope
           日本語で、P0・P1 の指摘だけを書いてください。"
-            echo "requested=yes" >>"$GITHUB_OUTPUT"
           else
             echo "::warning::AI_PUSH_TOKEN が無いので、Codex を呼べません"
-            gh pr comment "$PR" --repo "$REPO" --body "シークレット AI_PUSH_TOKEN が無いので、Codex を呼べませんでした（Codex はボットの呼びかけに応じない）。人が「@&#8203;codex review」と書いてください。"
+            body="シークレット AI_PUSH_TOKEN が無いので、Codex を呼べませんでした（Codex はボットの呼びかけに応じない）。人が「@&#8203;codex review」と書いてください。"
           fi
+          if [ "$WORKFLOW" = yes ] && [ "$MODE" = codex ]; then
+            body+=$'\nワークフロー変更のため自動修正は見送ります。マージ前に本人の確認が必要です。'
+          fi
+          gh pr comment "$PR" --repo "$REPO" --body "$body"
+          if [ "$HAS_PAT" = true ]; then echo "requested=yes" >>"$GITHUB_OUTPUT"; fi
 
   claude:
     name: Claude のレビュー

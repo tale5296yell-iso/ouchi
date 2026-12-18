@@ -156,26 +156,45 @@ function checkReviews({ get, repo, number, pull, labels, files, threshold, risk,
     '確認中にコメント件数が変わりました',
   )
   const attempts = history(comments)
+  // 変更なし・途中失敗でも予約した回数は消さない。反映された修正だけをたどる。
   requireThat(
     attempts.length <= 2 &&
       attempts.length === labels.filter((l) => l.startsWith('AIの直し-v2-')).length &&
+      new Set(attempts.map((a) => a.head)).size === attempts.length &&
       attempts.every(
         (a, i) =>
           a.round === i + 1 &&
           labels.includes('AIの直し-v2-' + a.round) &&
-          sha(a.next) &&
-          log.some(
-            (c) => c.sha === a.next && c.parents?.length === 1 && c.parents[0].sha === a.head,
-          ),
+          commits.includes(a.head),
       ),
     '自動修正の記録・版・回数を確認してください',
   )
+  const fixes = attempts.filter((a) => {
+    if (a.next === '-') return false
+    const saved = log.find((c) => c.sha === a.next)
+    // 送信前に次の版が記録される。送信失敗の報告があれば未反映として扱う。
+    if (
+      !saved &&
+      comments.some(
+        (c) =>
+          c.user.type === 'Bot' &&
+          c.user.login === 'github-actions[bot]' &&
+          c.body.split('\n')[0] === '<!-- ai-fix:failure ' + a.head + ' -->',
+      )
+    )
+      return false
+    requireThat(
+      saved?.parents?.length === 1 && saved.parents[0].sha === a.head,
+      '自動修正の版が履歴と一致しません',
+    )
+    return true
+  })
   const evidence = (who, target) =>
     who === 'codex'
       ? codexEvidence({ pull, head: target, bot, comments, reviews, lines, commits })
       : claudeEvidence({ get, repo, number, head: target })
   const reasons = []
-  const fixed = attempts.at(-1)
+  const fixed = fixes.at(-1)
   // 修正後に人がコードを足した場合は、その版で実装者に応じた確認に戻す。
   let cursor = head
   while (fixed && cursor && cursor !== fixed.next)
@@ -186,19 +205,22 @@ function checkReviews({ get, repo, number, pull, labels, files, threshold, risk,
     reasons.push('現版に変更要求があります')
   if (follow && policy.required.length === 1 && /^codex\/.+/.test(pull.head.ref)) {
     // Claude が実装を確認し、その指摘を直した場合だけ、差分を Codex に引き継ぐ。
-    const first = attempts[0]
+    // 途中で手動変更を挟めば直前の Claude の確認からたどり直す。
+    const first = fixes[0].next === fixed.head ? fixes[0] : fixed
     if (evidence('claude', first.head) !== 'findings')
       reasons.push('修正前の Claude の確認記録が不足しています')
-    if (
-      attempts.length === 2 &&
-      (first.next !== fixed.head || evidence('codex', fixed.head) !== 'findings')
-    )
+    if (first !== fixed && evidence('codex', fixed.head) !== 'findings')
       reasons.push('2回目の修正前の確認記録が不足しています')
   }
   for (const who of policy.required) {
     let target = head
     let status = evidence(who, target)
-    while (status === 'missing' && target !== fixed?.next) {
+    // 変更なしでもその版で修正を試みたなら、古い合格には戻さない。
+    while (
+      status === 'missing' &&
+      target !== fixed?.next &&
+      !attempts.some((a) => a.head === target)
+    ) {
       target = previousDoc(get, root, target, commits, risk)
       if (!target || (!follow && target === fixed?.next)) break
       status = evidence(who, target)
@@ -237,6 +259,7 @@ export function checkMerge({ repo, number, approved, base, threshold = 30, bot, 
   const read = () => {
     const p = get(pr)
     const branch = p.base.repo.default_branch
+    requireThat(p.mergeable !== null, 'GitHub が競合を計算中です。数秒後にもう一度検査してください')
     requireThat(
       p.number === number &&
         p.state === 'open' &&
