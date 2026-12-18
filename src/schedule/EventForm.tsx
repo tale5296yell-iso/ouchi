@@ -1,7 +1,7 @@
-import { TriangleAlert } from 'lucide-react'
-import { useEffect, useId, useState } from 'react'
+import { Check, ChevronDown, Clock3, LockKeyhole, TriangleAlert, UsersRound } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
 
-import { memberInk } from '@/family/colors'
+import { MemberAvatar } from '@/home/MemberAvatar'
 import { ApiError, api } from '@/lib/api'
 import { ReminderSelect } from '@/notify/ReminderPicker'
 import {
@@ -195,7 +195,21 @@ type Status =
   | { kind: 'car'; conflicts: CarView[] }
   | { kind: 'split'; affected: number[] }
 
-const field = 'ui-field'
+const field = 'ui-field min-w-0'
+const presets = [
+  { title: '送迎', minutes: 30 },
+  { title: '習い事', minutes: 60 },
+  { title: '通院', minutes: 60 },
+]
+const visibilityIcons = { full: UsersRound, busy: Clock3, private: LockKeyhole }
+
+/** 所要時間を指定したときだけ、日をまたぐ場合も含めて終わりを合わせる。 */
+function withDuration(d: Draft, minutes: number): Draft {
+  const start = fromInputs(d.startDate, d.startTime)
+  if (start === null) return d
+  const end = start + minutes * 60
+  return { ...d, allDay: false, endDate: dateInput(end), endTime: timeInput(end) }
+}
 
 export function EventForm({
   event,
@@ -210,8 +224,17 @@ export function EventForm({
   /** この回以降（event は繰り返しの中身に、この回の時刻と識別子を入れた物） */
   const split = mode === 'split'
   const [draft, setDraft] = useState(() => draftOf(event, day))
+  const [duration, setDuration] = useState<number | null>(null)
+  const alert = useRef<HTMLDivElement>(null)
+  const sharing = useRef<HTMLFieldSetElement>(null)
+  const VisibilityIcon = visibilityIcons[draft.visibility]
   const [version, setVersion] = useState(event?.version)
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
+  useEffect(() => {
+    if (!event && (status.kind === 'error' || status.kind === 'car')) {
+      alert.current?.scrollIntoView?.({ block: 'start' })
+    }
+  }, [event, status])
   const [confirmDelete, setConfirmDelete] = useState(false)
   /** 自分への通知（予定の全体。この回だけ・この回以降の編集では出さない）。saved は保存済みの値 */
   const withReminder = mode === 'event'
@@ -333,6 +356,11 @@ export function EventForm({
     }
   }
 
+  const canSetDuration = fromInputs(draft.startDate, draft.startTime) !== null
+  const chooseDuration = (minutes: number, title = draft.title) => {
+    setDuration(minutes)
+    setDraft(withDuration({ ...draft, title }, minutes))
+  }
   return (
     <form
       className="flex flex-col gap-4"
@@ -341,7 +369,7 @@ export function EventForm({
         void save()
       }}
     >
-      <h2 className="text-xl text-schedule-strong">
+      <h2 id="event-form-title" className="text-xl text-schedule-strong">
         {once
           ? 'この回を変える'
           : split
@@ -351,35 +379,71 @@ export function EventForm({
               : '予定を追加'}
       </h2>
 
-      <div className="ui-card flex flex-col gap-4 p-4">
+      <div className={event ? 'ui-card flex flex-col gap-4 p-4' : 'flex flex-col gap-2'}>
         <label className="flex flex-col gap-1">
           <span className="font-bold">件名</span>
           <input
             className={field}
+            placeholder="どんな予定？"
             value={draft.title}
             maxLength={100}
             onChange={(e) => set('title', e.target.value)}
           />
         </label>
 
-        {!once && (
-          <label className="flex min-h-11 items-center gap-2">
-            <input
-              type="checkbox"
-              className="size-5"
-              checked={draft.allDay}
-              onChange={(e) => set('allDay', e.target.checked)}
-            />
-            <span>終日</span>
-          </label>
+        {!event && !draft.title && !draft.allDay && (
+          <fieldset className="grid min-w-0 grid-cols-3 gap-2" aria-label="よく使う予定">
+            {presets.map(({ title, minutes }) => (
+              <button
+                key={title}
+                type="button"
+                disabled={!canSetDuration}
+                className="min-h-11 rounded-xl bg-schedule/10 font-bold text-schedule-strong text-sm disabled:opacity-50"
+                onClick={() => chooseDuration(minutes, title)}
+              >
+                {title}
+                <span className="block text-xs">{minutes === 60 ? '1時間' : '30分'}</span>
+              </button>
+            ))}
+          </fieldset>
         )}
-
-        <fieldset className="grid grid-cols-2 gap-2">
+        {!once && (
+          <div className="flex flex-wrap gap-1 rounded-2xl bg-muted p-1">
+            {!event &&
+              [30, 60].map((minutes) => (
+                <button
+                  key={minutes}
+                  type="button"
+                  disabled={!canSetDuration}
+                  aria-pressed={duration === minutes && canSetDuration}
+                  className="min-h-11 flex-1 rounded-xl px-2 font-bold aria-pressed:bg-schedule-strong aria-pressed:text-on-strong disabled:opacity-50"
+                  onClick={() => chooseDuration(minutes)}
+                >
+                  {minutes === 30 ? '30分' : '1時間'}
+                </button>
+              ))}
+            <label
+              className={`flex min-h-11 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1 font-bold ${draft.allDay ? 'bg-schedule-strong text-on-strong' : ''}`}
+            >
+              <input
+                type="checkbox"
+                className="size-4"
+                checked={draft.allDay}
+                onChange={(e) => {
+                  setDuration(null)
+                  set('allDay', e.target.checked)
+                }}
+              />
+              終日
+            </label>
+          </div>
+        )}
+        <fieldset className="flex min-w-0 flex-wrap gap-2">
           <legend className="mb-1 font-bold">始まり</legend>
           <input
             type="date"
             aria-label="始まりの日"
-            className={field}
+            className={`${field} flex-[1.45_1_10em]`}
             value={draft.startDate}
             onChange={(e) => {
               const v = e.target.value
@@ -388,6 +452,7 @@ export function EventForm({
                 const before = parseDate(d.startDate)
                 const after = parseDate(v)
                 const end = parseDate(d.endDate)
+                if (duration) return withDuration({ ...d, startDate: v }, duration)
                 if (!before || !after || !end) return { ...d, startDate: v }
                 const shift = startOfDay(after) - startOfDay(before)
                 return { ...d, startDate: v, endDate: dateInput(startOfDay(end) + shift) }
@@ -398,60 +463,45 @@ export function EventForm({
             <input
               type="time"
               aria-label="始まりの時刻"
-              className={field}
+              className={`${field} flex-[1_1_8em]`}
               value={draft.startTime}
-              onChange={(e) => set('startTime', e.target.value)}
+              onChange={(e) => {
+                const next = { ...draft, startTime: e.target.value }
+                setDraft(duration ? withDuration(next, duration) : next)
+              }}
             />
           )}
         </fieldset>
 
-        <fieldset className="grid grid-cols-2 gap-2">
+        <fieldset className="flex min-w-0 flex-wrap gap-2">
           <legend className="mb-1 font-bold">終わり</legend>
           <input
             type="date"
             aria-label="終わりの日"
-            className={field}
+            className={`${field} flex-[1.45_1_10em]`}
             value={draft.endDate}
-            onChange={(e) => set('endDate', e.target.value)}
+            onChange={(e) => {
+              setDuration(null)
+              set('endDate', e.target.value)
+            }}
           />
           {!draft.allDay && (
             <input
               type="time"
               aria-label="終わりの時刻"
-              className={field}
+              className={`${field} flex-[1_1_8em]`}
               value={draft.endTime}
-              onChange={(e) => set('endTime', e.target.value)}
+              onChange={(e) => {
+                setDuration(null)
+                set('endTime', e.target.value)
+              }}
             />
           )}
         </fieldset>
-
-        {!once && <RepeatSection draft={draft} setDraft={setDraft} />}
-      </div>
-
-      <div className="ui-card flex flex-col gap-4 p-4">
-        <label className="flex flex-col gap-1">
-          <span className="font-bold">場所</span>
-          <input
-            className={field}
-            value={draft.location}
-            maxLength={100}
-            onChange={(e) => set('location', e.target.value)}
-          />
-        </label>
-
-        <label className="flex flex-col gap-1">
-          <span className="font-bold">メモ</span>
-          <textarea
-            className={`${field} min-h-24 py-2`}
-            value={draft.memo}
-            maxLength={1000}
-            onChange={(e) => set('memo', e.target.value)}
-          />
-        </label>
       </div>
 
       {!once && (
-        <div className="ui-card flex flex-col gap-4 p-4">
+        <div className="flex flex-col gap-3">
           {members.length > 0 && (
             <fieldset className="flex flex-col gap-1">
               <legend className="mb-1 font-bold">だれの予定か</legend>
@@ -461,16 +511,12 @@ export function EventForm({
                   return (
                     <label
                       key={m.id}
-                      className={`flex min-h-11 items-center gap-2 rounded-full border px-3 ${
-                        on ? 'border-current' : 'border-input'
-                      }`}
-                      style={
-                        on ? { backgroundColor: m.color, color: memberInk(m.color) } : undefined
-                      }
+                      className={`flex min-h-11 max-w-full items-center gap-1.5 rounded-full border py-1 pr-2 pl-1 font-bold text-sm focus-within:outline-2 ${on ? 'border-schedule-strong bg-schedule/15 text-schedule-strong' : 'border-input bg-card'}`}
                     >
                       <input
                         type="checkbox"
                         className="sr-only"
+                        aria-label={m.displayName}
                         checked={on}
                         onChange={(e) =>
                           set(
@@ -481,7 +527,9 @@ export function EventForm({
                           )
                         }
                       />
-                      {m.displayName}
+                      <MemberAvatar member={m} size="large" />
+                      <span className="wrap-anywhere">{m.displayName}</span>
+                      {on && <Check aria-hidden className="size-4 shrink-0" />}
                     </label>
                   )
                 })}
@@ -489,41 +537,38 @@ export function EventForm({
             </fieldset>
           )}
 
-          {!once && (
-            <fieldset className="flex flex-col gap-1">
-              <legend className="mb-1 font-bold">共有の範囲</legend>
-              {(['full', 'busy', 'private'] as const).map((v) => (
-                <label key={v} className="flex min-h-11 items-start gap-2 py-1">
-                  <input
-                    type="radio"
-                    name={`${id}-visibility`}
-                    className="mt-1 size-5"
-                    checked={draft.visibility === v}
-                    onChange={() => set('visibility', v)}
-                  />
-                  <span>
-                    <span className="font-bold">{VISIBILITY_LABELS[v].label}</span>
-                    <span className="block text-ink/70 text-sm">{VISIBILITY_LABELS[v].note}</span>
-                  </span>
-                </label>
-              ))}
-            </fieldset>
-          )}
+          <fieldset className="min-w-0" ref={sharing}>
+            <legend className="mb-1 font-bold">共有の範囲</legend>
+            <div className="grid grid-cols-3 gap-1">
+              {(['full', 'busy', 'private'] as const).map((v) => {
+                const Icon = visibilityIcons[v]
+                return (
+                  <label
+                    key={v}
+                    className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl border py-2 text-center font-bold text-sm focus-within:outline-2 ${draft.visibility === v ? 'border-schedule-strong bg-schedule-strong text-on-strong' : 'border-input bg-card'}`}
+                  >
+                    <input
+                      type="radio"
+                      className="sr-only"
+                      name={`${id}-visibility`}
+                      checked={draft.visibility === v}
+                      onChange={() => set('visibility', v)}
+                    />
+                    <Icon aria-hidden className="size-5" />
+                    {VISIBILITY_LABELS[v].label}
+                  </label>
+                )
+              })}
+            </div>
+            <p className="mt-2 text-ink/75 text-sm" aria-live="polite">
+              {VISIBILITY_LABELS[draft.visibility].note}
+            </p>
+          </fieldset>
         </div>
       )}
 
-      {withReminder && reminder && (
-        <div className="ui-card p-4">
-          <ReminderSelect
-            allDay={draft.allDay}
-            value={reminder.value}
-            onChange={(v) => setReminder({ ...reminder, value: v })}
-          />
-        </div>
-      )}
-
-      {!once && (
-        <div className="ui-card p-4">
+      {!once && (!draft.allDay || draft.carOn) && (
+        <div className="ui-card px-3 py-1">
           <CarSection draft={draft} setDraft={setDraft} />
         </div>
       )}
@@ -539,6 +584,50 @@ export function EventForm({
         </label>
       )}
 
+      <details className="ui-card group px-3 py-1" open={event ? true : undefined}>
+        <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 font-bold">
+          {once
+            ? '場所・メモ'
+            : withReminder
+              ? '場所・メモ・繰り返し・通知'
+              : '場所・メモ・繰り返し'}
+          <ChevronDown aria-hidden className="size-5 shrink-0 group-open:rotate-180" />
+        </summary>
+        <div className="flex flex-col gap-3 py-3">
+          <label className="flex flex-col gap-1">
+            <span className="font-bold">場所</span>
+            <input
+              className={field}
+              value={draft.location}
+              maxLength={100}
+              onChange={(e) => set('location', e.target.value)}
+            />
+          </label>
+
+          <label className="flex flex-col gap-1">
+            <span className="font-bold">メモ</span>
+            <textarea
+              className={`${field} min-h-24 py-2`}
+              value={draft.memo}
+              maxLength={1000}
+              onChange={(e) => set('memo', e.target.value)}
+            />
+          </label>
+
+          {!once && <RepeatSection draft={draft} setDraft={setDraft} />}
+          {withReminder && reminder && (
+            <div>
+              <ReminderSelect
+                allDay={draft.allDay}
+                value={reminder.value}
+                onChange={(v) => setReminder({ ...reminder, value: v })}
+              />
+            </div>
+          )}
+        </div>
+      </details>
+
+      {(status.kind === 'error' || status.kind === 'car') && <div ref={alert} />}
       {status.kind === 'error' && (
         <p role="alert" className="rounded-xl bg-todo/10 p-3">
           {status.message}
@@ -623,20 +712,49 @@ export function EventForm({
         </div>
       )}
 
-      <button
-        type="submit"
-        disabled={status.kind === 'saving' || status.kind === 'conflict' || status.kind === 'split'}
-        className="min-h-12 rounded-xl bg-schedule-strong font-bold text-on-strong disabled:opacity-50"
+      <div
+        className={
+          event
+            ? 'grid gap-3'
+            : 'sticky bottom-0 z-10 -mx-5 border-input border-t bg-paper px-5 pb-[max(0.5rem,env(safe-area-inset-bottom))]'
+        }
       >
-        {status.kind === 'saving' ? '保存しています…' : '保存する'}
-      </button>
-      <button
-        type="button"
-        onClick={onCancel}
-        className="min-h-11 rounded-xl border border-input font-bold"
-      >
-        やめる
-      </button>
+        {!event && (
+          <button
+            type="button"
+            className="flex min-h-11 w-full items-center justify-center gap-2 font-bold text-sm"
+            onClick={() => {
+              sharing.current
+                ?.querySelector<HTMLInputElement>('input:checked')
+                ?.focus({ preventScroll: true })
+              sharing.current?.scrollIntoView?.({ block: 'center' })
+            }}
+          >
+            <VisibilityIcon aria-hidden className="size-4" />
+            {VISIBILITY_LABELS[draft.visibility].label}
+            {draft.visibility !== 'full' && carOf(draft) && '（車の時間と名前は共有）'}
+            <ChevronDown aria-hidden className="size-4 rotate-180" />
+          </button>
+        )}
+        <div className="grid grid-cols-[1fr_2fr] gap-2">
+          <button
+            type="submit"
+            disabled={
+              status.kind === 'saving' || status.kind === 'conflict' || status.kind === 'split'
+            }
+            className="min-h-12 rounded-xl bg-schedule-strong font-bold text-on-strong disabled:opacity-50"
+          >
+            {status.kind === 'saving' ? '保存しています…' : '保存する'}
+          </button>
+          <button
+            type="button"
+            onClick={onCancel}
+            className="col-start-1 row-start-1 min-h-11 rounded-xl border border-input font-bold"
+          >
+            やめる
+          </button>
+        </div>
+      </div>
 
       {status.kind === 'split' && (
         <div role="alert" className="flex flex-col gap-2 rounded-xl bg-kondate/10 p-3">
@@ -732,8 +850,8 @@ function CarSection({
       </label>
       {draft.carOn && typeof range !== 'string' && car && (
         <>
-          <div className="grid grid-cols-2 gap-2 rounded-xl bg-schedule/10 p-3">
-            <label className="flex flex-col gap-1">
+          <div className="flex flex-wrap gap-2 rounded-xl bg-schedule/10 p-3">
+            <label className="flex min-w-0 flex-[1_1_8em] flex-col gap-1">
               <span className="text-sm">出発</span>
               <input
                 id="car-start"
@@ -746,7 +864,7 @@ function CarSection({
                 }}
               />
             </label>
-            <label className="flex flex-col gap-1">
+            <label className="flex min-w-0 flex-[1_1_8em] flex-col gap-1">
               <span className="text-sm">返却</span>
               <input
                 type="time"

@@ -4,6 +4,7 @@ import { Fragment, useEffect, useState } from 'react'
 import { cameFromHome, useSearch } from '@/app/usePath'
 import { ApiError, api } from '@/lib/api'
 import type { Todo } from '@/todo/types'
+import { Sheet } from '@/ui/Sheet'
 import { CarConflicts } from './CarConflicts'
 import { loadMonth, saveMonth } from './cache'
 import { readCalendar } from './calendar'
@@ -57,7 +58,7 @@ type Data =
 
 type View =
   | { kind: 'month' }
-  | { kind: 'form'; event?: DetailedEvent; mode?: 'event' | 'occurrence' | 'split' }
+  | { kind: 'form'; event: DetailedEvent; mode?: 'event' | 'occurrence' | 'split' }
   | { kind: 'scope'; event: DetailedEvent }
   | { kind: 'detail'; event: DetailedEvent }
 
@@ -202,6 +203,8 @@ export function SchedulePage({
   /** 表示の形：月（表と選んだ日）・週（選んだ日の週の7日）・リスト（選んだ日から30日） */
   const [mode, setMode] = useState<Mode>('month')
   const [view, setView] = useState<View>({ kind: 'month' })
+  // 新規入力中も元の表示・選択日を保つ。週で別の日の「＋」を押しても一覧を並べ替えない。
+  const [creation, setCreation] = useState<{ day: Ymd; fromHome: boolean } | null>(null)
   const [selected, setSelected] = useState<Ymd>(today)
   const [result, setData] = useState<Data>({ status: 'loading' })
   const [reload, setReload] = useState(0)
@@ -337,8 +340,7 @@ export function SchedulePage({
     const fromHome = cameFromHome()
     const id = q.get('e')
     if (q.get('new') === '1') {
-      setView({ kind: 'form' })
-      setReturnHome(fromHome)
+      setCreation({ day, fromHome })
     } else if (id) {
       // 取り直した一覧で確かめてから開く
       const next = reload + 1
@@ -368,7 +370,7 @@ export function SchedulePage({
     if (e && data.savedAt === undefined) setView({ kind: 'form', event: e })
     else setMissing(true)
   }, [pending, data])
-  /** 入力・編集を閉じた後：ホームから開いた物は、戻る操作でホームへ（元の位置に戻る） */
+  /** 編集を閉じた後：ホームから開いた物は、戻る操作でホームへ（元の位置に戻る） */
   const leaveForm = (then: () => void) => {
     if (returnHome && cameFromHome()) {
       setReturnHome(false)
@@ -547,10 +549,12 @@ export function SchedulePage({
     )
   }
 
+  const openCreation = (day: Ymd) => setCreation({ day, fromHome: false })
+  const closeCreation = () => setCreation(null)
   const addButton = (
     <button
       type="button"
-      onClick={() => setView({ kind: 'form' })}
+      onClick={() => openCreation(selected)}
       disabled={data.status !== 'ok' || data.savedAt !== undefined}
       className="inline-flex min-h-11 items-center gap-1 rounded-xl bg-(--tab-selected) px-3 font-bold text-schedule-strong text-sm disabled:opacity-40"
     >
@@ -632,6 +636,7 @@ export function SchedulePage({
           </button>
         </div>
       )}
+      {mode === 'list' && <div className="flex justify-end">{addButton}</div>}
       {mode === 'week' && data.status === 'ok' && (
         <WeekOverview
           from={range.from}
@@ -655,10 +660,7 @@ export function SchedulePage({
           status={data}
           onRetry={() => setReload((n) => n + 1)}
           openEvent={openEvent}
-          onAdd={(day) => {
-            select(day)
-            setView({ kind: 'form' })
-          }}
+          onAdd={openCreation}
           selected={selected}
           compact={mode === 'list'}
         />
@@ -751,6 +753,26 @@ export function SchedulePage({
           )}
         </>
       )}
+      <Sheet
+        open={creation !== null}
+        stickyActions
+        onClose={closeCreation}
+        reuseHistoryEntry={creation?.fromHome}
+        labelledBy="event-form-title"
+        tone="sheet-tone-schedule"
+      >
+        <EventForm
+          day={creation?.day ?? selected}
+          members={[...members.values()]}
+          onSaved={(e) => {
+            closeCreation()
+            // ホームからならシートが履歴を1つ戻す。予定タブでは保存した日を表示する。
+            if (!creation?.fromHome) backToMonth(ymdOf(e.startAt))
+          }}
+          onDeleted={closeCreation}
+          onCancel={closeCreation}
+        />
+      </Sheet>
     </>
   )
 }

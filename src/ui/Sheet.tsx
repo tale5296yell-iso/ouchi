@@ -23,6 +23,8 @@ export function Sheet({
   onClose,
   labelledBy,
   tone,
+  reuseHistoryEntry = false,
+  stickyActions = false,
   children,
 }: {
   open: boolean
@@ -31,6 +33,10 @@ export function Sheet({
   labelledBy: string
   /** シートの面に付ける印（中身の種類ごとの色。src/index.css の sheet-tone-*） */
   tone?: string
+  /** ホームから入力へ移るなど、シートのために積んだ履歴が既にある場合はそれを使う */
+  reuseHistoryEntry?: boolean
+  /** 保存ボタンが下端に固定されるときは余白をボタン側で持つ */
+  stickyActions?: boolean
   children: ReactNode
 }) {
   const [shown, setShown] = useState(open)
@@ -74,10 +80,9 @@ export function Sheet({
     if (!open) return
     active.current = true
     if (!pushed.current) {
-      window.history.pushState(
-        { ...(window.history.state ?? {}), ouchiSheet: true, ouchiSheetId: sheetId },
-        '',
-      )
+      const state = { ...window.history.state, ouchiSheet: true, ouchiSheetId: sheetId }
+      if (reuseHistoryEntry) window.history.replaceState(state, '')
+      else window.history.pushState(state, '')
       pushed.current = true
     }
     const onPop = () => {
@@ -93,7 +98,7 @@ export function Sheet({
         if (!active.current) release()
       })
     }
-  }, [open, sheetId, release])
+  }, [open, sheetId, release, reuseHistoryEntry])
 
   // 後ろの画面の固定（位置を保つ）と、読み上げをシートの中だけに
   useEffect(() => {
@@ -192,7 +197,9 @@ export function Sheet({
             </span>
           </button>
         </div>
-        <div className="overflow-y-auto overscroll-contain px-5 pt-1 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+        <div
+          className={`overflow-y-auto overscroll-contain px-5 pt-1 ${stickyActions ? 'scroll-pb-32' : 'pb-[calc(1.5rem+env(safe-area-inset-bottom))]'}`}
+        >
           {children}
         </div>
       </div>
