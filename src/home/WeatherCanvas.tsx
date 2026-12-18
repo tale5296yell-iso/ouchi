@@ -19,19 +19,22 @@ export function WeatherCanvas({ scene }: { scene: Scene }) {
       ['front', front.current],
     ]
     const box = back.current?.parentElement
+    // 通常の配置が効かないと、描画用の高さが親の高さに足され、監視のたびに拡大してしまう。
+    if (!box || getComputedStyle(box).position === 'static') return
     const ctxs = canvases
       .map(([layer, c]) => [layer, c?.getContext('2d') ?? null, c] as const)
       .filter((x): x is readonly [Layer, CanvasRenderingContext2D, HTMLCanvasElement] =>
         Boolean(x[1]),
       )
-    if (!box || ctxs.length === 0) return
+    if (ctxs.length === 0) return
     const engine = new WeatherEngine(scene)
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 
     const fitCanvas = () => {
       const w = box.clientWidth
       const h = box.clientHeight
-      const dpr = Math.min(window.devicePixelRatio || 1, 2)
+      // 極端に大きな領域でも描画用の各辺は最大2048画素に収める。
+      const dpr = Math.min(window.devicePixelRatio || 1, 2, 2048 / Math.max(w, h, 1))
       for (const [, ctx, c] of ctxs) {
         c.width = Math.round(w * dpr)
         c.height = Math.round(h * dpr)
@@ -98,12 +101,26 @@ export function WeatherCanvas({ scene }: { scene: Scene }) {
       <canvas
         ref={back}
         aria-hidden
-        className="pointer-events-none absolute inset-0 -z-20 size-full"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          pointerEvents: 'none',
+          zIndex: -20,
+        }}
       />
       <canvas
         ref={front}
         aria-hidden
-        className="pointer-events-none absolute inset-0 z-0 size-full"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          pointerEvents: 'none',
+          zIndex: 0,
+        }}
       />
     </>
   )

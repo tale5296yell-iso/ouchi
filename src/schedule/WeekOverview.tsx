@@ -14,7 +14,6 @@ import {
 } from './date'
 import { eventMembers } from './timeline'
 import type { CarView, EventView, Member } from './types'
-import './week-overview.css'
 
 type Props = {
   from: number

@@ -2,7 +2,6 @@ import { ExternalLink, MoonStar, ShoppingBasket, Sun, TriangleAlert } from 'luci
 import type { PlanDish, TodayMeal } from '@/kondate/api/schema'
 import { Card, Section } from '@/ui/ui'
 import type { HomeMeals } from './useHomeMeals'
-import './homeKondate.css'
 
 /*
  * ホームの「こんだて」（K-2、docs/plans/kondate-merge.md の 4.1）。

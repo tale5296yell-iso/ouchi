@@ -4,7 +4,6 @@ import { type DayForecast, weatherText } from '@/prep/weather'
 import { Card, Section, SectionAction } from '@/ui/ui'
 import type { TonightState } from './useTonight'
 import { iconOf, iconSrc, sceneOf } from './weatherScene'
-import './tonight.css'
 
 const LIMIT = 3
 
