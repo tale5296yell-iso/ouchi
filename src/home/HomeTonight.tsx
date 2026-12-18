@@ -30,6 +30,8 @@ export function HomeTonight({
   const checked = items.filter((item) => item.checked).length
   const done = pending !== null && checked === total ? total - 1 : checked
   const more = total - LIMIT
+  // 保存が済んで全部そろったときだけ達成の帯を出す（保存中・失敗時は出さない）
+  const complete = pending === null && !error && checked === total
   return (
     <Section
       id={id}
@@ -57,7 +59,7 @@ export function HomeTonight({
         </Card>
       ) : (
         <Card>
-          <div className="tonight-summary">
+          <div className={`tonight-summary${complete ? ' is-complete' : ''}`}>
             {firstEvent && <p className="mb-2 wrap-anywhere font-semibold">明日 {firstEvent}</p>}
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
               {forecast ? (
@@ -69,7 +71,7 @@ export function HomeTonight({
                   />
                   <span>
                     <span className="sr-only">明日の予報 </span>
-                    {weatherText(forecast.code)}
+                    明日は{weatherText(forecast.code)}
                   </span>
                 </span>
               ) : (
@@ -88,6 +90,14 @@ export function HomeTonight({
                 / {total} 件
               </span>
             </div>
+            {complete && (
+              <p className="tonight-ready" role="status">
+                <span aria-hidden className="tonight-star">
+                  ✦
+                </span>{' '}
+                ぜんぶそろいました
+              </p>
+            )}
             <progress
               className="tonight-progress"
               aria-label="持ち物の準備"
