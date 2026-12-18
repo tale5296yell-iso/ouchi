@@ -296,7 +296,7 @@ export function HomeToday({
         )}
       </Section>
 
-      <HomeKondate onNavigate={onNavigate} />
+      <HomeKondate state={feed.meals} onNavigate={onNavigate} />
     </>
   )
 }

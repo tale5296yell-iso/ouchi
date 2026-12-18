@@ -3,12 +3,19 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { route } from '@/test/route'
-import { HomeKondate, KONDATE_URL } from './HomeKondate'
+import { HomeKondate as Dinner, KONDATE_URL } from './HomeKondate'
+import { homeMe } from './homeFixture'
+import { useHomeMeals } from './useHomeMeals'
+
+function HomeKondate({ onNavigate }: { onNavigate: (path: string) => void }) {
+  const state = useHomeMeals(homeMe, '2026-12-19', 0)
+  return <Dinner state={state} onNavigate={onNavigate} />
+}
 
 function serve(meals: unknown[]) {
   return route({
-    'GET /api/kondate/status': () => Response.json({ enabled: true }),
-    'GET /api/kondate/home': () => Response.json({ meals, shopping: { checked: 2, total: 3 } }),
+    'GET /api/kondate/home': () =>
+      Response.json({ date: '2026-12-19', meals, shopping: { checked: 2, total: 3 } }),
   })
 }
 
@@ -42,7 +49,7 @@ describe('ホームの食卓', () => {
       ['/kondate/plan'],
       ['/kondate/shopping'],
     ])
-    expect(calls).toHaveLength(2)
+    expect(calls).toHaveLength(1)
   })
 
   it.each(['lunch', 'dinner'])(
@@ -74,10 +81,10 @@ describe('ホームの食卓', () => {
     },
   )
 
-  it('献立を読み込めないときは旧アプリを案内する', async () => {
+  it('未利用のときだけ旧アプリを案内する', async () => {
     route({
-      'GET /api/kondate/status': () => Response.json({ enabled: true }),
-      'GET /api/kondate/home': () => Response.json({}, { status: 500 }),
+      'GET /api/kondate/home': () =>
+        Response.json({ error: { code: 'kondate_closed' } }, { status: 403 }),
     })
     render(<HomeKondate onNavigate={vi.fn()} />)
     const link = await screen.findByRole('link', { name: /こんだてを開く/ })

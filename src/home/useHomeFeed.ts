@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Me } from '@/auth/useMe'
 import { dateInput } from '@/schedule/date'
 import { useRefreshTick } from './useHomeData'
+import { useHomeMeals } from './useHomeMeals'
 import { useHomeSchedule } from './useHomeSchedule'
 
 const nowSec = () => Math.floor(Date.now() / 1000)
@@ -29,7 +30,8 @@ export function useHomeFeed(me: Me, onMismatch: () => void) {
   }, [])
   const { tick } = useRefreshTick(date)
   const schedule = useHomeSchedule(me, date, tick, onMismatch)
-  return { now, tick, schedule }
+  const meals = useHomeMeals(me, date, tick)
+  return { now, tick, schedule, meals }
 }
 
 export type HomeFeed = ReturnType<typeof useHomeFeed>
