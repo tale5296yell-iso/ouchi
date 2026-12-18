@@ -1,10 +1,19 @@
-import { Check, ChevronDown, Clock3, LockKeyhole, TriangleAlert, UsersRound } from 'lucide-react'
+import {
+  CarFront,
+  Check,
+  ChevronDown,
+  Clock3,
+  LockKeyhole,
+  TriangleAlert,
+  UsersRound,
+} from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 
 import { MemberAvatar } from '@/home/MemberAvatar'
 import { ApiError, api } from '@/lib/api'
 import { ReminderSelect } from '@/notify/ReminderPicker'
 import {
+  carTimeLabel,
   DAY,
   dateInput,
   dayLabel,
@@ -106,20 +115,28 @@ function draftOf(e: DetailedEvent | undefined, day: Ymd): Draft {
     title: e.title,
     allDay: e.allDay,
     startDate: dateInput(e.startAt),
-    startTime: timeInput(e.startAt),
+    startTime: e.allDay ? '10:00' : timeInput(e.startAt),
     endDate: dateInput(lastDay),
-    endTime: timeInput(e.endAt),
+    endTime: e.allDay ? '11:00' : timeInput(e.endAt),
     location: e.location ?? '',
     memo: e.memo ?? '',
     visibility: e.visibility,
     memberIds: [...e.memberIds],
     carOn: Boolean(e.car || e.carRule),
-    carBefore: e.car
-      ? e.startAt - e.car.startAt
-      : e.carRule
-        ? e.carRule.beforeMin * 60
-        : CAR_MARGIN,
-    carAfter: e.car ? e.car.endAt - e.endAt : e.carRule ? e.carRule.afterMin * 60 : CAR_MARGIN,
+    carBefore: e.allDay
+      ? CAR_MARGIN
+      : e.car
+        ? e.startAt - e.car.startAt
+        : e.carRule
+          ? e.carRule.beforeMin * 60
+          : CAR_MARGIN,
+    carAfter: e.allDay
+      ? CAR_MARGIN
+      : e.car
+        ? e.car.endAt - e.endAt
+        : e.carRule
+          ? e.carRule.afterMin * 60
+          : CAR_MARGIN,
     carThisTime: !e.carOff,
     repeat: rr.kind,
     repeatUntil: rr.until,
@@ -145,21 +162,33 @@ function rangeOf(d: Draft): { startAt: number; endAt: number } | string {
   return { startAt, endAt }
 }
 
-/** 車を使う時間（車を使わない・終日・時間が読めないときは null） */
+/** 終日は最後の日の翌日0時まで、前後の余裕なし。時刻指定の入力は切り替えても保つ。 */
 function carOf(d: Draft): { startAt: number; endAt: number } | null {
   const r = rangeOf(d)
-  if (!d.carOn || d.allDay || typeof r === 'string') return null
+  if (!d.carOn || typeof r === 'string') return null
+  if (d.allDay) return r
   return { startAt: r.startAt - d.carBefore, endAt: r.endAt + d.carAfter }
 }
 
 /** 入力から送る中身を作る。だめなら理由の文 */
-function toBody(d: Draft): Record<string, unknown> | string {
+function toBody(d: Draft, once: boolean): Record<string, unknown> | string {
   if (!d.title.trim()) return '件名を入れてください'
   const r = rangeOf(d)
   if (typeof r === 'string') return r
   const { startAt, endAt } = r
-  const car = carOf(d)
+  const car = once && !d.carThisTime ? null : carOf(d)
   if (car && car.startAt >= car.endAt) return '車の返却は出発より後にしてください'
+  if (car && car.endAt - car.startAt > 7 * DAY)
+    return '車を予約できるのは一度に7日間までです。期間を短くするか、「車を使う」を外してください。'
+  if (
+    !once &&
+    car &&
+    d.allDay &&
+    d.repeat === 'daily' &&
+    endAt - startAt > DAY &&
+    d.repeatUntil !== d.startDate
+  )
+    return '毎日繰り返すと車の予約が重なります。終日を1日分にするか、繰り返しを変えてください。'
   const startDay = parseDate(d.startDate)
   if (
     startDay &&
@@ -279,7 +308,7 @@ export function EventForm({
   }
 
   const save = async (d: Draft = draft, confirm = false) => {
-    const body = toBody(d)
+    const body = toBody(d, once)
     if (typeof body === 'string') {
       setStatus({ kind: 'error', message: body })
       return
@@ -356,6 +385,11 @@ export function EventForm({
     }
   }
 
+  const carSection = (
+    <div className="ui-card px-3 py-1">
+      <CarSection draft={draft} setDraft={setDraft} />
+    </div>
+  )
   const canSetDuration = fromInputs(draft.startDate, draft.startTime) !== null
   const chooseDuration = (minutes: number, title = draft.title) => {
     setDuration(minutes)
@@ -442,6 +476,7 @@ export function EventForm({
           <legend className="mb-1 font-bold">始まり</legend>
           <input
             type="date"
+            id="event-start-date"
             aria-label="始まりの日"
             className={`${field} flex-[1.45_1_10em]`}
             value={draft.startDate}
@@ -500,6 +535,7 @@ export function EventForm({
         </fieldset>
       </div>
 
+      {!once && draft.allDay && carSection}
       {!once && (
         <div className="flex flex-col gap-3">
           {members.length > 0 && (
@@ -567,11 +603,7 @@ export function EventForm({
         </div>
       )}
 
-      {!once && (!draft.allDay || draft.carOn) && (
-        <div className="ui-card px-3 py-1">
-          <CarSection draft={draft} setDraft={setDraft} />
-        </div>
-      )}
+      {!once && !draft.allDay && carSection}
       {once && event?.carRule && (
         <label className="flex min-h-11 items-center gap-2">
           <input
@@ -686,23 +718,25 @@ export function EventForm({
             nameOf={(id) => members.find((m) => m.id === id)?.displayName ?? ''}
           />
           <p className="text-ink/70 text-sm">
-            車を使う時間だけ変えるか、車を予約せずに予定だけ保存できます（入力はそのままです）。
+            {draft.allDay
+              ? '日付を変えるか、「終日」を外して時間を指定できます。'
+              : '車を使う時間だけ変えるか、車を予約せずに予定だけ保存できます（入力はそのままです）。'}
           </p>
           <button
             type="button"
             className="min-h-12 rounded-[0.9375rem] bg-schedule-strong font-bold text-on-strong shadow-sm"
             onClick={() => {
               setStatus({ kind: 'idle' })
-              document.getElementById('car-start')?.focus()
+              document.getElementById(draft.allDay ? 'event-start-date' : 'car-start')?.focus()
             }}
           >
-            車の時間を変える
+            {draft.allDay ? '日付を見直す' : '車の時間を変える'}
           </button>
           <button
             type="button"
             className="min-h-12 rounded-[0.9375rem] bg-(--tab-selected) font-bold text-schedule-strong"
             onClick={() => {
-              const d = { ...draft, carOn: false }
+              const d = { ...draft, carOn: false, carThisTime: false }
               setDraft(d)
               void save(d)
             }}
@@ -829,13 +863,7 @@ function CarSection({
 }) {
   const range = rangeOf(draft)
   const car = carOf(draft)
-  if (draft.allDay) {
-    return draft.carOn ? (
-      <p className="text-ink/70 text-sm">
-        終日の予定には車を付けられません。時間を入れてください。
-      </p>
-    ) : null
-  }
+  const days = car && draft.allDay ? (car.endAt - car.startAt) / DAY : 0
   return (
     <fieldset className="flex flex-col gap-2">
       <legend className="sr-only">車</legend>
@@ -847,39 +875,62 @@ function CarSection({
           onChange={(e) => setDraft((d) => ({ ...d, carOn: e.target.checked }))}
         />
         <span className="font-bold">車を使う</span>
+        {draft.allDay && <CarFront aria-hidden className="ml-auto size-5 text-home-strong" />}
       </label>
       {draft.carOn && typeof range !== 'string' && car && (
         <>
-          <div className="flex flex-wrap gap-2 rounded-xl bg-schedule/10 p-3">
-            <label className="flex min-w-0 flex-[1_1_8em] flex-col gap-1">
-              <span className="text-sm">出発</span>
-              <input
-                id="car-start"
-                type="time"
-                className={field}
-                value={timeInput(car.startAt)}
-                onChange={(e) => {
-                  const t = fromInputs(dateInput(car.startAt), e.target.value)
-                  if (t !== null) setDraft((d) => ({ ...d, carBefore: range.startAt - t }))
-                }}
-              />
-            </label>
-            <label className="flex min-w-0 flex-[1_1_8em] flex-col gap-1">
-              <span className="text-sm">返却</span>
-              <input
-                type="time"
-                className={field}
-                value={timeInput(car.endAt)}
-                onChange={(e) => {
-                  const t = fromInputs(dateInput(car.endAt), e.target.value)
-                  if (t !== null) setDraft((d) => ({ ...d, carAfter: t - range.endAt }))
-                }}
-              />
-            </label>
-          </div>
-          <p className="text-ink/70 text-sm">
-            はじめは前後30分を含めています。時間は変えられます。
-          </p>
+          {draft.allDay ? (
+            <div className="mb-2 rounded-xl bg-home/10 p-3 text-home-strong" aria-live="polite">
+              {days > 7 ? (
+                <p className="font-bold">車の予約は一度に7日間までです</p>
+              ) : (
+                <>
+                  <p className="flex flex-wrap items-center justify-between gap-1 font-bold">
+                    <span>終日予約</span>
+                    <span className="rounded-full bg-home/15 px-2 py-0.5 text-sm">
+                      {days}日{days > 1 && '間'}（{days * 24}時間）
+                    </span>
+                  </p>
+                  <p className="mt-1 font-bold text-ink tabular-nums">
+                    {carTimeLabel(car.startAt, car.endAt)}
+                  </p>
+                </>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap gap-2 rounded-xl bg-schedule/10 p-3">
+                <label className="flex min-w-0 flex-[1_1_8em] flex-col gap-1">
+                  <span className="text-sm">出発</span>
+                  <input
+                    id="car-start"
+                    type="time"
+                    className={field}
+                    value={timeInput(car.startAt)}
+                    onChange={(e) => {
+                      const t = fromInputs(dateInput(car.startAt), e.target.value)
+                      if (t !== null) setDraft((d) => ({ ...d, carBefore: range.startAt - t }))
+                    }}
+                  />
+                </label>
+                <label className="flex min-w-0 flex-[1_1_8em] flex-col gap-1">
+                  <span className="text-sm">返却</span>
+                  <input
+                    type="time"
+                    className={field}
+                    value={timeInput(car.endAt)}
+                    onChange={(e) => {
+                      const t = fromInputs(dateInput(car.endAt), e.target.value)
+                      if (t !== null) setDraft((d) => ({ ...d, carAfter: t - range.endAt }))
+                    }}
+                  />
+                </label>
+              </div>
+              <p className="text-ink/70 text-sm">
+                はじめは前後30分を含めています。時間は変えられます。
+              </p>
+            </>
+          )}
           {draft.repeat !== 'none' && (
             <p className="text-ink/70 text-sm">
               毎回、車を予約します（6か月先まで。先の回は毎日足します）。ほかの予約と重なった回は、予定のタブでお知らせします。
@@ -887,7 +938,8 @@ function CarSection({
           )}
           {draft.visibility !== 'full' && (
             <p role="note" className="rounded-xl bg-kondate/10 p-3 text-sm">
-              車の予約（{hhmm(car.startAt)}〜{hhmm(car.endAt)}）と、あなたの名前は家族に見えます。
+              車の予約（{draft.allDay ? '終日' : `${hhmm(car.startAt)}〜${hhmm(car.endAt)}`}
+              ）と、あなたの名前は家族に見えます。
             </p>
           )}
         </>
@@ -947,6 +999,7 @@ export function overlapText(
   mine: { startAt: number; endAt: number } | null,
 ): string | null {
   if (!mine || others.length === 0) return null
+  if (others.length > 1) return `${others.length}件の予約と重なっています`
   const from = Math.max(mine.startAt, Math.min(...others.map((o) => o.startAt)))
   const to = Math.min(mine.endAt, Math.max(...others.map((o) => o.endAt)))
   if (to <= from) return null
@@ -957,7 +1010,7 @@ export function overlapText(
       : min > 60
         ? `${Math.floor(min / 60)}時間${min % 60}分`
         : `${min}分`
-  return `${hhmm(from)} – ${hhmm(to)} の${len}`
+  return `${carTimeLabel(from, to)} の${len}`
 }
 
 /** 重なりの帯（見本 02 の右）：家族の予約と、この予定の車を同じ時間の軸に並べる */
@@ -984,7 +1037,10 @@ function CarTimeline({
         <li key={r.key} className="flex flex-col gap-1.5">
           <span>
             <b className="mr-3">{r.who}</b>
-            {hhmm(r.at.startAt)} – {hhmm(r.at.endAt)}
+            {dateInput(from) !== dateInput(to - 1) &&
+              dateInput(r.at.startAt) === dateInput(r.at.endAt - 1) &&
+              `${dayLabel(ymdOf(r.at.startAt))} `}
+            {carTimeLabel(r.at.startAt, r.at.endAt)}
           </span>
           <span aria-hidden className="relative h-3.5 rounded-md bg-muted">
             <span

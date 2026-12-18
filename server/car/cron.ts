@@ -1,6 +1,6 @@
 import type { Bindings } from '../env'
 import type { EventRecord } from '../events/share'
-import { bookings, HORIZON, insertBookings, readExceptions } from './rules'
+import { bookings, HORIZON, insertBookings, isAllDayCar, readExceptions } from './rules'
 
 /*
  * 繰り返しの車の、先の回の行を足す（Cron。毎日1回。architecture.md の 3.4）。
@@ -16,7 +16,7 @@ export async function extendCarRules(env: Pick<Bindings, 'DB'>, now: number) {
       `SELECT r.event_id AS eventId, r.before_min AS beforeMin, r.after_min AS afterMin,
               r.rule_version AS ruleVersion, r.materialized_until AS materializedUntil,
               e.family_id AS familyId, e.owner_user_id AS ownerUserId,
-              e.start_at AS startAt, e.end_at AS endAt, e.rrule
+              e.start_at AS startAt, e.end_at AS endAt, e.all_day AS allDay, e.rrule
          FROM car_rules r JOIN events e ON e.id = r.event_id
         WHERE e.deleted_at IS NULL AND e.rrule IS NOT NULL AND r.materialized_until < ?`,
     )
@@ -31,6 +31,7 @@ export async function extendCarRules(env: Pick<Bindings, 'DB'>, now: number) {
       ownerUserId: string
       startAt: number
       endAt: number
+      allDay: number
       rrule: string
     }>()
   for (const r of rules.results) {
@@ -38,6 +39,7 @@ export async function extendCarRules(env: Pick<Bindings, 'DB'>, now: number) {
     const xs = await readExceptions(db, r.eventId)
     const from = Math.max(r.materializedUntil, now)
     const ins = insertBookings(db, {
+      allDay: isAllDayCar(series, r),
       familyId: r.familyId,
       userId: r.ownerUserId,
       eventId: r.eventId,
@@ -46,7 +48,7 @@ export async function extendCarRules(env: Pick<Bindings, 'DB'>, now: number) {
       now,
     })
     await db.batch([
-      ...(ins ? [ins] : []),
+      ...ins,
       db
         .prepare(
           `UPDATE car_rules SET materialized_until = ?, updated_at = ?

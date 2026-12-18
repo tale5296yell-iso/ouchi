@@ -1,4 +1,4 @@
-import { hhmm } from '@/schedule/date'
+import { carTimeLabel, hhmm, ymdOf } from '@/schedule/date'
 
 import { jstHour } from './weatherScene'
 
@@ -100,14 +100,21 @@ export function pickHero(input: HeroInput): Hero {
   const next = future[0]
   const away = Boolean(current)
   const who = (r: HeroCar) => (r.mine ? '自分' : nameOf(r.reservedBy) || '家族')
-  /** 今日でない時刻には「明日」を添える（深夜0時をまたぐ予約） */
-  const at = (sec: number) =>
-    jstDay(sec) === jstDay(now)
-      ? hhmm(sec)
-      : jstDay(sec) === jstDay(now) + 1
-        ? `明日 ${hhmm(sec)}`
-        : hhmm(sec)
-  const range = (r: HeroCar) => `${at(r.startAt)}–${hhmm(r.endAt)}`
+  const today = jstDay(now)
+  // 予約中の終了時刻と、切れ目なく続く次の予約の開始時刻に使う。
+  const dayOf = (sec: number) => {
+    if (jstDay(sec) === today) return ''
+    if (jstDay(sec) === today + 1) return '明日'
+    const { m, d } = ymdOf(sec)
+    return `${m}/${d}`
+  }
+  const at = (sec: number) => [dayOf(sec), hhmm(sec)].filter(Boolean).join(' ')
+  const range = (r: HeroCar) => {
+    const label = carTimeLabel(r.startAt, r.endAt)
+    // 日をまたぐときは両端に月日があるので「明日」は付けない。
+    if (jstDay(r.startAt) !== jstDay(r.endAt - 1)) return label
+    return [dayOf(r.startAt), label].filter(Boolean).join(' ')
+  }
   const fresh = car.kind === 'ok'
   const carTarget = (r: HeroCar): HeroTarget | undefined =>
     fresh ? { kind: 'car', id: r.id } : undefined
@@ -153,15 +160,19 @@ export function pickHero(input: HeroInput): Hero {
             }
           : next
             ? nextFact(next)
-            : {
-                label: 'この予約のあと',
-                value:
-                  jstDay(current.endAt) === jstDay(now) ? '今日は次の予約なし' : '次の予約なし',
-              }
+            : // 取得範囲は明日まで。明後日以降の空きは判断できない。
+              jstDay(current.endAt) > today + 1
+              ? undefined
+              : {
+                  label: 'この予約のあと',
+                  value:
+                    jstDay(current.endAt) === jstDay(now) ? '今日は次の予約なし' : '次の予約なし',
+                }
+    const day = dayOf(current.endAt)
     return {
       kind: '2',
       lines: ['車の予約は'],
-      ...(jstDay(current.endAt) === jstDay(now) + 1 ? { day: '明日' } : {}),
+      ...(day ? { day } : {}),
       big: hhmm(current.endAt),
       after: 'まで',
       by: `予約者 ${who(current)}`,

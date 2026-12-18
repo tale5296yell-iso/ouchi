@@ -122,10 +122,30 @@ describe('明日の準備', () => {
     expect(within(quick).queryByText('昼')).not.toBeInTheDocument()
     // 車の予約者は名前で出す（家族の人の ID は出さない）
     expect(await within(quick).findByText('はな')).toBeInTheDocument()
-    expect(within(quick).getByText(/13:00–15:00/)).toBeInTheDocument()
+    expect(within(quick).getByText(/13:00 – 15:00/)).toBeInTheDocument()
     expect(screen.queryByText(/m2/)).not.toBeInTheDocument()
     // 家族の時間帯のみの予定は「予定あり」だけ
     expect(screen.getByText('予定あり')).toBeInTheDocument()
+  })
+
+  it.each([
+    [START, START + 86400, '0:00 – 24:00'],
+    [START - 86400, START + 86400, '1/10 0:00 – 1/11 24:00'],
+  ] as const)('明日の車の予約 %s〜%s を %s と表示する', async (startAt, endAt, label) => {
+    serve({
+      'GET /api/car': () =>
+        Response.json({ reservations: [{ id: 'c1', startAt, endAt, reservedBy: 'm2' }] }),
+    })
+    render(<PrepPage canEdit now={NOW} />)
+    const quick = screen.getByRole('region', { name: '早く見たい4項目' })
+    expect(await within(quick).findByText(label)).toBeVisible()
+  })
+
+  it('車の読み込みに失敗したときに空きと見せない', async () => {
+    serve({ 'GET /api/car': () => Response.json({}, { status: 500 }) })
+    render(<PrepPage canEdit now={NOW} />)
+    expect(await screen.findByText('予約を確認できません')).toBeVisible()
+    expect(screen.queryByText('予約なし')).toBeNull()
   })
 
   it('持ち物を足す・チェックすると、それぞれ送る', async () => {

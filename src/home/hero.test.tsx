@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 
-import { dateInput } from '@/schedule/date'
+import { DAY, dateInput, startOfDay } from '@/schedule/date'
 import { route } from '@/test/route'
 import { type HeroCar, type HeroInput, pickHero } from './heroPick'
 import { HomeHero, homeResponse } from './homeFixture'
@@ -83,6 +83,20 @@ describe('主役の選び方（pickHero）', () => {
       value: '明日 0:00から　パパ',
       target: { kind: 'car', id: 'c3' },
     })
+  })
+
+  it('終日の車の予約は翌日末と複数日を区別し、明後日以降の空きは断定しない', () => {
+    const startAt = startOfDay({ y: 2026, m: 12, d: 31 })
+    const show = (now: number, endAt: number) =>
+      pickHero(base({ now, car: { kind: 'ok', list: [car({ startAt, endAt })] } }))
+    expect(show(startAt - 600, startAt + DAY).support?.value).toBe('明日 0:00 – 24:00　ママ')
+    expect(show(startAt - 600, startAt + 2 * DAY).support?.value).toBe(
+      '12/31 0:00 – 1/1 24:00　ママ',
+    )
+    const current = show(startAt, startAt + 2 * DAY)
+    expect(current).toMatchObject({ day: '1/2', big: '0:00', after: 'まで' })
+    expect(current.support).toBeUndefined()
+    expect(show(startAt + DAY, startAt + 2 * DAY)).toMatchObject({ day: '明日', big: '0:00' })
   })
 
   it('1a・1b の警告は、予約より優先する', () => {

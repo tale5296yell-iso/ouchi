@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 
 import { useFresh, useRefreshTick } from '@/home/useHomeData'
 import { ApiError, api } from '@/lib/api'
-import { dateInput, dayLabel, fromInputs, timeInput, timeLabel, ymdOf } from './date'
+import { carTimeLabel, dateInput, dayLabel, fromInputs, timeInput, ymdOf } from './date'
 import type { CarConflict } from './types'
 
 /*
@@ -54,6 +54,9 @@ export function CarConflicts({ onChanged }: { onChanged?: () => void }) {
 
 function ConflictRow({ r, onDone }: { r: CarConflict; onDone: () => void }) {
   const [editing, setEditing] = useState(false)
+  const acrossDays = dateInput(r.startAt) !== dateInput(r.endAt)
+  const [startDate, setStartDate] = useState(dateInput(r.startAt))
+  const [endDate, setEndDate] = useState(dateInput(r.endAt))
   const [start, setStart] = useState(timeInput(r.startAt))
   const [end, setEnd] = useState(timeInput(r.endAt))
   const [error, setError] = useState('')
@@ -82,11 +85,34 @@ function ConflictRow({ r, onDone }: { r: CarConflict; onDone: () => void }) {
     <div className="flex flex-col gap-2 rounded-xl bg-card p-3">
       <p className="break-words font-bold">{r.title}</p>
       <p className="text-sm">
-        {dayLabel(ymdOf(r.startAt))} 車 {timeLabel({ ...r, allDay: false }, ymdOf(r.startAt))}
+        {dateInput(r.startAt) === dateInput(r.endAt - 1) && dayLabel(ymdOf(r.startAt))} 車{' '}
+        {carTimeLabel(r.startAt, r.endAt)}
       </p>
       {editing && (
-        <div className="grid grid-cols-2 gap-2">
-          <label className="flex flex-col gap-1">
+        <div className="flex flex-wrap gap-2">
+          {acrossDays && (
+            <>
+              <label className="flex min-w-0 flex-[1_1_10rem] flex-col gap-1">
+                <span className="text-sm">出発日</span>
+                <input
+                  type="date"
+                  className="ui-field min-w-0"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                />
+              </label>
+              <label className="flex min-w-0 flex-[1_1_10rem] flex-col gap-1">
+                <span className="text-sm">返却日</span>
+                <input
+                  type="date"
+                  className="ui-field min-w-0"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                />
+              </label>
+            </>
+          )}
+          <label className="flex min-w-0 flex-[1_1_8rem] flex-col gap-1">
             <span className="text-sm">出発</span>
             <input
               type="time"
@@ -95,7 +121,7 @@ function ConflictRow({ r, onDone }: { r: CarConflict; onDone: () => void }) {
               onChange={(e) => setStart(e.target.value)}
             />
           </label>
-          <label className="flex flex-col gap-1">
+          <label className="flex min-w-0 flex-[1_1_8rem] flex-col gap-1">
             <span className="text-sm">返却</span>
             <input
               type="time"
@@ -117,8 +143,8 @@ function ConflictRow({ r, onDone }: { r: CarConflict; onDone: () => void }) {
             type="button"
             disabled={busy}
             onClick={() => {
-              const s = fromInputs(dateInput(r.startAt), start)
-              const e = fromInputs(dateInput(r.endAt), end)
+              const s = fromInputs(startDate, start)
+              const e = fromInputs(endDate, end)
               if (s === null || e === null || s >= e) {
                 setError('返却は出発より後にしてください')
                 return

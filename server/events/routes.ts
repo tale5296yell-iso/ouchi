@@ -1,9 +1,16 @@
 import { type Context, Hono } from 'hono'
 
 import { requireMember, requireUser } from '../auth/require'
-import { blockedByRules, bookings, HORIZON, insertBookings, readExceptions } from '../car/rules'
+import {
+  blockedByRules,
+  bookings,
+  HORIZON,
+  insertBookings,
+  isAllDayCar,
+  readExceptions,
+} from '../car/rules'
 import { projectCarFor } from '../car/share'
-import { carConflict, carTimes, NO_OVERLAP } from '../car/sql'
+import { carConflict, carTimes, MAX_CAR_LENGTH, NO_OVERLAP } from '../car/sql'
 import type { AppEnv } from '../env'
 import { carMatcher, type HomeCar } from '../home/share'
 import { nowSec } from '../lib/crypto'
@@ -31,6 +38,7 @@ events.use('*', requireUser, requireMember)
 
 type C = Context<AppEnv>
 const bad = (c: C, message: string) => c.json({ error: { code: 'bad_request', message } }, 400)
+const tooLongCar = (c: C) => bad(c, '車の予約は7日までです')
 const notFound = (c: C) => c.json({ error: { code: 'not_found', message: '見つかりません' } }, 404)
 
 const MAX_MEMBERS = 10
@@ -394,6 +402,7 @@ function setRuleStatements(
     xs: Exception[]
     margins: { beforeMin: number; afterMin: number }
     prevVersion: number
+    previousAllDay?: boolean
     guard: Cond
     now: number
   },
@@ -403,6 +412,7 @@ function setRuleStatements(
   const until = a.now + HORIZON
   const items = bookings(a.series, a.xs, a.margins, a.now, until)
   const ins = insertBookings(db, {
+    allDay: isAllDayCar(a.series, a.margins),
     familyId: c.get('me').familyId,
     userId: c.get('user').id,
     eventId: a.eventId,
@@ -431,29 +441,37 @@ function setRuleStatements(
         a.now,
         ...a.guard.args,
       ),
-    ...removeFutureRows(c, a.eventId, a.guard, a.now),
-    ...(ins ? [ins] : []),
+    ...removeFutureRows(c, a.eventId, a.guard, a.now, a.previousAllDay),
+    ...ins,
   ]
 }
 
 /** 繰り返しの車の先の回の行を消す（作り直す・やめるとき）。過去の回は残す */
-function removeFutureRows(c: C, eventId: string, guard: Cond, now: number) {
+function removeFutureRows(c: C, eventId: string, guard: Cond, now: number, previousAllDay = false) {
+  // 変更前が終日ちょうどなら、今日を含む進行中の予約も対象。終了済みの予約は残す。
+  const range = previousAllDay ? 'end_at > ?' : 'start_at >= ?'
   return [
     c.env.DB.prepare(
-      `DELETE FROM car_reservations WHERE event_id = ? AND occurrence_key != 0 AND start_at >= ?
+      `DELETE FROM car_reservations WHERE event_id = ? AND occurrence_key != 0 AND ${range}
           AND ${guard.sql}`,
     ).bind(eventId, now, ...guard.args),
   ]
 }
 
 /** 繰り返しの車をやめる文 */
-function removeRuleStatements(c: C, eventId: string, guard: Cond, now: number) {
+function removeRuleStatements(
+  c: C,
+  eventId: string,
+  guard: Cond,
+  now: number,
+  previousAllDay: boolean,
+) {
   return [
     c.env.DB.prepare(`DELETE FROM car_rules WHERE event_id = ? AND ${guard.sql}`).bind(
       eventId,
       ...guard.args,
     ),
-    ...removeFutureRows(c, eventId, guard, now),
+    ...removeFutureRows(c, eventId, guard, now, previousAllDay),
   ]
 }
 
@@ -823,6 +841,7 @@ events.patch('/:id', async (c) => {
       margins.beforeMin === rule.beforeMin &&
       margins.afterMin === rule.afterMin
     if (f.rrule && useMargins && !unchanged) {
+      if (isAllDayCar(f, useMargins) && f.endAt - f.startAt > MAX_CAR_LENGTH) return tooLongCar(c)
       const xs = remap
         ? remap.mapped.flatMap((m) =>
             m.to === null ? [] : [{ ...m.x, eventId: id, occurrenceKey: m.to }],
@@ -834,11 +853,12 @@ events.patch('/:id', async (c) => {
         xs,
         margins: useMargins,
         prevVersion: rule?.ruleVersion ?? 0,
+        previousAllDay: isAllDayCar(rec, rule),
         guard: xGuard,
         now,
       })
     } else if (rule && ruleReq === null) {
-      ruleStmts = removeRuleStatements(c, id, xGuard, now)
+      ruleStmts = removeRuleStatements(c, id, xGuard, now, isAllDayCar(rec, rule))
     }
     const results = await db.batch([
       ...carStmts,
@@ -1020,6 +1040,15 @@ events.put('/:id/occurrences/:key', async (c) => {
       const e0 = (row[2] as number | null) ?? key + duration
       const b = { key, startAt: s0 - carRule.beforeMin * 60, endAt: e0 + carRule.afterMin * 60 }
       const on = body.car === true
+      // この回の予約は時刻の組を直接受け取らず、予定の長さを使う。車なしの回は長いままでよい。
+      if (isAllDayCar(rec, carRule) && e0 - s0 > MAX_CAR_LENGTH) {
+        if (on) return tooLongCar(c)
+        const off = await db
+          .prepare('SELECT 1 FROM car_exceptions WHERE event_id = ? AND occurrence_key = ?')
+          .bind(id, key)
+          .first()
+        if (!off) return tooLongCar(c)
+      }
       if (on) {
         carStmts.push(
           db
@@ -1055,8 +1084,8 @@ events.put('/:id/occurrences/:key', async (c) => {
               now,
               guard: { sql: guard, args: g },
             })
-          : null
-        if (ins) carStmts.push(ins)
+          : []
+        carStmts.push(...ins)
       }
     }
   }
@@ -1217,6 +1246,7 @@ events.post('/:id/split', async (c) => {
           ? null
           : marginsOf(nf, carIn)
   if (carIn && nf.rrule && !newMargins) return bad(c, '車を使う時間を確かめてください')
+  if (isAllDayCar(nf, newMargins) && nf.endAt - nf.startAt > MAX_CAR_LENGTH) return tooLongCar(c)
 
   const me = c.get('me')
   const newId = crypto.randomUUID()

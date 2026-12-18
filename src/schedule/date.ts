@@ -109,3 +109,14 @@ export function agendaClock(t: number, start: number) {
   const { m, d } = ymdOf(t)
   return `${m}/${d} ${hhmm(t)}`
 }
+
+/** 車の予約は終了時刻を含まない。深夜0時に終わる場合は最終利用日の24時と書く。 */
+export function carTimeLabel(startAt: number, endAt: number): string {
+  const first = ymdOf(startAt)
+  const last = ymdOf(endAt - 1)
+  const from = hhmm(startAt)
+  const to = agendaClock(endAt, startOfDay(last))
+  return sameYmd(first, last)
+    ? `${from} – ${to}`
+    : `${first.m}/${first.d} ${from} – ${last.m}/${last.d} ${to}`
+}
