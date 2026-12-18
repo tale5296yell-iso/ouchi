@@ -2,6 +2,7 @@ import { CarFront, ChevronLeft, ChevronRight } from 'lucide-react'
 import { type CSSProperties, type Touch, type TouchEvent, useRef } from 'react'
 
 import { dayLabel, overlapsDay, sameYmd, WEEKDAYS, type Ymd } from './date'
+import { MonthLandscape } from './MonthLandscape'
 import { eventMembers } from './timeline'
 import { type CarView, type EventView, isDetailed, type Member } from './types'
 import './month-calendar.css'
@@ -17,44 +18,6 @@ type Props = {
   onSelect: (day: Ymd) => void
   onMove: (n: number) => void
   onToday: () => void
-}
-
-/** 端末の季節や時刻ではなく、開いた月に合わせる。 */
-function Landscape({ month }: { month: number }) {
-  const season = ['winter', 'spring', 'summer', 'autumn'][Math.floor((month % 12) / 3)]
-  return (
-    <svg
-      aria-hidden
-      className={`month-view ${season}`}
-      viewBox="0 0 170 76"
-      preserveAspectRatio="xMidYMax meet"
-    >
-      <circle cx="86" cy="21" r="12" fill="#ffd07c" />
-      <path d="M7 74Q55 26 98 42T170 23V76H7" fill="currentColor" opacity=".25" />
-      <path d="M0 76Q49 69 114 45T170 51V76" fill="currentColor" opacity=".45" />
-      {season === 'winter' ? (
-        <g fill="currentColor">
-          <path d="M63 64l8-16h-4l7-14h-3l6-13 7 13h-3l7 14h-4l8 16Zm28-4 6-13h-3l8-16 8 16h-3l6 13Z" />
-          <path d="M71 34l6-13 7 13-7-3Zm23 13 8-16 8 16-8-4Z" fill="var(--card)" />
-        </g>
-      ) : (
-        <g fill="currentColor">
-          <circle cx="73" cy="42" r="14" />
-          <circle cx="95" cy="46" r="10" />
-          <path
-            d="M73 43v24m0-14-6-5m28 1v16"
-            fill="none"
-            stroke="var(--color-ink)"
-            strokeWidth="2"
-            opacity=".55"
-          />
-        </g>
-      )}
-      <path d="M0 76Q63 63 98 60T170 62V76" fill="var(--card)" opacity=".88" />
-      <path d="M0 76Q38 59 88 68T170 64V76" fill="currentColor" opacity=".18" />
-      <path d="M0 76Q72 62 120 69T170 67V76" fill="var(--card)" />
-    </svg>
-  )
 }
 
 // 省略の途中で絵文字を分割しない。予定の全文はその日を押して確認できる。
@@ -114,7 +77,7 @@ export function MonthCalendar({
       }}
     >
       <div className="month-heading">
-        <Landscape month={month.m} />
+        <MonthLandscape month={month.m} />
         <button type="button" aria-label="前の月" onClick={() => onMove(-1)}>
           <span>
             <ChevronLeft size={20} aria-hidden />

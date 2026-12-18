@@ -13,7 +13,7 @@
   isolation: isolate;
   padding: 0 6px 6px;
   min-height: 76px;
-  background: linear-gradient(110deg, var(--tab-selected), var(--tab-header));
+  background: linear-gradient(135deg, var(--tab-header), var(--card) 73%);
   color: var(--color-schedule-strong);
 }
 
@@ -22,27 +22,36 @@
   z-index: -1;
   right: 0;
   bottom: 0;
-  width: min(47%, 185px);
-  color: #689bab;
+  height: 100%;
+  width: clamp(198px, 64%, 242px);
+  pointer-events: none;
+  mask-image: linear-gradient(to right, transparent, #000 30%);
 }
-.month-view.spring {
-  color: #d98b9f;
+
+@media (prefers-reduced-motion: no-preference) {
+  .month-view {
+    animation: landscape-appear 0.24s ease-out;
+  }
 }
-.month-view.summer {
-  color: #499979;
-}
-.month-view.autumn {
-  color: #da8755;
+
+@keyframes landscape-appear {
+  from {
+    opacity: 0;
+    transform: translateX(5px);
+  }
 }
 
 .month-heading h2 {
-  font-size: min(1.875rem, 8.5cqi);
+  display: grid;
+  justify-items: center;
+  min-width: 2.1em;
+  font-size: min(1.875rem, 8.7cqi);
   line-height: 1.2;
   white-space: nowrap;
 }
 .month-heading h2 span {
   font-size: max(0.45em, 12px);
-  margin-right: 5px;
+  letter-spacing: 0.045em;
 }
 .month-heading button {
   display: grid;
