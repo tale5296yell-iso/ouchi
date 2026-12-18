@@ -25,6 +25,7 @@ env:
 jobs:
   deploy:
     if: inputs.confirm == '公開' && github.ref == 'refs/heads/main'
+    environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -48,11 +49,15 @@ jobs:
         id: guard
         env:
           GH_TOKEN: ${{ github.token }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PRODUCTION_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           APPROVED: ${{ inputs.migration_sha }}
         run: |
           set -euo pipefail
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::本番用の鍵かアカウントが未設定です。docs/D1.md を確認してください"
+            exit 1
+          fi
           # 移行履歴だけを読む。確認できない場合は公開も止める。
           files=(migrations/*.sql)
           test -f "${files[0]}"
@@ -71,20 +76,28 @@ jobs:
               echo "::error::移行と公開を停止しました。本人が未適用分と対象の版を確認し、新しく実行してください"
               exit 1
             fi
+            # 同じ時刻から復旧地点を再取得できるようにする。公開ログに識別子は残さない。
+            restore_at=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)
+            if ! pnpm exec wrangler d1 time-travel info ouchi --timestamp "$restore_at" --json 2>/dev/null |
+              jq -se 'length == 1 and (.[0].bookmark | type == "string" and test("\\S"))' >/dev/null 2>&1; then
+              echo "::error::移行前の復旧地点を確認できないため、移行と公開を停止しました"
+              exit 1
+            fi
+            echo "移行前の復旧候補（UTC）：$restore_at。この時刻以降の通常の更新も戻るため、復旧には別途本人の許可が必要です。" >>"$GITHUB_STEP_SUMMARY"
             echo "apply=yes" >>"$GITHUB_OUTPUT"
           fi
       - name: 許可した版の未適用分だけを本番に適用
         if: steps.guard.outputs.apply == 'yes'
         uses: cloudflare/wrangler-action@v4
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          apiToken: ${{ secrets.CLOUDFLARE_PRODUCTION_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: d1 migrations apply ouchi --remote
       - name: 本番に公開する
         id: deploy
         uses: cloudflare/wrangler-action@v4
         with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          apiToken: ${{ secrets.CLOUDFLARE_PRODUCTION_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: deploy --message ${{ github.sha }} # command は空白で区切られ、引用符は効かない
       - name: まとめ
