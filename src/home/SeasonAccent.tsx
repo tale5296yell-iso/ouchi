@@ -1,5 +1,4 @@
 import { ymdOf } from '@/schedule/date'
-import './season.css'
 
 const leaves = {
   spring: ['#dc8390', '#f4a6ad', '#ffd4cf'],

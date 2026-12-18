@@ -5,7 +5,6 @@ import { dayLabel, overlapsDay, sameYmd, WEEKDAYS, type Ymd } from './date'
 import { MonthLandscape } from './MonthLandscape'
 import { eventMembers } from './timeline'
 import { type CarView, type EventView, isDetailed, type Member } from './types'
-import './month-calendar.css'
 
 type Props = {
   month: { y: number; m: number }

@@ -11,7 +11,6 @@ import {
 } from '@/schedule/types'
 import { relationText, type SheetTarget } from './HomeSheets'
 import { MemberAvatar } from './MemberAvatar'
-import './timeline.css'
 
 type Pair = { event: EventView; car: CarView }
 type Span = { startAt: number; endAt: number }

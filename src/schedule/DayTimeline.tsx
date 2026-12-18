@@ -5,7 +5,6 @@ import { agendaClock, DAY, hhmm, startOfDay, type Ymd, ymdOf } from './date'
 import { describeRule } from './repeat'
 import { type dayTimeline, eventMembers } from './timeline'
 import { type CarView, type EventView, isDetailed, type Member } from './types'
-import './day-timeline.css'
 
 function TimeColumn({
   item,
