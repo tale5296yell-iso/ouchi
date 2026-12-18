@@ -195,3 +195,26 @@ describe('ホームの上部（HomeHero）', () => {
     )
   })
 })
+
+describe('20時以降の持ち物の優先順', () => {
+  const now = Date.parse('2026-12-19T20:00:00+09:00') / 1000
+  const event = { id: 'e', title: '夕食', startAt: now + 1200, endAt: now + 2400, allDay: false }
+  const night = base({ now, events: [event], prepRemaining: 0 })
+  it('予定より優先。未登録や読み込み失敗、昼間には出さない', () => {
+    expect(pickHero(night).kind).toBe('4')
+    expect(pickHero({ ...night, prepRemaining: undefined }).kind).toBe('5')
+    expect(pickHero({ ...night, now: now - 1 }).kind).toBe('5')
+  })
+  it('警告、使用中・60分以内の車は準備完了より優先', () => {
+    expect(pickHero({ ...night, conflicts: 1 }).kind).toBe('1a')
+    expect(pickHero({ ...night, allergy: true }).kind).toBe('1b')
+    const at = (offset: number) =>
+      pickHero({
+        ...night,
+        car: { kind: 'ok', list: [car({ startAt: now + offset, endAt: now + 7200 })] },
+      }).kind
+    expect(at(0)).toBe('2')
+    expect(at(3600)).toBe('3')
+    expect(at(3601)).toBe('4')
+  })
+})

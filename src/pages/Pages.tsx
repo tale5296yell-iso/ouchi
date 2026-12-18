@@ -53,8 +53,9 @@ export function HomePage({ me, onNavigate }: { me: Me; onNavigate?: Navigate }) 
       <h2 className="sr-only">
         {me.member.displayName}さん、おかえりなさい（{me.member.family.name}）
       </h2>
-      <HomeHero onNavigate={onNavigate} onOpenSheet={setSheet} />
-      {onNavigate && <CarConflictNotice onOpen={() => onNavigate('/schedule')} />}
+      <HomeHero key={me.member.id} onNavigate={onNavigate} onOpenSheet={setSheet}>
+        {onNavigate && <CarConflictNotice onOpen={() => onNavigate('/schedule')} />}
+      </HomeHero>
       <HomeToday onNavigate={onNavigate} onOpenSheet={setSheet} onSettled={onSettled} />
       <HomeGarbage />
       {onNavigate && <HomePrep onOpen={() => onNavigate('/prep')} />}
