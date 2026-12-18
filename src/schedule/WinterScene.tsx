@@ -144,11 +144,11 @@ function February() {
       </g>
       <path fill="#f6fcff" d="M0 55q29-13 82-3t82-1q31-8 56 0v16H0Z" />
       <g stroke="#fff" strokeWidth="1.4" strokeLinecap="round">
-        <path d="M132 9v16m-7-12 14 8m0-8-14 8m4-10 3 3 3-3m-6 12 3-3 3 3" />
+        <path d="M122 3v14m-6-11 12 8m0-8-12 8m4-9 2 2 2-2m-4 10 2-2 2 2" />
         <path d="M82 9v9m-4-7 8 5m0-5-8 5" />
       </g>
       <path
-        d="m89 49-10-8m4 3v-5m36 10 10-9m-4 4v-6"
+        d="m89 49-10-8m4 3v-5m36 12 7-6m-4 3v-5"
         stroke="#735140"
         strokeWidth="2"
         strokeLinecap="round"
@@ -180,18 +180,37 @@ function February() {
       </g>
       <path fill="#f68c21" d="m103 32 7 2-8 1Z" />
       <path stroke="#ffb39c" strokeWidth="2.5" strokeLinecap="round" d="M95 34h2m14 0h2" />
-      {/* 雪だるまの隣に小さな雪うさぎ */}
-      <ellipse cx="140" cy="62" rx="15" ry="2.5" fill="#b2cfe5" />
-      <g fill="#fff" stroke="#b2cfe5">
-        <path d="M134 49c-8-19 2-22 4-4 5-19 15-16 5 4Z" />
-        <path d="M127 57c0-16 22-19 22-1q0 6-10 6t-12-5Z" />
+      {/* 雪だるまの方を向いて座るうさぎ */}
+      <ellipse cx="141" cy="63" rx="17" ry="2.6" fill="#a8c9e1" />
+      <g fill="#fffdf8" stroke="#88abc8" strokeLinejoin="round">
+        <circle cx="152" cy="56" r="4" />
+        <path d="M132 43q-5 6-3 15c-5 0-5 5 0 5h14c12 0 9-18-3-21Z" />
+        <path d="M142 53c8-6 12 9 2 10h-6q-3-4 4-4" fill="#e2eff9" />
+        <path d="M134 52v6c-5 1-4 6 1 5q5 0 4-10" />
+        <path d="M130 32c-9-21 1-28 5-4 3-24 16-20 6 5Z" />
       </g>
-      <path stroke="#ffb5ad" strokeWidth="2" strokeLinecap="round" d="m134 38 2 6m8-6-3 6" />
-      <g fill="#8d4141">
-        <circle cx="132" cy="53" r="1.4" />
-        <circle cx="141" cy="53" r="1.4" />
+      <path
+        fill="none"
+        stroke="#f9aca5"
+        strokeLinecap="round"
+        strokeWidth="2.5"
+        d="m129 18 3 10m10-10-4 11"
+      />
+      <path
+        fill="none"
+        stroke="#278995"
+        strokeWidth="4.5"
+        strokeLinecap="round"
+        d="M130 46q7 2 13-2m-3 2 5 6"
+      />
+      <path d="m141 51 4-3" stroke="#9de6dc" strokeWidth="1.5" />
+      <path fill="#fffdf8" stroke="#88abc8" d="M125 38c0-14 20-15 20-1 0 11-20 11-20 1Z" />
+      <g fill="#493637">
+        <circle cx="129" cy="36" r="1.4" />
+        <circle cx="137" cy="36" r="1.4" />
       </g>
-      <path fill="#ed9488" d="M135 55h3l-1.5 2Z" />
+      <path fill="#cf736e" d="M131 38h3l-1.5 2Z" />
+      <path stroke="#ffb6a7" strokeWidth="2.4" strokeLinecap="round" d="M128 39h.6m10 0h2" />
     </>
   )
 }
