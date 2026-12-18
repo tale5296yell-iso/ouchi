@@ -304,3 +304,29 @@ describe('ホームの「明日の準備」', () => {
     expect(screen.getByText(/今夜のうちに/)).toBeInTheDocument()
   })
 })
+
+it('明日の予定と複数の遠足のお弁当は家族の登録順に並び、同じ人を重複して提案しない', async () => {
+  serve({
+    'GET /api/family': () =>
+      Response.json({
+        members: [
+          { id: 'z', displayName: 'はな' },
+          { id: 'a', displayName: 'あお' },
+        ],
+      }),
+    'GET /api/events': () =>
+      Response.json({
+        events: [
+          { ...TRIP, memberIds: ['a'] },
+          { ...TRIP, id: 'second', memberIds: ['a', 'z'] },
+        ],
+      }),
+  })
+  render(<PrepPage canEdit now={NOW} />)
+  expect(await screen.findByText('はな・あお')).toBeVisible()
+  const buttons = await screen.findAllByRole('button', { name: /のお弁当を足す/ })
+  expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual([
+    'はなのお弁当を足す',
+    'あおのお弁当を足す',
+  ])
+})

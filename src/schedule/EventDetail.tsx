@@ -1,3 +1,4 @@
+import { inFamilyOrder } from '@/family/memberOrder'
 import { ReminderPicker } from '@/notify/ReminderPicker'
 import type { Todo } from '@/todo/types'
 import { agendaClock, dayLabel, startOfDay, timeLabel, ymdOf } from './date'
@@ -25,7 +26,7 @@ export function EventDetail({
   const start = startOfDay(day)
   const driver = car?.reservedBy ? members.get(car.reservedBy) : undefined
   const owner = e.ownerMemberId ? members.get(e.ownerMemberId) : undefined
-  const who = e.memberIds.map((id) => members.get(id)).filter((m): m is Member => Boolean(m))
+  const who = inFamilyOrder(members.values(), e.memberIds)
   return (
     <section className="flex flex-col gap-4">
       <h2 className="break-words text-xl text-schedule-strong">{e.title}</h2>

@@ -1,6 +1,7 @@
 import { Plus, TriangleAlert, X } from 'lucide-react'
 import { useCallback, useEffect, useId, useState } from 'react'
 
+import { inFamilyOrder } from '@/family/memberOrder'
 import type { GarbageData } from '@/garbage/types'
 import { iconOf, iconSrc, sceneOf } from '@/home/weatherScene'
 import type { HomeData } from '@/kondate/api/schema'
@@ -132,9 +133,8 @@ export function PrepPage({
           <Card as="ul">
             {events.value.events.map((e) => {
               const who = isDetailed(e)
-                ? (e.memberIds.length ? e.memberIds : [])
-                    .map((id) => nameOfMember(id))
-                    .filter(Boolean)
+                ? inFamilyOrder(members, e.memberIds)
+                    .map((m) => m.displayName)
                     .join('・') || '家族'
                 : undefined
               return (
@@ -414,7 +414,11 @@ function SchoolItems({
   }
   const nameOf = (mid: string | null) => members.find((m) => m.id === mid)?.displayName
   const list = items ?? []
-  const available = suggestions.filter((s) => s.memberId === null || nameOf(s.memberId))
+  // 家族共通の提案に続けて、複数の予定から集めた提案も登録順に並べる。
+  const available = [
+    ...suggestions.filter((s) => s.memberId === null),
+    ...members.flatMap((m) => suggestions.filter((s) => s.memberId === m.id)),
+  ]
   return (
     <div className="flex flex-col gap-3">
       {items && list.length === 0 && (

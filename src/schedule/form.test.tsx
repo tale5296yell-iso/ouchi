@@ -214,11 +214,20 @@ describe('予定の編集と削除', () => {
   it('家族の予定は詳細だけ（フォームを開かない）。全文を出す', async () => {
     const user = userEvent.setup()
     const memo = '持ち物：水着\nタオル'
-    serve({}, [mine({ mine: false, version: undefined, ownerMemberId: 'm2', memo })])
+    serve({}, [
+      mine({
+        mine: false,
+        version: undefined,
+        ownerMemberId: 'm2',
+        memberIds: ['m3', 'm1', 'm2'],
+        memo,
+      }),
+    ])
     render(<SchedulePage userId="u1" today={TODAY} />)
     await user.click(await screen.findByRole('button', { name: /スイミング/ }))
     expect(screen.queryByLabelText('件名')).not.toBeInTheDocument()
     expect(screen.getByText('はな')).toBeInTheDocument()
+    expect(screen.getByText('いそ、はな、こたろう')).toBeInTheDocument()
     expect(screen.getByText(/タオル/)).toBeInTheDocument()
     expect(screen.getByText(/変えられるのは、登録した人だけです/)).toBeInTheDocument()
   })

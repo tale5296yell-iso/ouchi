@@ -40,7 +40,7 @@ const avatarAvailable = `NOT EXISTS (
 family.use('*', requireUser)
 family.use('/*', requireMember)
 
-/** 家族とプロフィールの一覧 */
+/** 家族とプロフィールの一覧。同じ秒に追加した人は行の追加順に並べる。 */
 family.get('/', async (c) => {
   const me = c.get('me')
   const fam = await c.env.DB.prepare('SELECT id, name FROM families WHERE id = ?')
@@ -49,7 +49,7 @@ family.get('/', async (c) => {
   const members = await c.env.DB.prepare(
     `SELECT id, role, display_name AS displayName, color, short_label AS shortLabel,
             avatar_key AS avatarKey, user_id IS NOT NULL AS hasAccount
-       FROM members WHERE family_id = ? AND deleted_at IS NULL ORDER BY created_at`,
+       FROM members WHERE family_id = ? AND deleted_at IS NULL ORDER BY created_at, rowid`,
   )
     .bind(me.familyId)
     .all<{ hasAccount: number; avatarKey: string | null }>()

@@ -224,3 +224,15 @@ describe('権限', () => {
     expect((await api(env, admin, '/family/members/m9', 'PATCH', edit)).status).toBe(404)
   })
 })
+
+it('家族はプロフィールの登録順。同じ秒の追加でも名前・ID・編集順に左右されない', async () => {
+  const { env, admin, db } = await adminWithFamily()
+  const insert =
+    db.prepare(`INSERT INTO members (id, family_id, role, display_name, color, short_label, created_at, updated_at)
+      SELECT ?, family_id, 'child', ?, '#e9a03b', 'こ', created_at+1, created_at+? FROM members WHERE role='admin'`)
+  insert.run('z', 'ゆう', 5)
+  insert.run('a', 'あお', 2)
+  const res = await api(env, admin, '/family')
+  const { members } = (await res.json()) as { members: { displayName: string }[] }
+  expect(members.map((m) => m.displayName)).toEqual(['いそ', 'ゆう', 'あお'])
+})

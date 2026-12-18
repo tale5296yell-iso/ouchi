@@ -78,7 +78,7 @@ describe('週の早見表', () => {
       mine: false,
       visibility: 'full',
       title: '旅行',
-      memberIds: ['a', 'b'],
+      memberIds: ['b', 'a'],
       ownerMemberId: 'a',
       location: null,
       memo: null,
@@ -91,6 +91,39 @@ describe('週の早見表', () => {
     expect(screen.getByText('青', { selector: 'span' })).toBeVisible()
     expect(screen.getByText('桃', { selector: 'span' })).toBeVisible()
     expect(screen.getAllByText('0:00〜24:00')).toHaveLength(2)
+  })
+
+  it('予定の開始順にかかわらず家族の登録順。時間帯のみの行は最後に独立させる', () => {
+    const early = {
+      id: 'e1',
+      mine: false,
+      visibility: 'full',
+      title: '外出',
+      ownerMemberId: 'a',
+      memberIds: ['b'],
+      location: null,
+      memo: null,
+      category: null,
+      allDay: false,
+      startAt: start + 3600,
+      endAt: start + 7200,
+    } as const
+    const events: EventView[] = [
+      {
+        id: 'e0',
+        mine: false,
+        visibility: 'busy',
+        allDay: false,
+        startAt: start,
+        endAt: start + 3600,
+      },
+      { ...early, memberIds: ['b'] },
+      { ...early, id: 'e2', memberIds: ['a'], startAt: start + 10800, endAt: start + 14400 },
+    ]
+    const { container } = render(<WeekOverview {...props} events={events} />)
+    expect(
+      Array.from(container.querySelectorAll('.week-person > span'), (s) => s.textContent),
+    ).toEqual(['青', '桃', '予定あり'])
   })
 
   it('控えや、繰り返しの予約がまだ作られない先の日に車の空きを示さない', () => {

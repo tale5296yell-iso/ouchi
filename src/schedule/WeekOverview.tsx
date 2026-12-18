@@ -84,14 +84,14 @@ export function WeekOverview({
     .filter((r) => overlapsDay(r, selected))
     .sort((a, b) => a.startAt - b.startAt)
   // 車の情報は人別の予定には使わない。匿名の時間帯は一つの独立した行に載せる。
-  const byMember = new Map<Member | null, EventView[]>()
+  const byMember = new Map<Member | null, EventView[]>(
+    [...members.values(), null].map((who) => [who, []]),
+  )
   for (const event of events) {
     if (!overlapsDay(event, selected)) continue
     const people = eventMembers(event, members)
     for (const who of people.length ? people : [null]) {
-      const slots = byMember.get(who)
-      if (slots) slots.push(event)
-      else byMember.set(who, [event])
+      byMember.get(who)?.push(event)
     }
   }
 
@@ -138,15 +138,17 @@ export function WeekOverview({
             <span>24</span>
           </div>
         </div>
-        {[...byMember].map(([who, slots]) => (
-          <div key={who?.id ?? 'anonymous'} className="week-row">
-            <span className="week-person flex min-w-0 items-center gap-1">
-              {who && <MemberAvatar member={who} size="small" />}
-              <span className="truncate">{who?.displayName ?? '予定あり'}</span>
-            </span>
-            <Track start={start} slots={slots} color={who?.color ?? 'var(--muted-foreground)'} />
-          </div>
-        ))}
+        {[...byMember]
+          .filter(([, slots]) => slots.length > 0)
+          .map(([who, slots]) => (
+            <div key={who?.id ?? 'anonymous'} className="week-row">
+              <span className="week-person flex min-w-0 items-center gap-1">
+                {who && <MemberAvatar member={who} size="small" />}
+                <span className="truncate">{who?.displayName ?? '予定あり'}</span>
+              </span>
+              <Track start={start} slots={slots} color={who?.color ?? 'var(--muted-foreground)'} />
+            </div>
+          ))}
         <div className="week-row text-home-strong">
           <span className="flex items-center gap-1 font-bold">
             <CarFront aria-hidden className="size-5" />車
