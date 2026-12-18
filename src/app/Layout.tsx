@@ -47,7 +47,7 @@ export function Layout({ tab, onNavigate, children, title }: Props) {
         <header className="bg-linear-to-b from-(--tab-header) to-transparent px-5 pt-[calc(1.25rem+env(safe-area-inset-top))] pb-3">
           <div className="mx-auto flex max-w-md flex-col gap-4">
             <div className="flex items-center justify-between gap-3">
-              <span className="flex items-center gap-2 font-heading font-bold text-[1.3rem] text-home-strong tracking-[0.07em]">
+              <span className="flex items-center gap-2 whitespace-nowrap font-heading font-bold text-[min(1.3rem,6.5vw)] text-home-strong tracking-[0.07em]">
                 <span
                   aria-hidden
                   className="grid size-[1.9rem] place-items-center rounded-[0.6rem] bg-linear-135 from-[#287b61] to-[#164c42] shadow-[0_2px_4px_#18483320]"
@@ -56,7 +56,7 @@ export function Layout({ tab, onNavigate, children, title }: Props) {
                 </span>
                 おうち
               </span>
-              <span className="text-muted-foreground text-[0.8125rem] tracking-wide">
+              <span className="text-muted-foreground text-[min(0.8125rem,4.4vw)] tracking-wide">
                 {home ? time : date}
               </span>
             </div>

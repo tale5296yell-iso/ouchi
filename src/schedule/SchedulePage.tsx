@@ -1,12 +1,12 @@
-import { Check, ChevronLeft, ChevronRight, Lock, Plus, Repeat } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Check, ChevronLeft, ChevronRight, Plus } from 'lucide-react'
+import { Fragment, useEffect, useState } from 'react'
 
 import { cameFromHome, useSearch } from '@/app/usePath'
-import { memberInk } from '@/family/colors'
 import { ApiError, api } from '@/lib/api'
 import type { Todo } from '@/todo/types'
 import { CarConflicts } from './CarConflicts'
 import { loadMonth, saveMonth } from './cache'
+import { DayTimeline } from './DayTimeline'
 import {
   addMonths,
   DAY,
@@ -16,16 +16,16 @@ import {
   parseDate,
   sameYmd,
   startOfDay,
-  timeLabel,
-  WEEKDAYS,
   weekdayOf,
   type Ymd,
   ymdOf,
 } from './date'
 import { EventDetail } from './EventDetail'
 import { EventForm } from './EventForm'
-import { describeRule } from './repeat'
+import { MonthCalendar } from './MonthCalendar'
+import { dayTimeline } from './timeline'
 import { type CarView, type DetailedEvent, type EventView, isDetailed, type Member } from './types'
+import { WeekOverview } from './WeekOverview'
 
 /*
  * 予定のタブ：月間の表示と、選んだ日の一覧（PR 2-2）と、追加・編集・詳細への入口（PR 2-3）。
@@ -58,13 +58,6 @@ type View =
   | { kind: 'form'; event?: DetailedEvent; mode?: 'event' | 'occurrence' | 'split' }
   | { kind: 'scope'; event: DetailedEvent }
   | { kind: 'detail'; event: DetailedEvent }
-
-const BUSY_COLOR = '#9aa5a0'
-
-function dotColor(e: EventView, members: Map<string, Member>): string {
-  if (!isDetailed(e) || !e.ownerMemberId) return BUSY_COLOR
-  return members.get(e.ownerMemberId)?.color ?? BUSY_COLOR
-}
 
 function todayYmd(): Ymd {
   return ymdOf(Math.floor(Date.now() / 1000))
@@ -102,22 +95,26 @@ function DaysView({
   days,
   today,
   events,
+  cars,
   members,
   status,
   onRetry,
   openEvent,
   onAdd,
   compact,
+  selected,
 }: {
   from: number
   days: number
   today: Ymd
   events: EventView[]
+  cars: CarView[]
   members: Map<string, Member>
   status: Data
   onRetry: () => void
   openEvent: (e: EventView) => (() => void) | undefined
   onAdd: (day: Ymd) => void
+  selected: Ymd
   compact: boolean
 }) {
   if (status.status === 'loading') return <p className="text-ink/70">読み込んでいます…</p>
@@ -138,11 +135,12 @@ function DaysView({
   const list = Array.from({ length: days }, (_, i) => ymdOf(from + i * DAY))
     .map((day) => ({
       day,
-      items: events
-        .filter((e) => overlapsDay(e, day))
-        .sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.startAt - b.startAt),
+      items: dayTimeline(day, events, cars),
     }))
     .filter((d) => !compact || d.items.length > 0)
+  // 早見表で選んだ日の明細と追加ボタンをすぐ下に置く。ほかの日は日曜始まり。
+  if (!compact)
+    list.sort((a, b) => Number(sameYmd(b.day, selected)) - Number(sameYmd(a.day, selected)))
   if (list.length === 0) {
     return (
       <p className="rounded-2xl bg-card p-4 text-ink/70 shadow-sm">この期間の予定はありません。</p>
@@ -150,53 +148,68 @@ function DaysView({
   }
   return (
     <div className="flex flex-col gap-4">
-      {list.map(({ day, items }) => (
-        <section
-          key={`${day.y}-${day.m}-${day.d}`}
-          aria-label={dayLabel(day)}
-          className="flex flex-col gap-2"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <h3 className={`font-bold ${sameYmd(day, today) ? 'text-schedule-strong' : ''}`}>
-              {dayLabel(day)}
-              {sameYmd(day, today) ? '・今日' : ''}
-            </h3>
-            {!compact && status.savedAt === undefined && (
-              <button
-                type="button"
-                onClick={() => onAdd(day)}
-                aria-label={`${dayLabel(day)}に予定を追加`}
-                className="grid size-11 place-items-center text-schedule-strong"
-              >
-                <Plus aria-hidden className="size-5" />
-              </button>
-            )}
-          </div>
-          {items.length === 0 ? (
-            <p className="px-1 text-muted-foreground text-sm">予定なし</p>
-          ) : (
-            <ul className="flex flex-col gap-2">
-              {items.map((e) => (
-                <li key={`${e.id}:${e.startAt}`}>
-                  <EventRow event={e} day={day} members={members} onOpen={openEvent(e)} />
-                </li>
-              ))}
-            </ul>
+      {list.map(({ day, items }, index) => (
+        <Fragment key={startOfDay(day)}>
+          {!compact && index === 1 && (
+            <h2 className="mt-2 border-t border-border pt-4 text-lg">今週のほかの日</h2>
           )}
-        </section>
+          <section aria-label={dayLabel(day)} className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className={`font-bold ${sameYmd(day, today) ? 'text-schedule-strong' : ''}`}>
+                {dayLabel(day)}
+                {sameYmd(day, today) ? '・今日' : ''}
+              </h3>
+              {!compact && status.savedAt === undefined && (
+                <button
+                  type="button"
+                  onClick={() => onAdd(day)}
+                  aria-label={`${dayLabel(day)}に予定を追加`}
+                  className="grid size-11 place-items-center text-schedule-strong"
+                >
+                  <Plus aria-hidden className="size-5" />
+                </button>
+              )}
+            </div>
+            {items.length === 0 ? (
+              <p className="px-1 text-muted-foreground text-sm">予定なし</p>
+            ) : (
+              <DayTimeline entries={items} day={day} members={members} openEvent={openEvent} />
+            )}
+          </section>
+        </Fragment>
       ))}
     </div>
   )
 }
 
-export function SchedulePage({ userId, today = todayYmd() }: { userId: string; today?: Ymd }) {
+export function SchedulePage({ userId, today: fixedToday }: { userId: string; today?: Ymd }) {
+  const today = fixedToday ?? todayYmd()
   const [month, setMonth] = useState({ y: today.y, m: today.m })
   /** 表示の形：月（表と選んだ日）・週（選んだ日の週の7日）・リスト（選んだ日から30日） */
   const [mode, setMode] = useState<Mode>('month')
   const [view, setView] = useState<View>({ kind: 'month' })
   const [selected, setSelected] = useState<Ymd>(today)
-  const [data, setData] = useState<Data>({ status: 'loading' })
+  const [result, setData] = useState<Data>({ status: 'loading' })
   const [reload, setReload] = useState(0)
+  // 週の早見表を開いたまま回線が切れたら空きの表示を止め、復帰時に取り直す。
+  const [offline, setOffline] = useState(() => !navigator.onLine)
+  useEffect(() => {
+    const lost = () => setOffline(true)
+    const resume = () => {
+      setOffline(!navigator.onLine)
+      if (view.kind === 'month' && mode === 'week' && navigator.onLine && !document.hidden) {
+        setReload((n) => n + 1)
+      }
+    }
+    window.addEventListener('offline', lost)
+    window.addEventListener('online', resume)
+    document.addEventListener('visibilitychange', resume)
+    return () => {
+      window.removeEventListener('offline', lost)
+      window.removeEventListener('online', resume)
+      document.removeEventListener('visibilitychange', resume)
+    }
+  }, [view.kind, mode])
   // やること（カレンダーに出す物と、予定に紐づく物）。読めなくても予定は出す
   const [todos, setTodos] = useState<Todo[]>([])
   useEffect(() => {
@@ -211,6 +224,12 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
   }, [reload])
   const grid = monthGrid(month.y, month.m)
   const range = rangeOf(mode, grid, selected)
+  // 月・週を動かした瞬間に、前の期間の結果で空き時間を示さない。
+  const data: Data =
+    result.status === 'ok' &&
+    (result.from !== range.from || result.to !== range.to || result.reload !== reload)
+      ? { status: 'loading' }
+      : result
 
   useEffect(() => {
     void reload
@@ -347,12 +366,11 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
 
   const events = data.status === 'ok' ? data.events : []
   const members = data.status === 'ok' ? data.members : new Map<string, Member>()
-  // 終日の予定を先に、ほかは始まりの順（サーバーが始まりの順で返す）
-  const dayEvents = events
-    .filter((e) => overlapsDay(e, selected))
-    .sort((a, b) => Number(b.allDay) - Number(a.allDay))
-  const dayCars = (data.status === 'ok' ? data.cars : []).filter((r) => overlapsDay(r, selected))
-  const dayEventIds = new Set(dayEvents.map((e) => e.id))
+  const cars = data.status === 'ok' ? data.cars : []
+  const entries = dayTimeline(selected, events, cars)
+  const dayEventIds = new Set(
+    entries.flatMap((entry) => (entry.kind === 'event' ? [entry.item.id] : [])),
+  )
   const dayTodos = todos.filter(
     (t) =>
       (t.showOnCalendar &&
@@ -467,7 +485,7 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
       type="button"
       onClick={() => setView({ kind: 'form' })}
       disabled={data.status !== 'ok' || data.savedAt !== undefined}
-      className="inline-flex min-h-11 items-center gap-1 px-2 font-bold text-schedule-strong disabled:opacity-40"
+      className="inline-flex min-h-11 items-center gap-1 rounded-xl bg-(--tab-selected) px-3 font-bold text-schedule-strong text-sm disabled:opacity-40"
     >
       <Plus aria-hidden className="size-5" />
       予定を追加
@@ -503,7 +521,7 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
       {data.status === 'ok' && data.savedAt === undefined && (
         <CarConflicts key={reload} onChanged={() => setReload((n) => n + 1)} />
       )}
-      <fieldset className="grid grid-cols-3 gap-1 rounded-[0.9rem] bg-(--tab-selected) p-1">
+      <fieldset className="-mb-2 grid grid-cols-3 gap-1 rounded-[0.95rem] bg-(--tab-selected) p-1">
         <legend className="sr-only">表示の形</legend>
         {(['month', 'week', 'list'] as const).map((m) => (
           <button
@@ -511,9 +529,9 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
             type="button"
             aria-pressed={mode === m}
             onClick={() => setMode(m)}
-            className={`min-h-10 rounded-[0.7rem] text-sm transition ${
+            className={`min-h-11 rounded-[0.7rem] text-sm transition ${
               mode === m
-                ? 'bg-card font-bold text-schedule-strong inset-ring inset-ring-current'
+                ? 'bg-card font-bold text-schedule-strong shadow-sm'
                 : 'text-muted-foreground'
             }`}
           >
@@ -521,104 +539,80 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
           </button>
         ))}
       </fieldset>
-      <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => move(-1)}
-          aria-label={`前の${MODE_UNITS[mode]}`}
-          className="grid size-11 place-items-center rounded-full text-schedule-strong"
-        >
-          <ChevronLeft aria-hidden />
-        </button>
-        <h2 className="text-xl text-schedule-strong" aria-live="polite">
-          {mode === 'month'
-            ? `${month.y}年${month.m}月`
-            : mode === 'week'
-              ? weekLabel(range.from)
-              : `${dayLabel(selected)}から${LIST_DAYS}日間`}
-        </h2>
-        <button
-          type="button"
-          onClick={() => move(1)}
-          aria-label={`次の${MODE_UNITS[mode]}`}
-          className="grid size-11 place-items-center rounded-full text-schedule-strong"
-        >
-          <ChevronRight aria-hidden />
-        </button>
-      </div>
-
+      {mode !== 'month' && (
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => move(-1)}
+            aria-label={`前の${MODE_UNITS[mode]}`}
+            className="grid size-11 shrink-0 place-items-center rounded-full text-schedule-strong"
+          >
+            <ChevronLeft aria-hidden />
+          </button>
+          <h2
+            className="text-balance text-center text-[min(1.25rem,5.5vw)] text-schedule-strong"
+            aria-live="polite"
+          >
+            {mode === 'week' ? weekLabel(range.from) : `${dayLabel(selected)}から${LIST_DAYS}日間`}
+          </h2>
+          <button
+            type="button"
+            onClick={() => move(1)}
+            aria-label={`次の${MODE_UNITS[mode]}`}
+            className="grid size-11 shrink-0 place-items-center rounded-full text-schedule-strong"
+          >
+            <ChevronRight aria-hidden />
+          </button>
+        </div>
+      )}
+      {mode === 'week' && data.status === 'ok' && (
+        <WeekOverview
+          from={range.from}
+          selected={selected}
+          today={today}
+          events={events}
+          members={members}
+          cars={cars}
+          offline={offline || data.savedAt !== undefined}
+          onSelect={select}
+        />
+      )}
       {mode !== 'month' && (
         <DaysView
           from={range.from}
           days={mode === 'week' ? 7 : LIST_DAYS}
           today={today}
           events={events}
+          cars={cars}
           members={members}
           status={data}
           onRetry={() => setReload((n) => n + 1)}
           openEvent={openEvent}
           onAdd={(day) => {
-            setSelected(day)
+            select(day)
             setView({ kind: 'form' })
           }}
+          selected={selected}
           compact={mode === 'list'}
         />
       )}
       {mode === 'month' && (
         <>
-          <section aria-label="月の予定" className="ui-card p-2">
-            <div className="grid grid-cols-7 text-center text-muted-foreground text-sm">
-              {WEEKDAYS.map((w) => (
-                <div key={w} className="py-1">
-                  {w}
-                </div>
-              ))}
-            </div>
-            <div className="grid grid-cols-7">
-              {grid.cells.map((day, i) => {
-                // biome-ignore lint/suspicious/noArrayIndexKey: 前後の月の空のマスは中身が無く、並びも変わらない
-                if (!day) return <div key={`blank-${i}`} />
-                const list = events.filter((e) => overlapsDay(e, day))
-                const isSelected = sameYmd(day, selected)
-                const isToday = sameYmd(day, today)
-                return (
-                  <button
-                    key={day.d}
-                    type="button"
-                    aria-pressed={isSelected}
-                    aria-label={`${dayLabel(day)}${isToday ? '、今日' : ''}${
-                      list.length ? `、予定${list.length}件` : ''
-                    }`}
-                    onClick={() => setSelected(day)}
-                    className={`flex min-h-12 flex-col items-center justify-start gap-0.5 rounded-xl py-1 ${
-                      isSelected
-                        ? 'bg-schedule-strong font-bold text-on-strong'
-                        : isToday
-                          ? 'font-bold text-schedule-strong'
-                          : ''
-                    }`}
-                  >
-                    <span>{day.d}</span>
-                    <span aria-hidden className="flex h-1.5 items-center gap-0.5">
-                      {list.slice(0, 3).map((e) => (
-                        <span
-                          key={`${e.id}:${e.startAt}`}
-                          className="size-1.5 rounded-full"
-                          style={{
-                            backgroundColor: isSelected ? 'currentColor' : dotColor(e, members),
-                          }}
-                        />
-                      ))}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-          </section>
-
-          <section aria-labelledby="day-title" className="flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 id="day-title" className="text-lg">
+          <MonthCalendar
+            month={month}
+            today={today}
+            selected={selected}
+            cells={grid.cells}
+            events={events}
+            members={members}
+            cars={cars}
+            onSelect={select}
+            onMove={move}
+            onToday={() => select(fixedToday ?? todayYmd())}
+          />
+          <section aria-labelledby="day-title" className="-mt-1 flex flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="day-title" aria-live="polite" className="text-lg">
                 {dayLabel(selected)}
               </h2>
               {addButton}
@@ -636,20 +630,22 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
                 </button>
               </div>
             )}
-            {data.status === 'ok' && dayEvents.length === 0 && (
-              <p className="rounded-2xl bg-card p-4 text-ink/70 shadow-sm">
-                この日の予定はありません。
-              </p>
-            )}
-            {dayEvents.length > 0 && (
-              <ul className="flex flex-col gap-2">
-                {dayEvents.map((e) => (
-                  <li key={`${e.id}:${e.startAt}`}>
-                    <EventRow event={e} day={selected} members={members} onOpen={openEvent(e)} />
-                  </li>
-                ))}
-              </ul>
-            )}
+            {data.status === 'ok' &&
+              (entries.length ? (
+                <DayTimeline
+                  entries={entries}
+                  day={selected}
+                  members={members}
+                  openEvent={openEvent}
+                />
+              ) : (
+                <div className="ui-card p-4 text-muted-foreground">
+                  <p>この日の予定はありません。</p>
+                  {data.savedAt === undefined && (
+                    <p className="mt-1 text-sm">この日は車の予約はありません。</p>
+                  )}
+                </div>
+              ))}
           </section>
 
           {dayTodos.length > 0 && (
@@ -686,119 +682,8 @@ export function SchedulePage({ userId, today = todayYmd() }: { userId: string; t
               </ul>
             </section>
           )}
-
-          {data.status === 'ok' && (
-            <section aria-labelledby="car-title" className="flex flex-col gap-3">
-              <h2 id="car-title" className="text-lg">
-                車の予約
-              </h2>
-              {dayCars.length === 0 ? (
-                <p className="rounded-2xl bg-card p-4 text-ink/70 shadow-sm">
-                  この日は車の予約はありません。
-                </p>
-              ) : (
-                <ul className="flex flex-col gap-2">
-                  {dayCars.map((r) => {
-                    const who = r.reservedBy ? members.get(r.reservedBy) : undefined
-                    return (
-                      <li
-                        key={r.id}
-                        className="flex items-center justify-between gap-3 ui-card p-4"
-                        style={{ borderLeft: `4px solid ${who?.color ?? BUSY_COLOR}` }}
-                      >
-                        <span>
-                          <span className="sr-only">{r.label}：</span>
-                          {timeLabel({ ...r, allDay: false }, selected)}
-                        </span>
-                        <span className="text-ink/70">{who?.displayName ?? ''}</span>
-                      </li>
-                    )
-                  })}
-                </ul>
-              )}
-            </section>
-          )}
         </>
       )}
     </>
-  )
-}
-
-function MemberMark({ m }: { m: Member }) {
-  return (
-    <span
-      title={m.displayName}
-      className="grid size-7 shrink-0 place-items-center rounded-full font-bold text-sm"
-      style={{ backgroundColor: m.color, color: memberInk(m.color) }}
-    >
-      <span aria-hidden>{m.shortLabel}</span>
-      <span className="sr-only">{m.displayName}</span>
-    </span>
-  )
-}
-
-function EventRow({
-  event: e,
-  day,
-  members,
-  onOpen,
-}: {
-  event: EventView
-  day: Ymd
-  members: Map<string, Member>
-  onOpen?: () => void
-}) {
-  const time = timeLabel(e, day)
-  if (!isDetailed(e)) {
-    return (
-      <div className="flex items-center gap-3 ui-card p-4">
-        <span
-          aria-hidden
-          className="size-3 shrink-0 rounded-full"
-          style={{ backgroundColor: BUSY_COLOR }}
-        />
-        <div className="min-w-0">
-          <p className="font-bold text-ink/70">予定あり</p>
-          <p className="text-ink/70 text-sm">{time}</p>
-        </div>
-      </div>
-    )
-  }
-  const owner = e.ownerMemberId ? members.get(e.ownerMemberId) : undefined
-  const who = e.memberIds.map((id) => members.get(id)).filter((m): m is Member => Boolean(m))
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      disabled={!onOpen}
-      className="flex w-full items-start gap-3 rounded-2xl bg-card p-4 text-left shadow-sm"
-      style={{ borderLeft: `4px solid ${owner?.color ?? BUSY_COLOR}` }}
-    >
-      <div className="min-w-0 flex-1">
-        {/* 長い件名は2行で省く（全文はフォーム・詳細で見る） */}
-        <p className="line-clamp-2 break-words font-bold">{e.title}</p>
-        <p className="text-ink/70 text-sm">
-          {time}
-          {e.location ? ` ・ ${e.location}` : ''}
-        </p>
-        {e.rrule && (
-          <p className="mt-1 flex items-center gap-1 text-muted-foreground text-xs">
-            <Repeat aria-hidden className="size-3" />
-            {describeRule(e.rrule, ymdOf(e.startAt))}
-          </p>
-        )}
-        {e.mine && e.visibility !== 'full' && (
-          <p className="mt-1 inline-flex items-center gap-1 text-muted-foreground text-xs">
-            <Lock aria-hidden className="size-3" />
-            {e.visibility === 'private' ? '自分だけ' : '家族には時間だけ'}
-          </p>
-        )}
-      </div>
-      <div className="flex shrink-0 gap-1">
-        {(who.length ? who : owner ? [owner] : []).map((m) => (
-          <MemberMark key={m.id} m={m} />
-        ))}
-      </div>
-    </button>
   )
 }

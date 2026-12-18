@@ -1,0 +1,70 @@
+.agenda-row {
+  display: flex;
+  gap: 0.55rem;
+  align-items: center;
+  min-height: 3.45rem;
+  width: 100%;
+  text-align: left;
+  background: var(--card);
+  padding: 0.52rem 0.75rem;
+  border-radius: 0.95rem;
+  box-shadow:
+    0 2px 6px #59431d09,
+    inset 0 0 0 1px var(--outline-card);
+  overflow-wrap: anywhere;
+}
+button.agenda-row:enabled:active {
+  background: var(--tab-selected);
+}
+.agenda-time {
+  display: grid;
+  flex: none;
+  min-width: 2.85rem;
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9rem;
+  line-height: 1.35;
+}
+.agenda-time span:last-child {
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+.agenda-marker {
+  flex: none;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--muted-foreground);
+}
+.agenda-person {
+  display: block;
+  max-width: 100%;
+  font-size: 0.775rem;
+  font-weight: 600;
+  padding: 0.16rem 0.5rem;
+  background: color-mix(in srgb, var(--who) 17%, var(--card));
+  color: color-mix(in srgb, var(--who) 34%, var(--color-ink));
+  border-radius: 0.65rem;
+}
+.agenda-row > .agenda-person {
+  max-width: 26%;
+}
+.agenda-car {
+  background: color-mix(in srgb, var(--color-home) 11%, var(--card));
+  color: var(--color-home-strong);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-home) 14%, transparent);
+}
+.agenda-car .agenda-time span:last-child {
+  color: inherit;
+}
+@media (max-width: 370px) {
+  .agenda-row {
+    gap: 0.35rem;
+    padding-inline: 0.5rem;
+  }
+  .agenda-row > .agenda-person {
+    padding-inline: 0.32rem;
+  }
+}
