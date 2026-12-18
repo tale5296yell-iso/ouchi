@@ -27,8 +27,8 @@ import { weather } from './weather/routes'
  * おうちの API（/api/*）。画面のファイルは wrangler.jsonc の assets が Worker を通さずに配る。
  * エラーはすべて { error: { code, message } } の形で返す。
  */
-/** 毎日1回の Cron（wrangler.jsonc の triggers と同じ文字列） */
-export const DAILY_CRON = '17 18 * * *'
+/** 毎日1回の Cron（wrangler.jsonc の triggers と同じ文字列）。Worker の入口から文字列は公開できない。 */
+const DAILY_CRON = '17 18 * * *'
 
 export const app = new Hono<AppEnv>().basePath('/api')
 
