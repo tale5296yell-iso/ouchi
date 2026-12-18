@@ -1,0 +1,90 @@
+.meal-art {
+  display: grid;
+  place-items: center;
+  flex: none;
+  overflow: hidden;
+  width: 30px;
+  height: 30px;
+  font-size: 24px;
+  line-height: 1;
+}
+.meal-lunch .meal-dish {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  text-align: left;
+}
+
+/* 木の節と木目。文字の下は薄く、食器の影が映る明るい色にする。 */
+.meal-table {
+  padding: 12px;
+  border-radius: 0.875rem;
+  background:
+    repeating-radial-gradient(
+      ellipse 13rem 0.875rem at 87% 68%,
+      transparent 10%,
+      #bb723712 14%,
+      transparent 17%,
+      transparent 41%
+    ),
+    linear-gradient(115deg, #fff1d8, #f8dcb3);
+  box-shadow:
+    inset 0 0 0 1px #a9652721,
+    0 2px 0 #eac597;
+}
+
+.meal-table li {
+  flex: 1 1 max(76px, 4.75rem);
+  min-width: 0;
+}
+.meal-table ul:where(:has(> li:nth-child(4)):not(:has(.meal-allergy))) li {
+  flex-basis: max(40%, 4.75rem);
+}
+.meal-table .meal-dish {
+  padding: 4px 2px;
+  flex-direction: column;
+  line-height: 1.4;
+}
+.meal-table .meal-art {
+  width: 68px;
+  height: 68px;
+  font-size: 38px;
+  border-radius: 50%;
+  border: 3px solid #fffcf5;
+  background: radial-gradient(
+    circle,
+    #fff 40%,
+    #eceae2 56%,
+    #fdfdf7 59%,
+    #fffefa 65%,
+    #75a395 67%,
+    #75a395 69%,
+    white 70%
+  );
+  box-shadow:
+    0 2px 0 #d9d5c9,
+    1px 5px 6px #7a421638;
+}
+
+.meal-allergy .meal-dish {
+  background: var(--destructive-soft);
+  color: var(--destructive);
+  border: 2px solid;
+}
+.meal-dish:active {
+  background: #ffffffa0;
+}
+
+/* 1品のときとアレルギーのある料理は横幅をいっぱいに使う。 */
+.meal-table li:is(:only-child, .meal-allergy) {
+  flex-basis: 100%;
+}
+.meal-table li:is(:only-child, .meal-allergy) .meal-dish {
+  flex-flow: row wrap;
+  justify-content: center;
+  column-gap: 12px;
+  padding: 8px;
+}
+.meal-table li:is(:only-child, .meal-allergy) .meal-dish > :last-child {
+  flex: 1 1 8rem;
+  text-align: left;
+}
