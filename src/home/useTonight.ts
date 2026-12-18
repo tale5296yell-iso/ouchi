@@ -19,50 +19,57 @@ export type TonightState = {
   retry: () => void
 }
 
-type Snapshot = Omit<TonightState, 'toggle' | 'retry'> & { date: string | null }
+type Snapshot = Omit<TonightState, 'toggle' | 'retry'> & { key: string | null }
 
-const initial = (date: string | null): Snapshot => ({
-  date,
-  status: date ? 'checking' : 'idle',
+const initial = (key: string | null): Snapshot => ({
+  key,
+  status: key ? 'checking' : 'idle',
   items: [],
   pending: null,
   error: null,
 })
 
-/** 日本時間の明日を対象にする。日中（null）は取得しない。 */
-export function useTonight(date: string | null, tick: number): TonightState {
-  const [data, setData] = useState(() => initial(date))
+/** 明日の持ち物をホームの更新時に読み直す。夜の一覧を出すときも取得し直す。 */
+export function useTonight(
+  date: string | null,
+  tick: number,
+  memberId?: string,
+  night = true,
+): TonightState {
+  // 利用者・対象日・昼夜が変わったら、それまでの持ち物を引き継がない。
+  const key = date && JSON.stringify([memberId, date, night])
+  const [data, setData] = useState(() => initial(key))
   const generation = useRef(0)
   const saving = useRef(false)
 
   useEffect(() => {
-    setData(initial(date))
+    setData(initial(key))
     return () => {
       generation.current++
       saving.current = false
     }
-  }, [date])
+  }, [key])
 
   // 保存中は次の取り直しを保存後にまとめる。同日の再取得中は一覧を動かさない。
   const retry = useCallback(async () => {
     if (!date || saving.current) return
     const mine = ++generation.current
-    setData((prev) => (prev.date === date && prev.status === 'ok' ? prev : initial(date)))
+    setData((prev) => (prev.key === key && prev.status === 'ok' ? prev : initial(key)))
     try {
       const { items } = await api<{ items: PrepItem[] }>(`/prep/items?date=${date}`)
-      if (mine === generation.current) setData({ ...initial(date), status: 'ok', items })
+      if (mine === generation.current) setData({ ...initial(key), status: 'ok', items })
     } catch {
-      if (mine === generation.current) setData({ ...initial(date), status: 'error' })
+      if (mine === generation.current) setData({ ...initial(key), status: 'error' })
     }
-  }, [date])
+  }, [date, key])
 
   useEffect(() => {
     void tick
     void retry()
   }, [retry, tick])
 
-  // 日付が変わった最初の描画でも、前日の項目を押せないようにする。
-  const current = data.date === date ? data : initial(date)
+  // 切り替わった最初の描画でも、以前の項目を押せないようにする。
+  const current = data.key === key ? data : initial(key)
   const toggle = async (id: string) => {
     if (current.status !== 'ok' || saving.current || current.pending) return
     const item = current.items.find((i) => i.id === id)

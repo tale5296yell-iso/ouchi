@@ -2,8 +2,10 @@ import '@testing-library/jest-dom/vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 
 import { route } from '@/test/route'
+import { HomeHero as Hero } from './HomeHero'
 import { type HeroInput, pickHero } from './heroPick'
-import { HomeHero, homeResponse } from './homeFixture'
+import { HomeHero, homeMe, homeResponse } from './homeFixture'
+import { useHomeFeed } from './useHomeFeed'
 
 const prep = 'GET /api/prep/items?date=2026-12-20'
 const startAt = Date.parse('2026-12-20T09:00:00+09:00') / 1000
@@ -35,6 +37,16 @@ function serve(cars: unknown[] = []) {
     [prep]: () => Response.json({ items: [item] }),
   })
   return { item, calls }
+}
+
+function HeroWithProgress() {
+  const feed = useHomeFeed(homeMe, () => {})
+  return (
+    <>
+      <Hero feed={feed} />
+      <output aria-label="準備件数">{feed.prep.items.filter((item) => item.checked).length}</output>
+    </>
+  )
 }
 
 function clock(time: string) {
@@ -108,29 +120,41 @@ describe('ホームの上部と明日の準備（日本時間）', () => {
     expect(pickHero({ ...input, now: midnight }).kind).toBe('6')
   })
 
-  it('20時に持ち物を取得し、明日最初の予定が時間帯のみなら「予定あり」と補足する', async () => {
-    clock('19:59')
-    const { calls } = serve()
+  it('昼間の持ち物は下部用に定期更新し、20時に取り直して上部にも出す', async () => {
+    clock('19:55')
+    const { calls, item } = serve()
+    item.checked = true
+    const reads = () => calls.filter((c) => c.key === prep).length
     await act(async () => {
-      render(<HomeHero />)
+      render(<HeroWithProgress />)
     })
-    expect(calls.some((c) => c.key.includes('/prep/items'))).toBe(false)
-    expect(screen.queryByText('明日の持ち物')).not.toBeInTheDocument()
+    await act(async () => vi.advanceTimersByTimeAsync(4 * 60_000))
+    expect(reads()).toBe(2)
+    expect(screen.getByLabelText('準備件数')).toHaveTextContent('1')
+    expect(screen.queryByText('準備できた！')).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: '明日の準備' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: '帽子' })).not.toBeInTheDocument()
 
+    item.checked = false
     await act(async () => vi.advanceTimersByTimeAsync(60_000))
-    expect(calls.some((c) => c.key === prep)).toBe(true)
+    expect(reads()).toBe(3)
+    expect(screen.getByLabelText('準備件数')).toHaveTextContent('0')
     const hero = screen.getByRole('region', { name: /ホーム/ })
     expect(hero).toHaveTextContent(/明日の持ち物\s*あと\s*1\s*つ/)
     expect(hero).toHaveTextContent(/明日.*?9:00\s*予定あり/)
     expect(hero).not.toHaveTextContent('お買い物')
+    await act(async () => vi.advanceTimersByTimeAsync(60_000))
+    expect(reads()).toBe(4)
   })
 
   it('最後のチェックの保存中は残り1つ。成功後に達成を表示し、深夜0時に消す', async () => {
     clock('23:59')
-    const { item } = serve()
+    const { item, calls } = serve()
     await act(async () => {
-      render(<HomeHero />)
+      render(<HeroWithProgress />)
     })
+    expect(calls.filter((c) => c.key === prep)).toHaveLength(1)
+    expect(screen.getByLabelText('準備件数')).toHaveTextContent('0')
     const box = screen.getByRole('checkbox', { name: '帽子' })
     const hero = screen.getByRole('region', { name: /ホーム/ })
     let finish!: (response: Response) => void
@@ -141,14 +165,18 @@ describe('ホームの上部と明日の準備（日本時間）', () => {
     )
     fireEvent.click(box)
     expect(box).toBeChecked()
+    expect(screen.getByLabelText('準備件数')).toHaveTextContent('1')
     expect(hero).toHaveTextContent(/あと\s*1\s*つ/)
     expect(hero).not.toHaveTextContent('準備できた！')
 
     item.checked = true
     await act(async () => finish(Response.json({ ok: true })))
     expect(hero).toHaveTextContent('準備できた！')
+    expect(screen.getByLabelText('準備件数')).toHaveTextContent('1')
     await act(async () => vi.advanceTimersByTimeAsync(60_000))
     expect(screen.getByRole('region', { name: /ホーム/ })).not.toHaveTextContent('準備できた！')
+    expect(screen.getByLabelText('準備件数')).toHaveTextContent('0')
+    expect(calls.filter((c) => c.key === 'GET /api/prep/items?date=2026-12-21')).toHaveLength(1)
     expect(screen.queryByRole('checkbox', { name: '帽子' })).not.toBeInTheDocument()
   })
 })

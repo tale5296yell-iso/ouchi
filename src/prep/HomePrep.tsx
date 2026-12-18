@@ -1,22 +1,67 @@
 import { ChevronRight } from 'lucide-react'
 
-import { Button } from '@/ui/ui'
+import { BackpackArt } from '@/home/ChoreArt'
+import type { TonightState } from '@/home/useTonight'
 
-/*
- * ホームの「明日の準備」への入口（見本 01 の下の控えめなボタン）。
- * 夕方（17時）以降は、目立つ色にして「今夜のうちに」を添える（requirements.md の 4.6）。
- */
-export function HomePrep({ onOpen, now = Date.now() }: { onOpen: () => void; now?: number }) {
+/** 上部と同じ持ち物を使い、17時以降は準備を促す。 */
+export function HomePrep({
+  onOpen,
+  prep,
+  now = Date.now(),
+}: {
+  onOpen: () => void
+  prep?: TonightState
+  now?: number
+}) {
   const evening = new Date(now + 9 * 3600 * 1000).getUTCHours() >= 17
+  const items = prep?.status === 'ok' ? prep.items : []
+  const left = items.filter((i) => !i.checked).length
+  const ready = !prep?.error && !prep?.pending && items.length > 0 && left === 0
   return (
-    <div className="flex flex-col gap-1.5">
-      {evening && (
-        <p className="px-1 text-ink/70 text-sm">今夜のうちに、明日の持ち物を確かめましょう。</p>
-      )}
-      <Button variant={evening ? 'primary' : 'soft'} block onClick={onOpen} className="min-h-14">
+    <button
+      type="button"
+      className="ui-card chore-tile chore-prep"
+      data-evening={evening && !ready}
+      onClick={onOpen}
+    >
+      <span className="chore-heading">
         明日の準備
-        <ChevronRight aria-hidden className="size-4" />
-      </Button>
-    </div>
+        <ChevronRight aria-hidden size={17} />
+      </span>
+      <BackpackArt />
+      {prep?.error ? (
+        <span>保存できませんでした</span>
+      ) : items.length > 0 ? (
+        <span className="chore-status">
+          <span>
+            {prep?.pending ? (
+              '保存中…'
+            ) : ready ? (
+              '準備できました'
+            ) : (
+              <>
+                持ち物 あと<b>{left}</b>つ
+              </>
+            )}
+          </span>
+          <span className="chore-track" aria-hidden>
+            <span
+              className="chore-progress"
+              style={{
+                width: `${(100 * (items.length - (prep?.pending ? Math.max(1, left) : left))) / items.length}%`,
+              }}
+            />
+          </span>
+        </span>
+      ) : prep?.status === 'error' ? (
+        <span>持ち物を取得できません</span>
+      ) : prep?.status === 'checking' ? (
+        <span>確認中…</span>
+      ) : (
+        <span className="chore-caption">
+          {evening ? '今夜のうちに確認' : prep && '持ち物を確認'}
+        </span>
+      )}
+    </button>
   )
 }

@@ -91,8 +91,20 @@ export function HomePage({
         {onNavigate && <CarConflictNotice onOpen={() => onNavigate('/schedule')} />}
       </HomeHero>
       <HomeToday onNavigate={navigate} feed={feed} onOpenSheet={openSheet} onSettled={onSettled} />
-      <HomeGarbage />
-      {onNavigate && <HomePrep onOpen={() => onNavigate('/prep')} />}
+      <div className="home-chores">
+        <HomeGarbage
+          now={feed.now * 1000}
+          tick={feed.tick}
+          onOpen={navigate ? () => navigate('/life/garbage', { fromHome: true }) : undefined}
+        />
+        {navigate && (
+          <HomePrep
+            now={feed.now * 1000}
+            prep={feed.prep}
+            onOpen={() => navigate('/prep', { fromHome: true })}
+          />
+        )}
+      </div>
       <InstallHintCard />
       <HomeSheets
         discard={discard}

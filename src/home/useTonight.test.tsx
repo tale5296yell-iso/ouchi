@@ -24,7 +24,7 @@ afterEach(() => {
 })
 
 describe('明日の持ち物の取得と保存', () => {
-  it('日中は取得せず、取得失敗から再試行できる。未登録は0件の成功', async () => {
+  it('対象日がなければ取得せず、取得失敗から再試行できる。未登録は0件の成功', async () => {
     const calls = route({
       [path]: vi
         .fn()
@@ -90,6 +90,20 @@ describe('明日の持ち物の取得と保存', () => {
     await act(async () => result.current.toggle('p1'))
     expect(result.current).toMatchObject(failed)
     expect(calls).toHaveLength(2)
+  })
+
+  it('同じ日の昼間でも家族のメンバーが変われば前の持ち物をすぐ外す', async () => {
+    const next = deferred()
+    const fetch = vi.fn().mockResolvedValueOnce(list(true)).mockReturnValueOnce(next.promise)
+    vi.stubGlobal('fetch', fetch)
+    const { result, rerender } = renderHook((memberId) => useTonight(date, 0, memberId, false), {
+      initialProps: 'm1',
+    })
+    await waitFor(() => expect(result.current.status).toBe('ok'))
+    rerender('m2')
+    expect(result.current).toMatchObject({ status: 'checking', items: [] })
+    await act(async () => next.resolve(list()))
+    expect(result.current).toMatchObject({ status: 'ok', items: [{ checked: false }] })
   })
 
   it('日付が変われば古い項目をすぐに外す。前日の解除が後から失敗しても反映しない', async () => {

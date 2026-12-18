@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { DAY, startOfDay, ymdOf } from '@/schedule/date'
@@ -45,6 +45,66 @@ function serve(todos: Todo[], extra: Record<string, (init?: RequestInit) => Resp
     ...extra,
   })
 }
+
+describe('やることの追加と戻る操作', () => {
+  beforeEach(() => {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    window.history.replaceState(null, '', '/')
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+    window.history.replaceState(null, '', '/')
+  })
+
+  it.each(['やめる', '閉じる', '端末の戻る', '保存する'])(
+    'ホームから新規入力に直接入り、%s でホームに一度だけ戻る',
+    async (action) => {
+      const user = userEvent.setup()
+      const calls = serve([], {
+        'POST /api/todos': () => Response.json({ todo: todo() }, { status: 201 }),
+      })
+      window.history.pushState({ fromHome: true }, '', '/todo?new=1')
+      const push = vi.spyOn(window.history, 'pushState')
+      const back = vi.spyOn(window.history, 'back')
+      render(<TodoPage />)
+      expect(await screen.findByRole('dialog', { name: 'やることを追加' })).toBeInTheDocument()
+      expect(window.location.search).toBe('')
+      if (action === '保存する') await user.type(screen.getByLabelText('件名'), '買い出し')
+      if (action === '端末の戻る') window.history.back()
+      else await user.click(screen.getByRole('button', { name: action }))
+      await waitFor(() => expect(window.location.pathname).toBe('/'))
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(push).not.toHaveBeenCalled()
+      expect(back).toHaveBeenCalledTimes(1)
+      expect(calls.filter((c) => c.key === 'POST /api/todos')).toHaveLength(
+        action === '保存する' ? 1 : 0,
+      )
+    },
+  )
+
+  it.each(['/todo', '/todo?new=1'])(
+    'ホームの印がない %s は一度戻るとTodo一覧に残る',
+    async (url) => {
+      const user = userEvent.setup()
+      serve([])
+      window.history.pushState(null, '', url)
+      const push = vi.spyOn(window.history, 'pushState')
+      render(<TodoPage />)
+      if (url === '/todo') {
+        await screen.findByText('やることはありません。')
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+        await user.click(screen.getByRole('button', { name: 'やることを追加' }))
+      }
+      await user.click(await screen.findByRole('button', { name: 'やめる' }))
+      await waitFor(() => expect(window.history.state).toBeNull())
+      expect(push).toHaveBeenCalledTimes(1)
+      expect(window.location.pathname + window.location.search).toBe('/todo')
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    },
+  )
+})
 
 describe('Todo のタブ', () => {
   afterEach(() => vi.unstubAllGlobals())

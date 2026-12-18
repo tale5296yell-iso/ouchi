@@ -1,0 +1,291 @@
+/* ホーム下部。やること、食卓、家事の順で、担当者と押せる場所をそろえる。 */
+.home-todo-left,
+.home-todo-add > span,
+.meal-remaining {
+  padding: 0.23rem 0.65rem;
+  border-radius: 99px;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.home-todo-left {
+  margin-right: auto;
+  color: var(--color-todo-strong);
+  background: color-mix(in srgb, var(--color-todo) 15%, transparent);
+}
+.home-todo-add {
+  min-height: 44px;
+  margin-left: auto;
+}
+.home-todo-add span,
+.home-todo-left[data-done="true"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  color: var(--color-home-strong);
+  background: color-mix(in srgb, var(--color-home) 13%, transparent);
+}
+.home-todo-add span {
+  padding: 0.42rem 0.8rem;
+  font-size: 0.875rem;
+}
+.home-todo-list {
+  padding-inline: 0.95rem;
+  container-type: inline-size;
+}
+.home-todo-list li + li {
+  border-top: 1px solid var(--divider);
+}
+.home-task {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto 1fr auto;
+  gap: 0.68rem;
+  cursor: pointer;
+  padding-block: 0.73rem;
+}
+.home-task .ui-check:not(:checked) {
+  border: 2px solid color-mix(in srgb, var(--color-home-strong) 62%, var(--input));
+  box-shadow: inset 0 1px 3px #252b3110;
+}
+.home-task-copy {
+  min-width: 0;
+}
+.home-task-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-weight: 650;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.home-task[data-complete="true"] .home-task-title {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+}
+.home-task-time,
+.home-task-who {
+  display: flex;
+  align-items: center;
+  gap: 0.28rem;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+.home-task-time {
+  margin-top: 3px;
+  color: var(--muted-foreground);
+}
+.home-task-time[data-late="true"] {
+  color: var(--color-todo-strong);
+}
+.home-task-who {
+  max-width: 7rem;
+  padding: 0.25rem 0.58rem;
+  min-height: 2rem;
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--color-home) 9%, var(--card));
+  color: var(--color-home-strong);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.home-task-who svg,
+.home-task-time svg {
+  flex-shrink: 0;
+}
+.home-task-who[data-member="true"] {
+  padding-left: 0.25rem;
+  color: var(--color-ink);
+}
+@container (width < 14.5rem) {
+  .home-task {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 0.42rem;
+  }
+  .home-task-who {
+    grid-column: 2;
+    justify-self: start;
+  }
+}
+.chore-tile:active,
+.home-todo-add:active,
+:where(.meal-shopping):active,
+:where(.meal-plan-empty):active {
+  filter: brightness(0.94);
+}
+.home-meal-card {
+  overflow: hidden;
+}
+.home-meal-card:has(.meal-plan-empty) {
+  padding: 0;
+  gap: 0;
+}
+.meal-plan-empty {
+  position: relative;
+  isolation: isolate;
+  padding: 0.5rem 0.9rem 0.5rem 0.6rem;
+  background:
+    radial-gradient(ellipse at 21% 87%, #eea04020, transparent 52%),
+    linear-gradient(110deg, #fff0d4, #fff8e9 85%);
+  border-bottom: 1px solid #bb793b2e;
+}
+html[data-theme="dark"] .meal-plan-empty {
+  background:
+    radial-gradient(ellipse at 25% 75%, #ad693a44, transparent 60%),
+    linear-gradient(110deg, #493828, #382e26 85%);
+}
+.meal-pot {
+  width: 35%;
+  max-width: 7.25rem;
+  color: #d59c54;
+  flex: none;
+}
+html[data-theme="dark"] .meal-pot {
+  color: #ffe4ba;
+}
+.meal-plan-empty > span {
+  padding-left: 0.16rem;
+}
+.meal-plan-empty > span > span:first-child {
+  font-size: 0.81rem;
+  color: var(--muted-foreground);
+}
+.meal-plan-empty > span > span:last-child {
+  font: 700 1.14rem / 1.6 var(--font-heading);
+}
+.chore-heading svg,
+.meal-plan-empty > svg:last-child {
+  stroke-width: 2.5;
+  flex-shrink: 0;
+}
+.meal-shopping {
+  color: var(--color-ink);
+  font-size: 0.94rem;
+  min-height: 3.5rem;
+}
+.meal-shopping > svg:first-child {
+  color: var(--color-kondate-strong);
+}
+.meal-shopping > svg:last-child {
+  color: var(--muted-foreground);
+}
+.meal-remaining {
+  color: var(--color-kondate-strong);
+  background: color-mix(in srgb, var(--color-kondate) 15%, transparent);
+}
+.meal-plan-empty + .meal-shopping {
+  padding: 0.5rem 0.95rem;
+}
+.home-meal-card > ul + .meal-shopping {
+  border-top: 1px solid var(--divider);
+  margin-bottom: -0.65rem;
+}
+.meal-lunch,
+.meal-table {
+  min-width: 0;
+}
+.meal-lunch > button,
+.meal-table > button {
+  font-size: 0.9rem;
+  text-underline-offset: 0.22em;
+}
+.home-chores {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.25rem), 1fr));
+}
+.ui-card.chore-tile {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0.85rem 0.8rem 0.95rem;
+  text-align: left;
+  color: var(--color-ink);
+  font-size: 0.86rem;
+  line-height: 1.5;
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--tint) 14%, var(--card)),
+    var(--card) 95%
+  );
+  border-color: color-mix(in srgb, var(--tint) 17%, var(--outline-card));
+  overflow-wrap: anywhere;
+}
+.chore-garbage {
+  --tint: var(--color-home);
+  --tone: var(--color-home-strong);
+}
+.chore-prep {
+  --tint: var(--color-life);
+  --tone: var(--color-life-strong);
+}
+.chore-prep[data-evening="true"] {
+  border-color: color-mix(in srgb, var(--tint) 60%, var(--outline-card));
+}
+.chore-heading {
+  display: flex;
+  gap: 0.25rem;
+  align-items: center;
+  justify-content: space-between;
+  font: 700 1rem / 1.35 var(--font-heading);
+  color: var(--tone);
+  width: 100%;
+}
+.chore-art {
+  width: 5.7rem;
+  height: 4.6rem;
+  max-width: 100%;
+  margin: 0.4rem auto 0.28rem;
+}
+.chore-status,
+.chore-dates {
+  display: grid;
+  justify-items: center;
+  gap: 0.35rem;
+  width: 100%;
+}
+.chore-caption {
+  color: var(--muted-foreground);
+  font-size: 0.82rem;
+}
+.chore-dates b {
+  color: var(--tone);
+  margin-right: 0.4rem;
+}
+.chore-status b {
+  font-size: 1.05rem;
+  color: var(--tone);
+}
+.chore-track {
+  height: 0.32rem;
+  width: 83%;
+  border-radius: 5rem;
+  background: color-mix(in srgb, var(--tint) 18%, transparent);
+  overflow: hidden;
+}
+.chore-progress {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--tone);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chore-progress {
+    transition: width 0.24s ease-out;
+  }
+}
+@media (max-width: 359px) {
+  .home-chores {
+    gap: 0.5rem;
+  }
+  .ui-card.chore-tile {
+    padding-inline: 0.58rem;
+  }
+  .meal-plan-empty > span > span:last-child {
+    font-size: 1rem;
+  }
+  .meal-shopping {
+    gap: 0.36rem;
+  }
+}

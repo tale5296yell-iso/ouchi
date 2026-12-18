@@ -1,3 +1,4 @@
+import '@testing-library/jest-dom/vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
@@ -70,7 +71,25 @@ describe('ホームの「ゴミ出し」', () => {
     })
     render(<HomeGarbage now={NOW} />)
     expect(await screen.findByText('燃えるゴミ')).toBeInTheDocument()
-    expect(screen.getByText('なし')).toBeInTheDocument()
+    expect(screen.getByText('明日')).toBeInTheDocument()
+    expect(screen.queryByText('今日')).not.toBeInTheDocument()
+  })
+
+  it('収集なしを1行で伝え、押すと収集日を開ける', async () => {
+    const open = vi.fn()
+    route({ 'GET /api/garbage': () => Response.json({ ...EMPTY, rules: [{ id: 'g' }], days: [] }) })
+    render(<HomeGarbage now={NOW} onOpen={open} />)
+    await userEvent
+      .setup()
+      .click(await screen.findByRole('button', { name: /ゴミ出し.*今日・明日ともなし/ }))
+    expect(open).toHaveBeenCalledOnce()
+  })
+
+  it('取得できなかったときは収集なしと誤認させない', async () => {
+    route({ 'GET /api/garbage': () => new Response(null, { status: 500 }) })
+    render(<HomeGarbage now={NOW} />)
+    expect(await screen.findByText('収集日を取得できません')).toBeVisible()
+    expect(screen.queryByText(/ともなし/)).toBeNull()
   })
 
   it('決まりが無ければ出さない', async () => {

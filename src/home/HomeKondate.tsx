@@ -1,6 +1,14 @@
-import { ExternalLink, MoonStar, ShoppingBasket, Sun, TriangleAlert } from 'lucide-react'
+import {
+  ChevronRight,
+  ExternalLink,
+  MoonStar,
+  ShoppingBasket,
+  Sun,
+  TriangleAlert,
+} from 'lucide-react'
 import type { PlanDish, TodayMeal } from '@/kondate/api/schema'
 import { Card, Section } from '@/ui/ui'
+import { MealArt } from './MealArt'
 import type { HomeMeals } from './useHomeMeals'
 
 /*
@@ -128,21 +136,47 @@ function HomeKondateBody({ state, onNavigate }: Props) {
     )
   }
   const shop = state.home.shopping
+  const meals = state.home.meals
+  // 昼と夜の両方があり、どちらも料理0のときだけ、未定の案内を1つにまとめる
+  const bothEmpty =
+    meals.some((m) => m.slot === 'lunch') &&
+    meals.some((m) => m.slot === 'dinner') &&
+    meals.every((m) => m.dishes.length === 0)
+  const remaining = shop ? shop.total - shop.checked : 0
   return (
     <>
-      <ul className="-mx-[8px] flex flex-col gap-3">
-        {state.home.meals.map((meal) => (
-          <Meal key={meal.slot} meal={meal} onNavigate={onNavigate} />
-        ))}
-      </ul>
+      {bothEmpty ? (
+        <button
+          type="button"
+          onClick={() => onNavigate('/kondate/plan')}
+          className="meal-plan-empty flex min-h-11 w-full items-center gap-2 text-left text-kondate-strong"
+        >
+          <MealArt />
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm">昼・夜ともに未定</span>
+            <span className="block font-bold">献立を決める</span>
+          </span>
+          <ChevronRight aria-hidden className="size-5 shrink-0" />
+        </button>
+      ) : (
+        <ul className="-mx-[8px] flex flex-col gap-3">
+          {meals.map((meal) => (
+            <Meal key={meal.slot} meal={meal} onNavigate={onNavigate} />
+          ))}
+        </ul>
+      )}
       {shop && shop.total > 0 && (
         <button
           type="button"
-          onClick={() => onNavigate('/kondate/shopping')}
-          className="flex min-h-11 items-center gap-2 self-start text-left text-kondate-strong underline"
+          onClick={() => onNavigate('/kondate/shopping?tab=buy')}
+          className="meal-shopping flex min-h-11 w-full items-center gap-2 text-left text-kondate-strong"
         >
           <ShoppingBasket aria-hidden className="size-[20px] shrink-0" />
-          買い物リスト：{shop.checked}/{shop.total} 買った
+          <span className="min-w-0 flex-1 font-bold">買い物リスト</span>
+          <span className="meal-remaining">
+            {remaining > 0 ? `あと${remaining}品` : '購入済み'}
+          </span>
+          <ChevronRight aria-hidden className="size-5 shrink-0" />
         </button>
       )}
     </>
@@ -153,7 +187,7 @@ function HomeKondateBody({ state, onNavigate }: Props) {
 export function HomeKondate(props: Props) {
   return (
     <Section id="home-kondate" title="今日のこんだて">
-      <Card className="flex flex-col gap-2 p-[16px]">
+      <Card className="home-meal-card flex flex-col gap-2 p-[16px]">
         <HomeKondateBody {...props} />
       </Card>
     </Section>

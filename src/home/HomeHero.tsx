@@ -4,7 +4,6 @@ import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'reac
 import { jstLabels } from '@/app/Layout'
 import type { Navigate } from '@/app/usePath'
 import type { DayForecast } from '@/prep/weather'
-import { DAY, dateInput, startOfDay, type Ymd, ymdOf } from '@/schedule/date'
 import { type CarConflict, isDetailed, type Member } from '@/schedule/types'
 import type { SheetTarget } from './HomeSheets'
 import { HomeTonight } from './HomeTonight'
@@ -12,7 +11,6 @@ import { type HeroCarState, type HeroTarget, pickHero, tomorrowEvent } from './h
 import { MemberAvatar } from './MemberAvatar'
 import { SeasonAccent } from './SeasonAccent'
 import { useFresh } from './useHomeData'
-import { useTonight } from './useTonight'
 import { WeatherCanvas } from './WeatherCanvas'
 import { iconOf, iconSrc, isNightHour, jstHour, sceneLabel, sceneOf, skyOf } from './weatherScene'
 
@@ -39,16 +37,12 @@ export function HomeHero({
   onNavigate?: Navigate
   onOpenSheet?: (t: SheetTarget) => void
 }) {
-  const { now, tick, schedule } = feed
+  const { now, tick, schedule, prep, tonightDate } = feed
   const [broken, setBroken] = useState<Record<string, boolean>>({})
-  const today: Ymd = ymdOf(now)
-  const from = startOfDay(today)
 
   const hour = jstHour(now)
-  const tomorrow = hour >= 20 ? dateInput(from + DAY) : null
-  const prep = useTonight(tomorrow, tick)
   const remaining =
-    prep.status === 'ok' && prep.items.length
+    tonightDate && prep.status === 'ok' && prep.items.length
       ? Math.max(prep.pending ? 1 : 0, prep.items.filter((i) => !i.checked).length)
       : undefined
   const family = useFresh<{ members: Member[] }>('/family', 0)
@@ -125,7 +119,7 @@ export function HomeHero({
 
   const forecast =
     weatherFresh.status === 'ok'
-      ? weatherFresh.value.days?.find((d) => d.date === tomorrow)
+      ? weatherFresh.value.days?.find((d) => d.date === tonightDate)
       : undefined
   return (
     <>
@@ -306,7 +300,7 @@ export function HomeHero({
           </button>
         </p>
       )}
-      {tomorrow && (
+      {tonightDate && (
         <HomeTonight
           state={prep}
           forecast={forecast}

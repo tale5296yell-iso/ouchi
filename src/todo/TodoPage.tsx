@@ -1,6 +1,7 @@
 import { CalendarDays, Check, ListChecks, Lock, Plus, Repeat as RepeatIcon } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
 
+import { cameFromHome, useSearch } from '@/app/usePath'
 import { MemberAvatar } from '@/home/MemberAvatar'
 import { ApiError, api } from '@/lib/api'
 import { DAY, startOfDay, ymdOf } from '@/schedule/date'
@@ -23,7 +24,10 @@ type Data =
   | { status: 'error'; message: string }
   | { status: 'ok'; todos: Todo[]; members: Member[]; today: number }
 
-type View = { kind: 'list' } | { kind: 'form'; todo?: Todo } | { kind: 'history' }
+type View =
+  | { kind: 'list' }
+  | { kind: 'form'; todo?: Todo; fromHome?: boolean }
+  | { kind: 'history' }
 
 const nowSec = () => Math.floor(Date.now() / 1000)
 
@@ -34,6 +38,14 @@ export function TodoPage({ isChild = false }: { isChild?: boolean }) {
   const [reload, setReload] = useState(0)
   const [popped, setPopped] = useState<string | null>(null)
   const [error, setError] = useState('')
+
+  const search = useSearch()
+  useEffect(() => {
+    if (new URLSearchParams(search).get('new') !== '1') return
+    setView({ kind: 'form', fromHome: cameFromHome() })
+    // ホームから来た印は残し、再読み込みで追加画面が開き直さないようにする。
+    window.history.replaceState(window.history.state, '', '/todo')
+  }, [search])
 
   useEffect(() => {
     void reload
@@ -79,20 +91,14 @@ export function TodoPage({ isChild = false }: { isChild?: boolean }) {
   }, [])
 
   const members = data.status === 'ok' ? data.members : []
+  const closeForm = () => setView({ kind: 'list' })
   const back = () => {
-    setView({ kind: 'list' })
+    closeForm()
     setReload((n) => n + 1)
   }
 
   if (view.kind === 'form' && view.todo) {
-    return (
-      <TodoForm
-        todo={view.todo}
-        members={members}
-        onDone={back}
-        onCancel={() => setView({ kind: 'list' })}
-      />
-    )
+    return <TodoForm todo={view.todo} members={members} onDone={back} onCancel={closeForm} />
   }
   if (view.kind === 'history') {
     return (
@@ -214,15 +220,16 @@ export function TodoPage({ isChild = false }: { isChild?: boolean }) {
         <Sheet
           open
           stickyActions
+          reuseHistoryEntry={view.fromHome}
           labelledBy={titleId}
           tone="todo-sheet"
-          onClose={() => setView({ kind: 'list' })}
+          onClose={closeForm}
         >
           <TodoForm
             titleId={titleId}
             members={members}
-            onDone={back}
-            onCancel={() => setView({ kind: 'list' })}
+            onDone={view.fromHome ? closeForm : back}
+            onCancel={closeForm}
           />
         </Sheet>
       )}
