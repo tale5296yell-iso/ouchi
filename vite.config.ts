@@ -51,7 +51,7 @@ export default defineConfig(({ mode }) => ({
         clientsClaim: true,
         // 通知の受け取りと、通知を押したときの動き（public/push-handler.js）
         importScripts: ['push-handler.js'],
-        globPatterns: ['**/*.{js,css,html,svg,png}'],
+        globPatterns: ['**/*.{js,css,html,svg,png}', 'assets/avatar-*.webp'],
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//],
         runtimeCaching: [

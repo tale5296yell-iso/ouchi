@@ -1,8 +1,14 @@
-import { AnimalFace } from '@/family/AnimalFace'
-import { avatarGroups, isAvatarKey } from '@/family/avatarCatalog'
+import { useState } from 'react'
+import { isAvatarKey } from '@/family/avatarCatalog'
 import { memberInk } from '@/family/colors'
-import { PersonFace } from '@/family/PersonFace'
 import type { Member } from '@/schedule/types'
+
+// サーバーでも使う一覧には画像を含めず、画面でだけ保存キーに対応する絵を引く。
+const portraits = import.meta.glob<string>('../family/avatars/avatar-*.webp', {
+  eager: true,
+  import: 'default',
+  query: '?no-inline',
+})
 
 const sizes = {
   small: 'size-5',
@@ -21,6 +27,10 @@ export function MemberAvatar({
   size?: keyof typeof sizes
 }) {
   const { avatarKey, shortLabel, color } = member
+  const src = isAvatarKey(avatarKey)
+    ? portraits[`../family/avatars/avatar-${avatarKey}.webp`]
+    : null
+  const [failedSrc, setFailedSrc] = useState<string>()
   return (
     <svg
       aria-hidden
@@ -29,15 +39,15 @@ export function MemberAvatar({
       style={{ color }}
     >
       <circle cx="32" cy="32" r="32" fill="currentColor" />
-      {isAvatarKey(avatarKey) ? (
-        <>
-          <circle cx="32" cy="32" r="29" fill="#fffaf1" opacity=".8" />
-          {Object.hasOwn(avatarGroups.動物, avatarKey) ? (
-            <AnimalFace kind={avatarKey} />
-          ) : (
-            <PersonFace kind={avatarKey} />
-          )}
-        </>
+      {src && src !== failedSrc ? (
+        <image
+          href={src}
+          transform="translate(3 3)"
+          width="58"
+          height="58"
+          clipPath="circle(29px at 29px 29px)"
+          onError={() => setFailedSrc(src)}
+        />
       ) : (
         <text
           x="32"
