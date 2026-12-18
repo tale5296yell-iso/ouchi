@@ -136,15 +136,31 @@ function January() {
 function February() {
   return (
     <>
-      <Fir x={69} y={60} size={0.65} />
-      <Fir x={78} y={60} size={0.91} />
-      <path d="m87 49-9-6m43 6 9-8" stroke="#735140" strokeWidth="2" strokeLinecap="round" />
-      <ellipse cx="104" cy="63" rx="24" ry="3" fill="#92b0d3" />
+      <path fill="#d6eafb" d="M0 47q38-12 79 0t84-6q29-11 57 0v26H0Z" />
+      <g opacity=".83">
+        <Fir x={57} y={55} size={0.6} />
+        <Fir x={70} y={55} size={0.94} />
+        <Fir x={160} y={52} size={0.7} />
+      </g>
+      <path fill="#f6fcff" d="M0 55q29-13 82-3t82-1q31-8 56 0v16H0Z" />
+      <g stroke="#fff" strokeWidth="1.4" strokeLinecap="round">
+        <path d="M132 9v16m-7-12 14 8m0-8-14 8m4-10 3 3 3-3m-6 12 3-3 3 3" />
+        <path d="M82 9v9m-4-7 8 5m0-5-8 5" />
+      </g>
+      <path
+        d="m89 49-10-8m4 3v-5m36 10 10-9m-4 4v-6"
+        stroke="#735140"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+      <ellipse cx="108" cy="63" rx="24" ry="3" fill="#b2cfe5" />
       <g fill="#fefdfa" stroke="#c3d8ec">
         <ellipse cx="104" cy="51" rx="17" ry="14" />
         <circle cx="104" cy="30" r="13" />
       </g>
+      <path fill="#dcecf8" d="M114 42q13 15-10 22 19 0 16-16l-3-5Zm-1-19q5 12-6 18 14-4 8-18Z" />
       <path fill="#ad3d46" d="M90 24q0-13 11-14t15 11Z" />
+      <path stroke="#e56459" fill="none" d="M94 22q0-6 4-10m4 9-1-9m9 9q-1-6-6-10" />
       <path d="M91 24l25-3" stroke="#ef675d" strokeWidth="5" strokeLinecap="round" />
       <circle cx="101" cy="9" r="4" fill="#fff9ec" />
       <path
@@ -163,26 +179,19 @@ function February() {
         <circle cx="102" cy="56" r="1.6" />
       </g>
       <path fill="#f68c21" d="m103 32 7 2-8 1Z" />
-      <path
-        d="M181 14q-23 11-36 34l-20 8m19-8 2-26m10 9 17-1"
-        stroke="#704434"
-        strokeWidth="2"
-        fill="none"
-      />
-      {[
-        [146, 21],
-        [137, 49],
-        [159, 30],
-        [124, 56],
-        [151, 40],
-      ].map(([x, y]) => (
-        <g key={x} transform={`translate(${x} ${y})`}>
-          {[0, 72, 144, 216, 288].map((a) => (
-            <circle key={a} transform={`rotate(${a})`} cy="-3.8" r="3.6" fill="#e45172" />
-          ))}
-          <circle r="2.5" fill="#ffeab3" />
-        </g>
-      ))}
+      <path stroke="#ffb39c" strokeWidth="2.5" strokeLinecap="round" d="M95 34h2m14 0h2" />
+      {/* 雪だるまの隣に小さな雪うさぎ */}
+      <ellipse cx="140" cy="62" rx="15" ry="2.5" fill="#b2cfe5" />
+      <g fill="#fff" stroke="#b2cfe5">
+        <path d="M134 49c-8-19 2-22 4-4 5-19 15-16 5 4Z" />
+        <path d="M127 57c0-16 22-19 22-1q0 6-10 6t-12-5Z" />
+      </g>
+      <path stroke="#ffb5ad" strokeWidth="2" strokeLinecap="round" d="m134 38 2 6m8-6-3 6" />
+      <g fill="#8d4141">
+        <circle cx="132" cy="53" r="1.4" />
+        <circle cx="141" cy="53" r="1.4" />
+      </g>
+      <path fill="#ed9488" d="M135 55h3l-1.5 2Z" />
     </>
   )
 }
