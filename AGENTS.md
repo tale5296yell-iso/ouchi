@@ -20,7 +20,8 @@ pnpm（版は `package.json` の `packageManager`）。Node 22。構成はこん
 | `pnpm build` | 画面のビルドと**素材の検査**（`scripts/check-assets.mjs`。`dist/` に `docs/design/` の素材が混ざっていたら止まる） |
 | `pnpm format` | 整形 |
 
-- Actions：`check.yml`（`pnpm check`）、`preview.yml`（仮公開。本番と同じ D1・R2 を使う）、`deploy.yml`（本番の公開。マージの後に Claude が動かす。既存のデータに影響する変更のときだけ先にいそに確認）。
+- Actions：`check.yml`（`pnpm check`）、`preview.yml`（本番と D1・R2 を共有。移行・公開設定の変更時は仮公開なし）、`deploy.yml`（本番の公開）。仮公開では移行を実行しない。操作は本番に反映されるため、家族の実データで書き込みを試さない。
+- 通常の公開は従来どおりマージ後に Claude が行える。既存データに影響する処理は先にいそに確認する。本番の移行は追加だけでも、本人が未適用分すべてと対象版を確認して許可した公開時に限る。AI は `migration_sha` を入力しない。公開と移行は旧手順より[現行の手順と復旧方法](docs/D1.md)を優先する。
 
 ## Code Review Rules
 

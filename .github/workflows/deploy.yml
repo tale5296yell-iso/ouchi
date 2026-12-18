@@ -1,13 +1,5 @@
-# 本番の公開（dev-kit のひな形）
-#
-# 手動だけで動く。いそ が GitHub の画面（スマホのブラウザでも可）の
-#   Actions → 本番の公開 → Run workflow
-# を押すのが「本番に出してよい」の許可になる。AI は、このワークフローを自分では動かさない。
-# 既定のブランチ（main / master）の今の中身を、ビルドして公開する。
-#
-# 要る物：シークレット CLOUDFLARE_API_TOKEN・CLOUDFLARE_ACCOUNT_ID（preview.yml と同じ）
-#
-# ▼ プロジェクトに合わせて変える所は「プロジェクトに合わせる」の印の行だけ。
+# 本番の公開。通常の公開は従来どおり。移行を含むときだけ、いそが対象版を確認して入力する。
+# 未適用の移行は以前の PR の分も含む。AI は移行の許可を代行しない。
 
 name: 本番の公開
 
@@ -18,6 +10,10 @@ on:
         description: 本番に公開するなら「公開」と入れる
         required: true
         type: string
+      migration_sha:
+        description: 未適用の移行をすべて許可する場合だけ、確認した main のコミット ID（40桁）を入力
+        required: false
+        type: string
 
 concurrency:
   group: deploy-production
@@ -25,11 +21,10 @@ concurrency:
 
 env:
   BUILD_COMMAND: pnpm check # プロジェクトに合わせる（型・lint・単体テスト・ビルド・素材の検査）
-  PRE_DEPLOY_COMMAND: "d1 migrations apply ouchi --remote" # 公開の前に、まだ当てていない移行を当てる
 
 jobs:
   deploy:
-    if: inputs.confirm == '公開' && github.ref_name == github.event.repository.default_branch
+    if: inputs.confirm == '公開' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -49,13 +44,42 @@ jobs:
           else echo "::error::ロックファイルがありません"; exit 1; fi
       - name: ビルド
         run: ${{ env.BUILD_COMMAND }}
-      - name: 公開の前の準備（D1 のマイグレーションなど）
-        if: env.PRE_DEPLOY_COMMAND != ''
+      - name: 本番の未適用の移行と許可した版を確認
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          APPROVED: ${{ inputs.migration_sha }}
+        run: |
+          set -euo pipefail
+          # 移行履歴だけを読む。確認できない場合は公開も止める。
+          files=(migrations/*.sql)
+          test -f "${files[0]}"
+          pending=$(pnpm exec wrangler d1 execute ouchi --remote --json --command 'SELECT name FROM d1_migrations' |
+            jq -er --args 'if length == 1 and .[0].success == true and (.[0].results | type == "array")
+              then ($ARGS.positional - [.[0].results[].name]) | join(", ")
+              else error("移行履歴を取得できません") end' "${files[@]##*/}")
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$latest" != "$GITHUB_SHA" ] || { [ -n "$APPROVED" ] && [ "$APPROVED" != "$GITHUB_SHA" ]; }; then
+            echo "::error::main または許可した版と一致しません。最新の版を確認してください"
+            exit 1
+          fi
+          if [ -n "$pending" ]; then
+            echo "未適用の移行：$pending（対象の版：$GITHUB_SHA）" >>"$GITHUB_STEP_SUMMARY"
+            if [ "$APPROVED" != "$GITHUB_SHA" ] || [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
+              echo "::error::移行と公開を停止しました。本人が未適用分と対象の版を確認し、新しく実行してください"
+              exit 1
+            fi
+            echo "apply=yes" >>"$GITHUB_OUTPUT"
+          fi
+      - name: 許可した版の未適用分だけを本番に適用
+        if: steps.guard.outputs.apply == 'yes'
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: ${{ env.PRE_DEPLOY_COMMAND }}
+          command: d1 migrations apply ouchi --remote
       - name: 本番に公開する
         id: deploy
         uses: cloudflare/wrangler-action@v4

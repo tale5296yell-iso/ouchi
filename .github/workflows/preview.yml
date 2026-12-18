@@ -1,7 +1,7 @@
 # 仮公開（dev-kit のひな形）
 #
 # PR が「レビュー待ち」になったとき（とその後のプッシュ）に、ビルドして Cloudflare に確認用の版を上げ、
-# URL を PR に書く。本番は変えない（`wrangler versions upload --preview-alias pr-<番号>`）。
+# URL を PR に書く。本番と D1・R2 を共有し、仮公開からは移行を実行しない（`wrangler versions upload --preview-alias pr-<番号>`）。
 # 下書き（draft）の PR では回さない（Actions の無料枠を守るため）。文書だけの変更でも回さない。
 #
 # 要る物：
@@ -33,18 +33,38 @@ concurrency:
 env:
   BUILD_COMMAND: pnpm build # プロジェクトに合わせる（例：pnpm build）
   WRANGLER_ENV: "" # プロジェクトに合わせる（おうちは仮公開も本番と同じリソースを使う。いそ、2026-12-16）
-  PRE_UPLOAD_COMMAND: "d1 migrations apply ouchi --remote" # 仮公開も本番と同じ D1 なので、PR の移行はここで本番の DB に当たる（足すだけの変更にする）
 
 jobs:
   preview:
-    if: github.event.pull_request.draft == false
+    if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
       pull-requests: write
     steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: PR 全体で移行と公開設定の変更を確認
+        id: gate
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # 改名前のパスも見る。差分の取得失敗は公開せずエラーにする。
+          if git diff --quiet --no-renames "$BASE...$HEAD_SHA" -- migrations 'wrangler.*' .github/workflows; then
+            echo "preview=yes" >>"$GITHUB_OUTPUT"
+          else
+            status=$?
+            if [ "$status" -ne 1 ]; then exit "$status"; fi
+            echo "preview=no" >>"$GITHUB_OUTPUT"
+            echo "::notice::移行または公開設定の変更があるため、仮公開を見送ります"
+          fi
       - name: シークレットがあるか
+        if: steps.gate.outputs.preview == 'yes'
         id: secrets
         env:
           TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -53,10 +73,6 @@ jobs:
           if [ -n "$TOKEN" ] && [ -n "$ACCOUNT" ]; then echo "ok=true" >>"$GITHUB_OUTPUT"
           else echo "ok=false" >>"$GITHUB_OUTPUT"; echo "::notice::CLOUDFLARE_API_TOKEN か CLOUDFLARE_ACCOUNT_ID が無いので、仮公開を飛ばします"; fi
 
-      - if: steps.secrets.outputs.ok == 'true'
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 1
       - if: steps.secrets.outputs.ok == 'true'
         uses: actions/setup-node@v6
         with:
@@ -72,16 +88,21 @@ jobs:
         if: steps.secrets.outputs.ok == 'true'
         run: ${{ env.BUILD_COMMAND }}
 
-      - name: 公開の前の準備（D1 のマイグレーションなど）
-        if: steps.secrets.outputs.ok == 'true' && env.PRE_UPLOAD_COMMAND != ''
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: ${{ env.PRE_UPLOAD_COMMAND }}
-
-      - name: 確認用の版を上げる
+      - name: 仮公開の直前に現在の版と下書き状態を照合
+        id: current
         if: steps.secrets.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          info=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
+          if jq -e --arg sha "$SHA" '.state=="open" and .draft==false and .head.sha==$sha' <<<"$info" >/dev/null; then
+            echo "ok=true" >>"$GITHUB_OUTPUT"
+          fi
+      - name: 確認用の版を上げる
+        if: steps.current.outputs.ok == 'true'
         id: upload
         uses: cloudflare/wrangler-action@v4
         with:
@@ -90,16 +111,13 @@ jobs:
           # command は空白で区切られ、引用符は効かない。値に空白を入れない
           command: versions upload --preview-alias pr-${{ github.event.pull_request.number }} --message pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }} ${{ env.WRANGLER_ENV != '' && format('--env {0}', env.WRANGLER_ENV) || '' }}
 
-      - name: URL を PR に書く
-        if: steps.secrets.outputs.ok == 'true'
+      - name: 仮公開の URL を確認
+        if: steps.upload.outcome == 'success'
         env:
-          GH_TOKEN: ${{ github.token }}
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           OUT: ${{ steps.upload.outputs.command-output }}
           PR: ${{ github.event.pull_request.number }}
-          SHA: ${{ github.event.pull_request.head.sha }}
-          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           cf() { curl -fsS --max-time 20 -H "Authorization: Bearer $CF_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/$1"; }
@@ -120,10 +138,30 @@ jobs:
               echo "::warning::仮公開の URL が開けない（HTTP $code、previews_enabled=${enabled:-不明}）"
             fi
           fi
+          printf '%s%s' "$url" "$note" >"$RUNNER_TEMP/preview-url"
+
+      - name: PR の仮公開案内を更新
+        if: steps.gate.outputs.preview == 'no' || steps.upload.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+          PREVIEW: ${{ steps.gate.outputs.preview }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$REPO/pulls/$PR" --jq '.head.sha')
+          if [ "$current" != "$SHA" ]; then exit 0; fi
           marker='<!-- dev-kit:preview -->'
-          body=$(printf '%s\n**仮公開**：%s%s\n\n版：`%s`（%s に更新）。本番は変わっていない。スマホでも開ける。' "$marker" "$url" "$note" "${SHA:0:7}" "$(TZ=Asia/Tokyo date '+%m/%d %H:%M')")
-          # 前に書いたコメントがあれば書き換える（REST だけを使う）
-          id=$(gh api "repos/$REPO/issues/$PR/comments?per_page=100" --jq "[.[] | select(.body | startswith(\"$marker\"))][0].id // empty")
+          if [ "$PREVIEW" = no ]; then
+            message="今回は移行または公開設定の変更があるため仮公開しません。以前の URL はこの版ではありません。"
+          else
+            url=$(cat "$RUNNER_TEMP/preview-url")
+            message="$url"$'\n\n注意：本番とデータを共有します。登録・編集・削除は本番にも反映されます。'
+          fi
+          body=$(printf '%s\n**仮公開**：%s\n\n版：%s（%s に更新）' "$marker" "$message" "${SHA:0:7}" "$(TZ=Asia/Tokyo date '+%m/%d %H:%M')")
+          id=$(gh api --paginate --slurp "repos/$REPO/issues/$PR/comments?per_page=100" |
+            jq -r --arg marker "$marker" '[.[][] | select(.user.login=="github-actions[bot]" and (.body | startswith($marker)))][0].id // empty')
           if [ -n "$id" ]; then gh api -X PATCH "repos/$REPO/issues/comments/$id" -f body="$body" >/dev/null
           else gh api "repos/$REPO/issues/$PR/comments" -f body="$body" >/dev/null; fi
-          echo "仮公開：$url" >>"$GITHUB_STEP_SUMMARY"
+          echo "$body" >>"$GITHUB_STEP_SUMMARY"
