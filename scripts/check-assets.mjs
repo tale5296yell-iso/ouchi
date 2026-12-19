@@ -1,8 +1,8 @@
-// ビルドの成果物（dist/）に、設計の資料（docs/design/）の素材が混ざっていないかを確かめる。
+// ビルドの成果物（dist/）に、設計の資料や Worker 専用の画像が混ざっていないかを確かめる。
 //
 // 家と車の絵などは、ログインの後に API から配る（静的なファイルに入れない。CLAUDE.md・AGENTS.md）。
-// 1. dist/ のどのファイルも、docs/design/ のどのファイルとも中身が同じでない（ハッシュで比べる）
-// 2. src/・public/・index.html から docs/ を参照していない（変換・埋め込みされて 1 をすり抜けないように）
+// 1. dist/ のファイルに docs/design/ や server/assets/scenes/ と同じ中身がない（ハッシュで比べる）
+// 2. 画面から資料や Worker の画像を参照していない（変換・埋め込みされて 1 をすり抜けないように）
 // 見つかったら終了コード 1 で止まる。
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -27,11 +27,13 @@ if (!existsSync(distDir)) {
   process.exit(1)
 }
 
-const designHashes = new Map(
-  walk(join(root, 'docs/design')).map((p) => [sha(p), relative(root, p)]),
+const privateHashes = new Map(
+  ['docs/design', 'server/assets/scenes']
+    .flatMap((dir) => walk(join(root, dir)))
+    .map((p) => [sha(p), relative(root, p)]),
 )
 for (const p of walk(distDir)) {
-  const from = designHashes.get(sha(p))
+  const from = privateHashes.get(sha(p))
   if (from) problems.push(`${relative(root, p)} は ${from} と同じ中身`)
 }
 
@@ -42,10 +44,11 @@ const sources = [
 ]
 for (const p of sources) {
   if (!/\.(tsx?|jsx?|css|html|json|svg)$/.test(p)) continue
-  // import・url()・src=・href= で docs/ を指していないか（説明の文に書いた docs/ は対象外）
-  const ref = /(?:from\s*|import\(\s*|url\(\s*|(?:src|href)\s*=\s*)['"]?[^'")\s]*docs\//
+  // 説明の文に書いたパスは対象外。
+  const ref =
+    /(?:from\s*|import\s*\(?\s*|(?:url|URL)\(\s*|(?:src|href)\s*=\s*)['"]?[^'")\s]*(?:docs|server\/assets)\//
   if (ref.test(readFileSync(p, 'utf8'))) {
-    problems.push(`${relative(root, p)} が docs/ を参照している`)
+    problems.push(`${relative(root, p)} が設計資料か Worker の画像を参照している`)
   }
 }
 

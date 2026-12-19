@@ -123,3 +123,19 @@ export function iconOf(scene: Scene): WeatherIcon {
 }
 
 export const iconSrc = (icon: WeatherIcon) => `/api/assets/art/weather-${icon}.png`
+
+/** 同じ構図の背景を選ぶ。雲の量や降り方、霧・雷は手前で動かす。 */
+export function homeScene({ kind, night }: Scene, hour: number) {
+  switch (kind) {
+    case 'rain':
+    case 'thunder':
+      return night ? 'rain' : 'rain-day'
+    case 'snow':
+      return night ? 'snow' : 'snow-day'
+    case 'cloudy':
+    case 'fog':
+      return night ? 'overcast' : 'cloudy'
+    default:
+      return night ? 'night' : hour >= 16 ? 'sunset' : 'day'
+  }
+}

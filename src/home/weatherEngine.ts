@@ -118,7 +118,7 @@ export class WeatherEngine {
       x: rand(-0.05 * this.w, 1.05 * this.w),
       y: anywhere ? rand(-this.h * 0.2, this.h) : rand(-30, -6),
       z,
-      r: 0.8 + z * 2.6 + rand(-0.2, 0.4),
+      r: 0.65 + z * 1.95 + rand(-0.2, 0.4),
       speed: 14 + z * 34 + rand(-4, 6),
       swayAmp: 6 + z * 16 + rand(0, 8),
       swayFreq: rand(0.25, 0.9),
@@ -224,7 +224,7 @@ export class WeatherEngine {
       this.drawStars(ctx)
     }
     for (const c of this.clouds)
-      if (inLayer(c.z) || this.scene.kind === 'fog') this.drawCloud(ctx, c)
+      if (layer === 'back' || this.scene.kind === 'fog') this.drawCloud(ctx, c)
 
     // 雨：上が透けて下が濃い細い線
     const rain = night ? '205,218,236' : '86,104,126'
@@ -336,7 +336,7 @@ export class WeatherEngine {
       : kind === 'rain' || kind === 'thunder'
         ? '236,240,242'
         : '255,255,255'
-    const alpha = (kind === 'fog' ? 0.32 : kind === 'partly' ? 0.5 : 0.55) * (0.6 + c.z * 0.4)
+    const alpha = (kind === 'fog' ? 0.32 : kind === 'partly' ? 0.3 : 0.1) * (0.6 + c.z * 0.4)
     for (const [dx, dy, s] of c.puffs) {
       const x = c.x + dx * c.scale
       const y = c.y + dy * c.scale

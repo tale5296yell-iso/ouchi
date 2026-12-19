@@ -185,18 +185,21 @@ describe('ホームの上部（HomeHero）', () => {
     expect(await screen.findByText('予約者 はな')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: '家の絵（車の予約中）' })).toHaveAttribute(
       'src',
-      '/api/assets/home-image?state=away',
+      expect.stringMatching(/^\/api\/assets\/home-image\?state=away&scene=(day|sunset|night)$/),
     )
   })
 
-  it('予約が無ければ home の絵と「今日は車の予約はありません」。画像が読めなければ枠だけ残す', async () => {
+  it('予約が無ければ home の絵と「今日は車の予約はありません」。画像が読めなければ従来の絵、さらに失敗すると空だけ残す', async () => {
     serve([])
     const { container } = render(<HomeHero />)
     expect(await screen.findByText('ありません')).toBeInTheDocument()
     const img = screen.getByRole('img', { name: '家と車の絵' })
     fireEvent.error(img)
-    expect(screen.queryByRole('img', { name: /家の絵/ })).not.toBeInTheDocument()
-    expect(container.querySelector('.aspect-\\[3\\/2\\]')).toBeInTheDocument()
+    const legacy = screen.getByRole('img', { name: '家と車の絵' })
+    expect(legacy).toHaveAttribute('src', '/api/assets/home-image?state=home')
+    fireEvent.error(legacy)
+    expect(screen.queryByRole('img', { name: '家と車の絵' })).not.toBeInTheDocument()
+    expect(container.querySelector('.hero-landscape')).toBeInTheDocument()
   })
 
   it('期間を指定せずホーム専用の一覧を一度だけ読む', async () => {

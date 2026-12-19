@@ -12,13 +12,20 @@ import { MemberAvatar } from './MemberAvatar'
 import { SeasonAccent } from './SeasonAccent'
 import { useFresh } from './useHomeData'
 import { WeatherCanvas } from './WeatherCanvas'
-import { iconOf, iconSrc, isNightHour, jstHour, sceneLabel, sceneOf, skyOf } from './weatherScene'
+import {
+  homeScene,
+  iconOf,
+  iconSrc,
+  isNightHour,
+  jstHour,
+  sceneLabel,
+  sceneOf,
+  skyOf,
+} from './weatherScene'
 
 /*
  * ホームの上部（段階U2 の U2-1。docs/plans/home-u2.md の 3章・4章）。
- * 空と丘の背景が画面の端まで広がる1枚に、ロゴ・日付・天気、家と車の絵、主役（大きな数字）、補足カードを置く。
- * - 背景は今の天気の演出（skyOf・WeatherCanvas・天気のアイコン）をそのまま使う。丘は CSS の形（絵は増やさない）
- * - 家と車の画像は home（車あり）と away（予約中）の2枚だけを、比率（3:2）を保って切り替える。ログインの後だけ API から
+ * 背景は時刻・天気と車の予約で切り替える。絵に文字は入れず、実際の情報と操作を手前に重ねる。
  * - 主役は heroPick で1つだけ選ぶ。補足カードは事実があるときだけ。押せるときだけ ›（U2-3：車・予定は下から開くシート、
  *   車の重なりは予定のタブ、アレルギーはこんだての欄へ）
  * - 予定・車はホーム全体の応答、重なり・こんだては useFresh で取り直す（U2-0）。取得中・失敗では「空いています」と言わない
@@ -114,8 +121,15 @@ export function HomeHero({
   const night = isNightHour(hour)
   const scene = useMemo(() => sceneOf(weather?.code, night), [weather?.code, night])
   const state = hero.away ? 'away' : 'home'
+  const picture = homeScene(scene, hour)
+  const src = `/api/assets/home-image?state=${state}&scene=${picture}`
+  // 読み込み中や通信失敗で、空き・予約中を絵から誤認させない。
+  const ready = schedule.status === 'ok' && weatherFresh.status !== 'checking'
+  const fallback = broken[src]
+  const imageSrc = fallback ? `/api/assets/home-image?state=${state}` : src
+  const alt = hero.away ? '家の絵（車の予約中）' : '家と車の絵'
   const { date, time } = jstLabels(now * 1000)
-  const sub = night ? 'text-[#dfe3ea]' : 'text-[#334c42]'
+  const sub = night ? 'text-white' : 'text-[#10293a]'
 
   const forecast =
     weatherFresh.status === 'ok'
@@ -125,64 +139,57 @@ export function HomeHero({
     <>
       <section
         aria-labelledby="home-hero-title"
-        className={`hero-sky -mx-5 -mt-1 relative isolate overflow-hidden rounded-b-[1.9rem] px-5 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-3 ${
-          night ? 'text-[#f6f2e7]' : 'text-[#193c34]'
+        className={`hero-sky -mx-5 -mt-1 relative isolate overflow-hidden rounded-b-[1.9rem] ${
+          night ? 'is-night text-white' : 'text-[#081f32]'
         }`}
         style={{ background: skyOf(scene, hour) }}
       >
-        <WeatherCanvas scene={scene} />
-        {/* 丘（CSS の形。絵は増やさない） */}
-        <span aria-hidden className={`hero-hill hero-hill-back ${night ? 'is-night' : ''}`} />
-        <span aria-hidden className={`hero-hill hero-hill-front ${night ? 'is-night' : ''}`} />
-
-        <div className="flex items-center justify-between gap-3">
-          <span className="flex items-center gap-2 font-bold font-heading text-[1.3rem] tracking-[0.07em]">
-            <span
-              aria-hidden
-              className="grid size-[1.9rem] place-items-center rounded-[0.6rem] bg-linear-135 from-[#287b61] to-[#164c42] shadow-[0_2px_4px_#18483320]"
-            >
-              <House className="size-[1.15rem] text-[#fffcf2]" strokeWidth={2.2} />
-            </span>
-            おうち
-          </span>
-          <span className={`flex items-center gap-1 font-semibold text-sm ${sub}`}>
-            {weather && (
-              <>
-                <img
-                  src={iconSrc(iconOf(scene))}
-                  alt=""
-                  aria-hidden
-                  className="ui-art size-8"
-                  onError={(e) => {
-                    e.currentTarget.style.display = 'none'
-                  }}
-                />
-                {sceneLabel(scene)}
-              </>
-            )}
-            {!weather && <span className="tabular-nums">{time}</span>}
-          </span>
-        </div>
-
-        {/* 左右のうち高い方に合わせて伸び、絵の下端は丘に接する。 */}
-        <div className="hero-stage relative mt-1.5 grid items-end">
-          <span aria-hidden className={`hero-mound ${night ? 'is-night' : ''}`} />
-          <SeasonAccent now={now} night={night} />
-          <div
-            aria-hidden={broken[state] ? true : undefined}
-            className="-mr-[15%] relative z-0 col-start-2 row-start-1 aspect-[3/2] w-[115%] max-w-56 justify-self-end"
-          >
-            {!broken[state] && (
+        <div className="hero-landscape">
+          {ready && !broken[imageSrc] && (
+            <>
+              {fallback && <SeasonAccent now={now} night={night} />}
               <img
-                key={state}
-                src={`/api/assets/home-image?state=${state}`}
-                alt={state === 'away' ? '家の絵（車の予約中）' : '家と車の絵'}
-                className="size-full object-contain object-bottom"
-                onError={() => setBroken((b) => ({ ...b, [state]: true }))}
+                key={imageSrc}
+                src={imageSrc}
+                alt={alt}
+                className={fallback ? 'hero-legacy' : 'hero-picture'}
+                onError={() => setBroken((b) => ({ ...b, [imageSrc]: true }))}
               />
-            )}
+            </>
+          )}
+        </div>
+        <WeatherCanvas scene={scene} />
+        <div className="hero-copy">
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <span className="flex items-center gap-2 font-bold font-heading text-[1.3rem] tracking-[0.07em]">
+              <span
+                aria-hidden
+                className="grid size-[1.9rem] place-items-center rounded-[0.6rem] bg-linear-135 from-[#287b61] to-[#164c42] shadow-[0_2px_4px_#18483320]"
+              >
+                <House className="size-[1.15rem] text-[#fffcf2]" strokeWidth={2.2} />
+              </span>
+              おうち
+            </span>
+            <span className={`flex items-center gap-1 font-semibold text-sm ${sub}`}>
+              {weather && (
+                <>
+                  <img
+                    src={iconSrc(iconOf(scene))}
+                    alt=""
+                    aria-hidden
+                    className="ui-art size-8"
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none'
+                    }}
+                  />
+                  {sceneLabel(scene)}
+                </>
+              )}
+              {!weather && <span className="tabular-nums">{time}</span>}
+            </span>
           </div>
-          <div className="hero-main relative z-10 col-start-1 row-start-1 flex min-w-0 flex-col gap-1 self-start pb-1">
+
+          <div className="hero-main mt-1 flex flex-col items-start">
             <h1 id="home-hero-title" className={`font-semibold text-[0.875rem] ${sub}`}>
               <span className="sr-only">ホーム　</span>
               {date}
@@ -190,7 +197,7 @@ export function HomeHero({
             <HeroAction onClick={openHero} night={night}>
               <span
                 aria-live="polite"
-                className={`hero-head mt-2 block font-bold font-heading ${
+                className={`hero-head mt-1.5 block font-bold font-heading ${
                   hero.tone === 'warn' ? (night ? 'text-[#ffd2b8]' : 'text-[#782d10]') : ''
                 }`}
               >
@@ -218,7 +225,9 @@ export function HomeHero({
                 )}
               </span>
               {hero.by && (
-                <span className={`mt-1 line-clamp-2 block font-semibold text-[0.875rem] ${sub}`}>
+                <span
+                  className={`mt-1 line-clamp-2 wrap-anywhere font-semibold text-[0.875rem] ${sub}`}
+                >
                   {driverMember && (
                     <span className="mr-1 inline-block">
                       <MemberAvatar member={driverMember} size="small" />
@@ -230,55 +239,37 @@ export function HomeHero({
               {hero.note && (
                 <span className={`mt-1 block font-semibold text-[0.8125rem] ${sub}`}>
                   {hero.note.map((n) => (
-                    <span key={n} className="inline-block">
+                    <span key={n} className="inline-block max-w-full">
                       {n}
                     </span>
                   ))}
                 </span>
               )}
             </HeroAction>
+            {hero.support && (
+              <HeroAction onClick={openSupport} night={night} secondary={!!openHero}>
+                <span
+                  className={
+                    hero.kind === '2' && !hero.support.target
+                      ? 'sr-only'
+                      : 'mt-1 block font-semibold text-[0.8125rem]'
+                  }
+                >
+                  {hero.support.label}
+                </span>
+                <b className="block text-sm tabular-nums">
+                  {hero.support.value.split('　').map((part, i, all) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: 文の並びは変わらない
+                    <span key={i} className="inline-block max-w-full wrap-anywhere align-top">
+                      {part}
+                      {i < all.length - 1 ? '　' : ''}
+                    </span>
+                  ))}
+                </b>
+              </HeroAction>
+            )}
           </div>
         </div>
-
-        {hero.support &&
-          (() => {
-            const body = (
-              <>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-muted-foreground text-[0.8125rem]">
-                    {hero.support.label}
-                  </span>
-                  <b className="block font-semibold text-[0.98rem] tabular-nums">
-                    {/* 時刻と名前を、それぞれまとまりで折る（幅320px・文字1.3倍で名前が1文字ずつ折れない） */}
-                    {hero.support.value.split('　').map((part, i, all) => (
-                      // biome-ignore lint/suspicious/noArrayIndexKey: 文の並びは変わらない
-                      <span key={i} className="inline-block max-w-full wrap-anywhere">
-                        {part}
-                        {i < all.length - 1 ? '　' : ''}
-                      </span>
-                    ))}
-                  </b>
-                </span>
-                {openSupport && (
-                  <span
-                    aria-hidden
-                    className="grid size-8 shrink-0 place-items-center rounded-full bg-card/70 text-home-strong"
-                  >
-                    <ChevronRight className="size-[1.05rem]" strokeWidth={2.4} />
-                  </span>
-                )}
-              </>
-            )
-            const cls =
-              'hero-glass relative z-10 mt-2 flex min-h-[3.5rem] w-full items-center gap-3 rounded-[1.15rem] px-4 py-2 text-left text-ink'
-            return openSupport ? (
-              <button type="button" onClick={openSupport} className={`${cls} hero-press`}>
-                {body}
-              </button>
-            ) : (
-              <div className={cls}>{body}</div>
-            )
-          })()}
       </section>
       {children}
       {allergy && hero.kind !== '1b' && (
@@ -315,30 +306,36 @@ export function HomeHero({
 
 /** 主役の文。押せるときはボタンにし、「詳しく ›」を添える（押せない物には付けない） */
 function HeroAction({
+  secondary = false,
   onClick,
   night,
   children,
 }: {
+  secondary?: boolean
   onClick?: () => void
   night: boolean
   children: React.ReactNode
 }) {
-  if (!onClick) return <div>{children}</div>
+  if (!onClick) return <div className="max-w-full">{children}</div>
   return (
     <button
       type="button"
       onClick={onClick}
-      className="hero-press -mx-1.5 rounded-2xl px-1.5 pb-1 text-left"
+      className="hero-press relative min-h-11 max-w-full rounded-xl text-left"
     >
       {children}
-      <span
-        className={`mt-2 inline-flex items-center gap-0.5 rounded-full py-1 pr-2 pl-3 font-semibold text-[0.8125rem] ${
-          night ? 'bg-white/14 text-[#eef0f3]' : 'bg-white/60 text-[#2c5a4b]'
-        } shadow-[0_1px_2px_#2d4a3c14] backdrop-blur-sm`}
-      >
-        詳しく
-        <ChevronRight aria-hidden className="size-3.5" strokeWidth={2.6} />
-      </span>
+      {secondary ? (
+        <ChevronRight aria-hidden className="absolute top-1/2 -right-4 size-4" />
+      ) : (
+        <span
+          className={`mt-2 inline-flex items-center gap-0.5 rounded-full px-3 py-1.5 font-semibold text-sm text-white shadow-sm backdrop-blur-sm [text-shadow:none] ${
+            night ? 'bg-[#32485fc9]' : 'bg-[#154c59df]'
+          }`}
+        >
+          詳しく
+          <ChevronRight aria-hidden className="size-3.5" strokeWidth={2.6} />
+        </span>
+      )}
     </button>
   )
 }

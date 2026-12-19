@@ -76,5 +76,20 @@ export default defineConfig(({ mode }) => ({
     },
   },
   // pnpm dev のとき、/api を wrangler dev（pnpm dev:api）へ中継する
-  server: { proxy: { '/api': 'http://127.0.0.1:8787' } },
+  server: {
+    proxy: { '/api': 'http://127.0.0.1:8787' },
+    // 開発中も自宅の絵を直に配らない。deny は Vite の既定値を置き換えるのでその分も含める。
+    fs: {
+      deny: [
+        '.env',
+        '.env.*',
+        '*.{crt,pem,key,p12,pfx,cer,der}',
+        '.npmrc',
+        '.yarnrc.yml',
+        '**/.git/**',
+        '**/docs/design/**',
+        '**/server/assets/scenes/**',
+      ],
+    },
+  },
 }))
