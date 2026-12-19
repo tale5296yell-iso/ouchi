@@ -42,12 +42,11 @@ describe('粒の動き', () => {
     const heavy = new WeatherEngine(sceneOf(75, false))
     light.resize(350, 170)
     heavy.resize(350, 170)
-    expect(heavy.counts.flakes).toBeGreaterThan(light.counts.flakes)
+    const count = heavy.counts.flakes
+    expect(count).toBeGreaterThan(light.counts.flakes)
     // 60 秒分進めても、粒は消えず（入れ替わりながら）同じ数のまま
     for (let i = 0; i < 1200; i++) heavy.step(0.05)
-    expect(heavy.counts.flakes).toBe(
-      new WeatherEngine(sceneOf(75, false)).counts.flakes || heavy.counts.flakes,
-    )
+    expect(heavy.counts.flakes).toBe(count)
   })
 
   it('夜の晴れは星、昼の晴れは星なし', () => {
@@ -147,5 +146,46 @@ describe('晴れの背景の時刻の切り替わり', () => {
   ])('%s時は %s', (hour, color) => {
     expect(skyOf(sceneOf(0, false), hour)).toContain(color)
     expect(skyOf(sceneOf(2, false), hour)).toContain(color)
+  })
+})
+
+describe('全景に重ねる雪', () => {
+  it('奥の小さい雪も上空で消えずに手前の層を揺れながら降りる', () => {
+    const fixed = vi.spyOn(Math, 'random').mockReturnValue(0.25)
+    try {
+      const engine = new WeatherEngine(sceneOf(73, true))
+      engine.resize(390, 293)
+      const arc = vi.fn()
+      const noop = () => {}
+      const ctx = {
+        arc,
+        save: noop,
+        restore: noop,
+        beginPath: noop,
+        clearRect: noop,
+        fill: noop,
+      } as unknown as CanvasRenderingContext2D
+      engine.draw(ctx, 'front')
+      const [x, y] = arc.mock.calls[0]
+      arc.mockClear()
+      for (let i = 0; i < 150; i++) engine.step(1 / 30)
+      engine.draw(ctx, 'front')
+      const [nextX, nextY] = arc.mock.calls[0]
+      expect(nextX).not.toBe(x)
+      expect(nextY).toBeGreaterThan(y)
+      expect(nextY).toBeGreaterThan(293 * 0.29)
+    } finally {
+      fixed.mockRestore()
+    }
+  })
+  it('サイズが大きくなっても粒の数に上限を設ける', () => {
+    const engine = new WeatherEngine(sceneOf(75, false))
+    engine.resize(320, 240)
+    const start = engine.counts.flakes
+    engine.resize(2000, 1600)
+    expect(engine.counts.flakes).toBeLessThanOrEqual(300)
+    expect(engine.counts.flakes).toBeGreaterThan(start)
+    engine.resize(320, 240)
+    expect(engine.counts.flakes).toBe(start)
   })
 })

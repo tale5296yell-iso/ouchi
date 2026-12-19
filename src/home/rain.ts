@@ -1,4 +1,4 @@
-/** 雨だけは背景に描き込まず、雲の手前から路面まで同じ風を受けて落ちる。 */
+/** 雨は背景に描き込まず、雲の手前から路面まで同じ風を受けて落ちる。 */
 type Drop = { x: number; y: number; speed: number; ground: number }
 type Ripple = { x: number; y: number; age: number; radius: number }
 
