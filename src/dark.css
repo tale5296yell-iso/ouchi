@@ -49,11 +49,6 @@ html[data-theme="dark"] {
     background: linear-gradient(135deg, var(--color-todo-strong), var(--color-todo));
   }
 
-  /* 空・丘・家と車の昼夜は時刻のまま。補足のカードだけ周囲とそろえる。 */
-  .hero-glass {
-    background: #172723ed;
-    border-color: #d0e9dc4d;
-  }
   .tonight-summary {
     background: linear-gradient(110deg, #363a31, #243431 50%, #2e394f);
   }

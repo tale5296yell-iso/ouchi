@@ -24,6 +24,17 @@ export default mergeConfig(
         },
         {
           extends: true,
+          // Wrangler が .bin を読み込むときと同じ ArrayBuffer をサーバーのテストで使う。
+          plugins: [
+            {
+              name: 'worker-webp',
+              load(id) {
+                if (id.endsWith('.webp.bin')) {
+                  return `import { readFileSync } from 'node:fs'; export default Uint8Array.from(readFileSync(${JSON.stringify(id)})).buffer`
+                }
+              },
+            },
+          ],
           test: {
             name: 'server',
             environment: 'node',

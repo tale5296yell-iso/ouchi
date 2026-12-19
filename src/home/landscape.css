@@ -1,0 +1,91 @@
+/* 絵と文字を重ね、文字が多い時だけ上に空を広げる。家の比率・接地位置は変えない。 */
+.hero-sky {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.hero-landscape,
+.hero-copy {
+  grid-area: 1 / 1;
+}
+.hero-landscape {
+  align-self: end;
+  position: relative;
+  aspect-ratio: 4 / 3;
+  width: 100%;
+  z-index: -30;
+  pointer-events: none;
+}
+.hero-picture {
+  width: 100%;
+  mask-image: linear-gradient(transparent, black 7%);
+}
+.hero-legacy {
+  position: absolute;
+  right: -6%;
+  width: 66%;
+  bottom: 0;
+}
+/* 奥の光と星の動きは屋根よりも上に。雨と雪の手前の粒は家にも重なる。 */
+.hero-sky canvas:first-of-type {
+  mask-image: linear-gradient(black, transparent 29%);
+  opacity: 0.44;
+}
+.hero-copy {
+  position: relative;
+  z-index: 1;
+  padding: calc(0.875rem + env(safe-area-inset-top)) 5.5% 1rem;
+  --mist: #f2f8ff;
+  text-shadow:
+    0 1px 3px white,
+    0 0 8px #ffffffaa;
+}
+.is-night .hero-copy {
+  --mist: #091e38;
+  text-shadow:
+    0 1px 3px #00102a,
+    0 0 8px #00102a;
+}
+.hero-main {
+  position: relative;
+  width: fit-content;
+  max-width: min(100%, max(38%, 7.4rem));
+  line-height: 1.3;
+}
+/* 案内の実際の幅・高さに合わせ、屋根や外壁に掛かる文字の下だけに薄く色を敷く。 */
+.hero-main::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -1.5rem -1.75rem -1rem -3rem;
+  pointer-events: none;
+  background: var(--mist);
+  opacity: 0.8;
+  mask-image:
+    linear-gradient(to right, black 55%, #000c 78%, transparent),
+    linear-gradient(transparent, #0005 10%, black 56%, black calc(100% - 2.5rem), transparent);
+  mask-composite: intersect;
+}
+.hero-head {
+  font-size: clamp(1.075rem, 4.9vw, 1.45rem);
+  line-height: 1.23;
+}
+.hero-day {
+  font-size: 0.8em;
+  line-height: 1.2;
+}
+.hero-line {
+  display: block;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.hero-line-big {
+  font-size: 0.82em;
+}
+.hero-num {
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-weight: 700;
+  font-size: clamp(1.55rem, 7.6vw, 2.15rem);
+  line-height: 1.05;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}

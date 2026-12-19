@@ -2,23 +2,39 @@ import { Hono } from 'hono'
 
 import { requireMember, requireUser } from '../auth/require'
 import type { AppEnv } from '../env'
+import { picture } from './pictures'
 
 /*
  * 家と車の画像（PR 2-6、requirements.md の 4.10、security-privacy-cost.md）。
  * - 自宅と車の絵なので、ログインして家族に入った人にだけ返す（静的なファイルとして配らない）
- * - 置き場所は非公開の R2（バインディング PRIVATE_ASSETS）。キーは home.png（車あり）と away.png（予約中）だけ
+ * - 天気別の全景は Worker に同梱。従来の画面には非公開の R2 から home.png・away.png を返す
  * - 端末や途中の共有のキャッシュに残さない（private, no-store）
- * R2 がまだつながっていないときは 503。画面は同じ比率の無地の枠を出す。
+ * 従来の画像を求められ、R2 がまだつながっていないときは 503。
  */
 export const assets = new Hono<AppEnv>()
 assets.use('*', requireUser, requireMember)
 
 const KEYS = { home: 'home.png', away: 'away.png' } as const
+const PRIVATE_HEADERS = {
+  'Cache-Control': 'private, no-store',
+  'X-Content-Type-Options': 'nosniff',
+}
 
 assets.get('/home-image', async (c) => {
   const state = c.req.query('state')
   if (state !== 'home' && state !== 'away') {
     return c.json({ error: { code: 'bad_request', message: '画像の種類を確かめてください' } }, 400)
+  }
+  const scene = c.req.query('scene')
+  if (scene !== undefined) {
+    const image = picture(scene, state)
+    if (!image) {
+      return c.json(
+        { error: { code: 'bad_request', message: '画像の種類を確かめてください' } },
+        400,
+      )
+    }
+    return new Response(image, { headers: { ...PRIVATE_HEADERS, 'Content-Type': 'image/webp' } })
   }
   const bucket = c.env.PRIVATE_ASSETS
   const obj = bucket ? await bucket.get(KEYS[state]) : null
@@ -29,13 +45,7 @@ assets.get('/home-image', async (c) => {
       { 'Cache-Control': 'no-store' },
     )
   }
-  return new Response(obj.body, {
-    headers: {
-      'Content-Type': 'image/png',
-      'Cache-Control': 'private, no-store',
-      'X-Content-Type-Options': 'nosniff',
-    },
-  })
+  return new Response(obj.body, { headers: { ...PRIVATE_HEADERS, 'Content-Type': 'image/png' } })
 })
 
 /**
