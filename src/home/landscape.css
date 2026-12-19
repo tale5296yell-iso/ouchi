@@ -25,10 +25,10 @@
   width: 66%;
   bottom: 0;
 }
-/* 奥の光と星の動きは屋根よりも上に。雨と雪の手前の粒は家にも重なる。 */
+/* 光・雲・星の動きは上空に限り、雨と雪は家の前を路面まで通す。 */
 .hero-sky canvas:first-of-type {
-  mask-image: linear-gradient(black, transparent 29%);
-  opacity: 0.44;
+  mask-image: linear-gradient(black 9%, transparent 27%);
+  opacity: 0.8;
 }
 .hero-copy {
   position: relative;

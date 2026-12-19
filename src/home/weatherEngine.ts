@@ -1,14 +1,14 @@
+import { Rain } from './rain'
 import type { Scene } from './weatherScene'
 
 /*
  * 天気の粒の動きと描き方（段階U の U-8）。決まった模様の繰り返しにしないため、粒ごとに大きさ・速さ・揺れを
  * でたらめに持たせ、奥（z が小さい）は小さく淡く遅く、手前は大きく濃く速くして奥行きを出す。
- * 奥の層（z < 0.5）は家の絵の後ろ、手前の層は家の絵の前に描く（WeatherCanvas.tsx）。
+ * 奥の層は星・雲など上空に限った演出。雨と雪はどの距離でも地面まで降るので手前の層を使う。
  */
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a)
 
-type Drop = { x: number; y: number; z: number; len: number; speed: number; alpha: number }
 type Flake = {
   x: number
   y: number
@@ -20,7 +20,6 @@ type Flake = {
   phase: number
   alpha: number
 }
-type Splash = { x: number; y: number; t: number; z: number }
 type Cloud = {
   x: number
   y: number
@@ -38,9 +37,8 @@ export class WeatherEngine {
   w = 0
   h = 0
   private scene: Scene
-  private drops: Drop[] = []
+  private rain?: Rain
   private flakes: Flake[] = []
-  private splashes: Splash[] = []
   private clouds: Cloud[] = []
   private stars: Star[] = []
   private motes: Mote[] = []
@@ -49,32 +47,32 @@ export class WeatherEngine {
   private flash = 0
   private nextFlash = rand(4, 9)
   private time = 0
-  /** 今の雨の傾き（風で変わる。動きと描き方でそろえる） */
-  private slant = -0.08
 
   constructor(scene: Scene) {
+    if (scene.kind === 'rain' || scene.kind === 'thunder') this.rain = new Rain()
     this.scene = scene
   }
 
   resize(w: number, h: number) {
-    const first = this.w === 0
+    if (this.w === w && this.h === h) return
     this.w = w
     this.h = h
-    if (first) this.seed()
+    this.rain?.resize(w, h, this.scene.intensity)
+    this.seed()
   }
 
   /** 面積に合わせた数（390px 幅の欄で、強さ 1 のとき base 個） */
   private count(base: number) {
-    return Math.round(base * this.scene.intensity * Math.max(0.6, (this.w * this.h) / (350 * 170)))
+    return Math.min(
+      300,
+      Math.round(base * this.scene.intensity * Math.max(0.6, (this.w * this.h) / (350 * 170))),
+    )
   }
 
   private seed() {
     const { kind, night } = this.scene
-    if (kind === 'rain' || kind === 'thunder')
-      // しとしと降る雨（いそ、2026-12-17：豪雨に見えないように）。強い雨・雷雨は強さに合わせて少し増える
-      this.drops = Array.from({ length: this.count(80) }, () => this.newDrop(true))
     if (kind === 'snow')
-      this.flakes = Array.from({ length: this.count(110) }, () => this.newFlake(true))
+      this.flakes = Array.from({ length: this.count(127) }, () => this.newFlake(true))
     if (
       kind === 'cloudy' ||
       kind === 'partly' ||
@@ -89,10 +87,10 @@ export class WeatherEngine {
       )
     }
     if (night && (kind === 'clear' || kind === 'partly'))
-      this.stars = Array.from({ length: 34 }, () => ({
+      this.stars = Array.from({ length: 25 }, () => ({
         x: rand(0, this.w),
-        y: rand(0, this.h * 0.75),
-        r: rand(0.4, 1.4),
+        y: rand(0, this.h * 0.21),
+        r: rand(0.42, 1.16),
         freq: rand(0.4, 1.6),
         phase: rand(0, Math.PI * 2),
       }))
@@ -100,30 +98,18 @@ export class WeatherEngine {
       this.motes = Array.from({ length: 16 }, () => this.newMote(true))
   }
 
-  private newDrop(anywhere: boolean): Drop {
-    const z = Math.random() ** 0.8
-    return {
-      x: rand(-0.1 * this.w, 1.1 * this.w),
-      y: anywhere ? rand(-this.h, this.h) : rand(-this.h * 0.4, -10),
-      z,
-      len: 5 + z * 9 + rand(-1.5, 2.5),
-      speed: 150 + z * 230 + rand(-25, 35),
-      alpha: 0.15 + z * 0.35,
-    }
-  }
-
   private newFlake(anywhere: boolean): Flake {
-    const z = Math.random()
+    const z = Math.random() ** 1.65
     return {
       x: rand(-0.05 * this.w, 1.05 * this.w),
       y: anywhere ? rand(-this.h * 0.2, this.h) : rand(-30, -6),
       z,
-      r: 0.65 + z * 1.95 + rand(-0.2, 0.4),
-      speed: 14 + z * 34 + rand(-4, 6),
-      swayAmp: 6 + z * 16 + rand(0, 8),
-      swayFreq: rand(0.25, 0.9),
+      r: 0.52 + z * 1.95 + rand(-0.1, 0.38),
+      speed: 17 + z * 43 + rand(-4, 6),
+      swayAmp: 3 + z * 11 + rand(0, 5),
+      swayFreq: rand(0.38, 1.1),
       phase: rand(0, Math.PI * 2),
-      alpha: 0.45 + z * 0.5,
+      alpha: rand(0.54, 0.76) + z * 0.21,
     }
   }
 
@@ -136,10 +122,10 @@ export class WeatherEngine {
     ])
     return {
       x,
-      y: rand(this.h * 0.05, this.h * 0.45),
+      y: this.h * (this.scene.kind === 'fog' ? rand(0.33, 0.83) : rand(0.03, 0.2)),
       z,
       scale: 34 + z * 30,
-      speed: 3 + z * 7,
+      speed: 6 + z * 8,
       puffs,
     }
   }
@@ -161,31 +147,19 @@ export class WeatherEngine {
     const t = this.time
     // 風：ゆっくり強弱が変わる（いつも同じ角度で降らないように）
     const wind = Math.sin(t * 0.21) * 0.6 + Math.sin(t * 0.07 + 1.3) * 0.4
-    const slant = -0.08 + wind * 0.04
-    this.slant = slant
-    for (const d of this.drops) {
-      d.y += d.speed * dt
-      d.x += d.speed * slant * dt
-      if (d.y - d.len > this.h) {
-        // 手前の粒だけ、地面のあたりで小さく跳ねる
-        if (d.z > 0.85 && Math.random() < 0.2)
-          this.splashes.push({ x: d.x, y: rand(this.h * 0.955, this.h * 0.995), t: 0, z: d.z })
-        Object.assign(d, this.newDrop(false))
-      }
-    }
-    for (const sp of this.splashes) sp.t += dt
-    this.splashes = this.splashes.filter((sp) => sp.t < 0.35)
+    this.rain?.step(dt, t)
     for (const f of this.flakes) {
-      f.y += f.speed * dt
+      f.y += f.speed * (1 + 0.13 * Math.sin(t * 1.7 + f.phase)) * dt
       // ゆらゆら：粒ごとの揺れ幅（swayAmp px）と周期（swayFreq 回/秒）で左右に揺れ、風で少し流れる
       const w = Math.PI * 2 * f.swayFreq * 0.35
-      f.x += (Math.cos(t * w + f.phase) * f.swayAmp * w + wind * 6 * (0.4 + f.z)) * dt
-      if (f.y - f.r > this.h || f.x < -20 || f.x > this.w + 20)
-        Object.assign(f, this.newFlake(false))
+      f.x += (Math.cos(t * w + f.phase) * f.swayAmp * w + wind * 12 * (0.4 + f.z)) * dt
+      if (f.y - f.r > this.h) Object.assign(f, this.newFlake(false))
+      if (f.x < -10) f.x += this.w + 20
+      if (f.x > this.w + 10) f.x -= this.w + 20
     }
     for (const c of this.clouds) {
       c.x += c.speed * dt
-      if (c.x - c.scale * 2 > this.w) Object.assign(c, this.newCloud(-c.scale * 2))
+      if (c.x > this.w + 2.5 * c.scale) c.x = -2.5 * c.scale
     }
     for (const m of this.motes) {
       m.y -= m.speed * dt
@@ -195,7 +169,7 @@ export class WeatherEngine {
     if (this.scene.night && this.stars.length) {
       this.nextShooting -= dt
       if (this.nextShooting <= 0) {
-        this.shooting = { x: rand(this.w * 0.2, this.w * 0.8), y: rand(0, this.h * 0.3), t: 0 }
+        this.shooting = { x: rand(this.w * 0.27, this.w * 0.57), y: rand(0, this.h * 0.07), t: 0 }
         this.nextShooting = rand(18, 40)
       }
       if (this.shooting) {
@@ -217,57 +191,18 @@ export class WeatherEngine {
   draw(ctx: CanvasRenderingContext2D, layer: Layer) {
     const { night } = this.scene
     ctx.clearRect(0, 0, this.w, this.h)
-    const inLayer = (z: number) => (layer === 'back' ? z < 0.5 : z >= 0.5)
 
     if (layer === 'back') {
       this.drawLight(ctx)
       this.drawStars(ctx)
     }
-    for (const c of this.clouds)
-      if (layer === 'back' || this.scene.kind === 'fog') this.drawCloud(ctx, c)
-
-    // 雨：上が透けて下が濃い細い線
-    const rain = night ? '205,218,236' : '86,104,126'
-    ctx.lineCap = 'round'
-    for (const d of this.drops) {
-      if (!inLayer(d.z)) continue
-      const slant = this.slant
-      const x2 = d.x - d.len * slant
-      const g = ctx.createLinearGradient(d.x, d.y - d.len, x2, d.y)
-      g.addColorStop(0, `rgba(${rain},0)`)
-      g.addColorStop(1, `rgba(${rain},${d.alpha})`)
-      ctx.strokeStyle = g
-      ctx.lineWidth = 0.4 + d.z * 0.7
-      ctx.beginPath()
-      ctx.moveTo(d.x + d.len * slant, d.y - d.len)
-      ctx.lineTo(d.x, d.y)
-      ctx.stroke()
-    }
-    if (layer === 'front')
-      for (const s of this.splashes) {
-        const p = s.t / 0.35
-        ctx.strokeStyle = `rgba(${rain},${(1 - p) * 0.3})`
-        ctx.lineWidth = 0.8
-        ctx.beginPath()
-        ctx.ellipse(s.x, s.y, 1.5 + p * 4 * s.z, 0.6 + p * 1.1, 0, Math.PI, 0)
-        ctx.stroke()
-      }
-
-    // 雪：ふちのやわらかい丸。手前は大きく少しにじませる
-    for (const f of this.flakes) {
-      if (!inLayer(f.z)) continue
-      const r = f.r * (f.z > 0.8 ? 1.6 : 1.25)
-      const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, r)
-      g.addColorStop(0, `rgba(255,255,255,${f.alpha})`)
-      g.addColorStop(f.z > 0.8 ? 0.35 : 0.6, `rgba(255,255,255,${f.alpha * 0.85})`)
-      g.addColorStop(1, 'rgba(255,255,255,0)')
-      ctx.fillStyle = g
-      ctx.beginPath()
-      ctx.arc(f.x, f.y, r, 0, Math.PI * 2)
-      ctx.fill()
+    if (layer === 'back' || this.scene.kind === 'fog') {
+      for (const c of this.clouds) this.drawCloud(ctx, c)
     }
 
     if (layer === 'front') {
+      this.rain?.draw(ctx, night)
+      if (this.flakes.length) this.drawSnow(ctx)
       for (const m of this.motes) {
         const a = 0.25 + 0.35 * (0.5 + 0.5 * Math.sin(this.time * m.freq * 2 + m.phase))
         const g = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, m.r * 3)
@@ -290,13 +225,35 @@ export class WeatherEngine {
     }
   }
 
+  private drawSnow(ctx: CanvasRenderingContext2D) {
+    ctx.save()
+    ctx.fillStyle = '#fff'
+    for (const f of this.flakes) {
+      // 雪片が少し回ると明るさが変わり、着地する前に積もった雪になじむ。
+      const fade = Math.min(1, (this.h - f.y) / 12)
+      if (fade <= 0) continue
+      ctx.globalAlpha = f.alpha * fade * (0.9 + 0.1 * Math.sin(this.time * 3 + f.phase))
+      ctx.beginPath()
+      ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2)
+      ctx.fill()
+      // 近い粒だけ輪郭に淡いにじみを加える。
+      if (f.z > 0.62) {
+        ctx.globalAlpha *= 0.22
+        ctx.beginPath()
+        ctx.arc(f.x, f.y, f.r * 1.55, 0, Math.PI * 2)
+        ctx.fill()
+      }
+    }
+    ctx.restore()
+  }
+
   private drawLight(ctx: CanvasRenderingContext2D) {
     const { kind, night } = this.scene
     if (night || (kind !== 'clear' && kind !== 'partly')) return
     // 右上からのやわらかい光。ゆっくり息をするように強さが変わる
-    const breathe = 0.85 + 0.15 * Math.sin(this.time * 0.5)
-    const cx = this.w * 0.82
-    const cy = -this.h * 0.15
+    const breathe = 0.68 + 0.32 * Math.sin(this.time * 0.82)
+    const cx = this.w * (0.76 + 0.1 * Math.sin(this.time * 0.38))
+    const cy = -this.h * 0.06
     const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, this.h * 1.2)
     g.addColorStop(0, `rgba(255,246,214,${0.55 * breathe})`)
     g.addColorStop(0.45, `rgba(255,246,214,${0.18 * breathe})`)
@@ -307,7 +264,13 @@ export class WeatherEngine {
 
   private drawStars(ctx: CanvasRenderingContext2D) {
     for (const s of this.stars) {
-      const a = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(this.time * s.freq * 2 + s.phase))
+      const a = 0.13 + 0.87 * (0.5 + 0.5 * Math.sin(this.time * s.freq * 2 + s.phase))
+      if (s.r > 0.88) {
+        ctx.fillStyle = `rgba(205,230,255,${0.19 * a ** 2})`
+        ctx.beginPath()
+        ctx.arc(s.x, s.y, 3.1 * s.r, 0, Math.PI * 2)
+        ctx.fill()
+      }
       ctx.fillStyle = `rgba(255,250,235,${a})`
       ctx.beginPath()
       ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2)
@@ -336,10 +299,16 @@ export class WeatherEngine {
       : kind === 'rain' || kind === 'thunder'
         ? '236,240,242'
         : '255,255,255'
-    const alpha = (kind === 'fog' ? 0.32 : kind === 'partly' ? 0.3 : 0.1) * (0.6 + c.z * 0.4)
+    const fog = kind === 'fog'
+    const density = fog ? 0.15 : kind === 'partly' ? 0.28 : kind === 'cloudy' ? 0.18 : 0.08
+    const alpha = density * (0.6 + c.z * 0.4)
+    // 霧は低く横に広げ、雲は上空をゆっくり流す。
+    ctx.save()
+    ctx.translate(c.x, c.y + 4 * Math.sin(this.time * 0.65 + c.z * 6))
+    ctx.scale(1.35, fog ? 0.46 : 0.63)
     for (const [dx, dy, s] of c.puffs) {
-      const x = c.x + dx * c.scale
-      const y = c.y + dy * c.scale
+      const x = dx * c.scale
+      const y = dy * c.scale
       const r = s * c.scale
       const g = ctx.createRadialGradient(x, y, 0, x, y, r)
       g.addColorStop(0, `rgba(${base},${alpha})`)
@@ -350,12 +319,13 @@ export class WeatherEngine {
       ctx.arc(x, y, r, 0, Math.PI * 2)
       ctx.fill()
     }
+    ctx.restore()
   }
 
   /** 粒の数（テスト用） */
   get counts() {
     return {
-      drops: this.drops.length,
+      drops: this.rain?.count ?? 0,
       flakes: this.flakes.length,
       clouds: this.clouds.length,
       stars: this.stars.length,

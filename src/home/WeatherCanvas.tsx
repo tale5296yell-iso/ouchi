@@ -4,7 +4,7 @@ import { type Layer, WeatherEngine } from './weatherEngine'
 import type { Scene } from './weatherScene'
 
 /*
- * 天気の演出を描く2枚の Canvas（奥の層は家の絵の後ろ、手前の層は家の絵の前。段階U の U-8）。
+ * 天気の演出を描く2枚の Canvas（奥の層は上空、手前の層は全景）。
  * - 端末の「動きを減らす」設定では、止まった1枚の絵だけを描く
  * - 画面に見えていない間・アプリが裏にある間は描かない（電池を使わない）
  * - 端末の画素の細かさに合わせる（2倍まで）
@@ -27,8 +27,8 @@ export function WeatherCanvas({ scene }: { scene: Scene }) {
         Boolean(x[1]),
       )
     if (ctxs.length === 0) return
-    const engine = new WeatherEngine(scene)
-    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    let engine = new WeatherEngine(scene)
+    const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
 
     const fitCanvas = () => {
       const w = box.clientWidth
@@ -45,52 +45,53 @@ export function WeatherCanvas({ scene }: { scene: Scene }) {
     const paint = () => {
       for (const [layer, ctx] of ctxs) engine.draw(ctx, layer)
     }
-    fitCanvas()
-    if (reduce) {
-      // 動かさない：少し進めた位置で1枚だけ描く
-      engine.step(1.5)
-      paint()
-    }
 
-    let raf = 0
-    let last = 0
+    let raf: number | null = null
+    let last: number | null = null
     let visible = true
     const loop = (now: number) => {
-      const dt = last ? Math.min((now - last) / 1000, 0.05) : 0
-      last = now
-      engine.step(dt)
-      paint()
-      raf = requestAnimationFrame(loop)
-    }
-    const start = () => {
-      if (reduce || raf || !visible) return
-      last = 0
+      // 高リフレッシュレートの端末も描画は約30回/秒。進む量は実際の経過時間で決める。
+      if (last === null || now - last >= 32) {
+        if (last !== null) engine.step(Math.min((now - last) / 1000, 0.05))
+        last = now
+        paint()
+      }
       raf = requestAnimationFrame(loop)
     }
     const stop = () => {
-      cancelAnimationFrame(raf)
-      raf = 0
+      if (raf !== null) cancelAnimationFrame(raf)
+      raf = null
+      last = null
+    }
+    const sync = () => {
+      stop()
+      if (!visible || document.hidden) return
+      fitCanvas()
+      // 静止画は初期配置。雨が画面外に飛び出したり、雷が光ったまま止まったりしない。
+      if (motion?.matches) paint()
+      else raf = requestAnimationFrame(loop)
+    }
+    const onMotionChange = () => {
+      if (motion?.matches) engine = new WeatherEngine(scene)
+      sync()
     }
     const io =
       typeof IntersectionObserver === 'undefined'
         ? null
         : new IntersectionObserver(([e]) => {
             visible = Boolean(e?.isIntersecting)
-            if (visible) start()
-            else stop()
+            sync()
           })
     io?.observe(box)
-    const ro =
-      typeof ResizeObserver === 'undefined'
-        ? null
-        : new ResizeObserver(() => {
-            fitCanvas()
-            if (reduce) paint()
-          })
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync)
     ro?.observe(box)
-    start()
+    document.addEventListener('visibilitychange', sync)
+    motion?.addEventListener('change', onMotionChange)
+    sync()
     return () => {
       stop()
+      document.removeEventListener('visibilitychange', sync)
+      motion?.removeEventListener('change', onMotionChange)
       io?.disconnect()
       ro?.disconnect()
     }
