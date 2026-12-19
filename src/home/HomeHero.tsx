@@ -33,6 +33,19 @@ import {
 
 import type { HomeFeed } from './useHomeFeed'
 
+// 文字を拡大したときに上に広がる空を、絵の上端の色につなぐ。
+const horizon = {
+  day: '#93caff',
+  night: '#011f3c',
+  cloudy: '#adbcd4',
+  overcast: '#102846',
+  sunset: '#a6adea',
+  'rain-day': '#97b6d6',
+  rain: '#0f2539',
+  'snow-day': '#88c7ff',
+  snow: '#1b2f48',
+} satisfies Record<ReturnType<typeof homeScene>, string>
+
 export function HomeHero({
   onNavigate,
   onOpenSheet,
@@ -131,6 +144,24 @@ export function HomeHero({
   const { date, time } = jstLabels(now * 1000)
   const sub = night ? 'text-white' : 'text-[#10293a]'
 
+  const supportValue = hero.support && (
+    <b className="block text-sm tabular-nums">
+      {hero.support.value.split('　').map((part, i, all) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: 文の並びは変わらない
+        <span key={i} className="inline-block max-w-full wrap-anywhere align-top">
+          {hero.kind === '3' && i === 1 ? (
+            <>
+              {driverMember && <MemberAvatar member={driverMember} size="small" />} 予約者{' '}
+              <span className="inline-block max-w-full wrap-anywhere">{part}</span>
+            </>
+          ) : (
+            part
+          )}
+          {i < all.length - 1 ? '　' : ''}
+        </span>
+      ))}
+    </b>
+  )
   const forecast =
     weatherFresh.status === 'ok'
       ? weatherFresh.value.days?.find((d) => d.date === tonightDate)
@@ -142,7 +173,7 @@ export function HomeHero({
         className={`hero-sky -mx-5 -mt-1 relative isolate overflow-hidden rounded-b-[1.9rem] ${
           night ? 'is-night text-white' : 'text-[#081f32]'
         }`}
-        style={{ background: skyOf(scene, hour) }}
+        style={{ background: ready && !fallback ? horizon[picture] : skyOf(scene, hour) }}
       >
         <div className="hero-landscape">
           {ready && !broken[imageSrc] && (
@@ -224,7 +255,9 @@ export function HomeHero({
                   </span>
                 )}
               </span>
-              {hero.by && (
+              {/* 60分以内の車は、残り時間と予約枠が同じ詳細を開く。押す場所を一つにまとめる。 */}
+              {hero.kind === '3' && supportValue}
+              {hero.by && hero.kind !== '3' && (
                 <span
                   className={`mt-1 line-clamp-2 wrap-anywhere font-semibold text-[0.875rem] ${sub}`}
                 >
@@ -246,7 +279,7 @@ export function HomeHero({
                 </span>
               )}
             </HeroAction>
-            {hero.support && (
+            {hero.support && hero.kind !== '3' && (
               <HeroAction onClick={openSupport} night={night} secondary={!!openHero}>
                 <span
                   className={
@@ -256,16 +289,11 @@ export function HomeHero({
                   }
                 >
                   {hero.support.label}
+                  {openHero && openSupport && (
+                    <ChevronRight aria-hidden className="inline size-4" />
+                  )}
                 </span>
-                <b className="block text-sm tabular-nums">
-                  {hero.support.value.split('　').map((part, i, all) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: 文の並びは変わらない
-                    <span key={i} className="inline-block max-w-full wrap-anywhere align-top">
-                      {part}
-                      {i < all.length - 1 ? '　' : ''}
-                    </span>
-                  ))}
-                </b>
+                {supportValue}
               </HeroAction>
             )}
           </div>
@@ -324,9 +352,7 @@ function HeroAction({
       className="hero-press relative min-h-11 max-w-full rounded-xl text-left"
     >
       {children}
-      {secondary ? (
-        <ChevronRight aria-hidden className="absolute top-1/2 -right-4 size-4" />
-      ) : (
+      {!secondary && (
         <span
           className={`mt-2 inline-flex items-center gap-0.5 rounded-full px-3 py-1.5 font-semibold text-sm text-white shadow-sm backdrop-blur-sm [text-shadow:none] ${
             night ? 'bg-[#32485fc9]' : 'bg-[#154c59df]'
