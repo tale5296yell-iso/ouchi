@@ -2,6 +2,8 @@ import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
+import { Layout } from '@/app/Layout'
+import { tabFromPath } from '@/app/tabs'
 import { route } from '@/test/route'
 import { loadMonth } from './cache'
 import { calendarResponse } from './calendarFixture'
@@ -42,6 +44,24 @@ function serve(events: unknown[] | (() => Response)) {
 
 describe('予定のタブ', () => {
   afterEach(() => vi.unstubAllGlobals())
+
+  it('見出しの横で表示を切り替え、詳細では隠し、戻ったときも選択を保つ', async () => {
+    const user = userEvent.setup()
+    serve([full()])
+    render(
+      <Layout tab={tabFromPath('/schedule')} onNavigate={vi.fn()}>
+        <SchedulePage userId="u1" today={TODAY} />
+      </Layout>,
+    )
+    const header = within(screen.getByRole('banner'))
+    expect(header.getByRole('heading', { name: '予定', level: 1 })).toBeInTheDocument()
+    expect(header.getByRole('button', { name: '月', pressed: true })).toBeInTheDocument()
+    await user.click(header.getByRole('button', { name: 'リスト' }))
+    await user.click(await screen.findByText('スイミング'))
+    expect(header.queryByRole('group', { name: '表示の形' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'もどる' }))
+    expect(header.getByRole('button', { name: 'リスト', pressed: true })).toBeInTheDocument()
+  })
 
   it('選んだ日の予定を、件名・時間・対象の家族で並べる', async () => {
     const calls = serve([full()])

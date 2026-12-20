@@ -1,6 +1,7 @@
 import { Check, ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 import { Fragment, useEffect, useState } from 'react'
 
+import { TitleActions } from '@/app/Layout'
 import { cameFromHome, useSearch } from '@/app/usePath'
 import { ApiError, api } from '@/lib/api'
 import type { Todo } from '@/todo/types'
@@ -592,24 +593,26 @@ export function SchedulePage({
       {data.status === 'ok' && data.savedAt === undefined && (
         <CarConflicts key={reload} onChanged={() => setReload((n) => n + 1)} />
       )}
-      <fieldset className="-mb-2 grid grid-cols-3 gap-1 rounded-[0.95rem] bg-(--tab-selected) p-1">
-        <legend className="sr-only">表示の形</legend>
-        {(['month', 'week', 'list'] as const).map((m) => (
-          <button
-            key={m}
-            type="button"
-            aria-pressed={mode === m}
-            onClick={() => setMode(m)}
-            className={`min-h-11 rounded-[0.7rem] text-sm transition ${
-              mode === m
-                ? 'bg-card font-bold text-schedule-strong shadow-sm'
-                : 'text-muted-foreground'
-            }`}
-          >
-            {MODE_LABELS[m]}
-          </button>
-        ))}
-      </fieldset>
+      <TitleActions>
+        <fieldset className="grid min-w-0 grid-cols-[1fr_1fr_1.2fr] gap-[3px] rounded-[0.95rem] bg-(--tab-selected) p-[3px]">
+          <legend className="sr-only">表示の形</legend>
+          {(['month', 'week', 'list'] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              aria-pressed={mode === m}
+              onClick={() => setMode(m)}
+              className={`min-h-[44px] min-w-[44px] whitespace-nowrap rounded-[0.7rem] text-[min(0.875rem,5.5vw)] transition ${
+                mode === m
+                  ? 'bg-card font-bold text-schedule-strong shadow-sm'
+                  : 'text-muted-foreground'
+              }`}
+            >
+              {MODE_LABELS[m]}
+            </button>
+          ))}
+        </fieldset>
+      </TitleActions>
       {mode !== 'month' && (
         <div className="flex items-center justify-between gap-2">
           <button

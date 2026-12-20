@@ -150,7 +150,8 @@ describe('予定の入力とホームからの入口', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(back).toHaveBeenCalledTimes(1)
     expect(window.location.pathname).toBe('/schedule')
-    expect(add).toHaveFocus()
+    // シートが消えた後の後処理で、追加ボタンにフォーカスが戻る。
+    await waitFor(() => expect(add).toHaveFocus())
   })
 
   it('予定タブで保存するとシートの履歴だけを戻し、保存した日を読み直す', async () => {

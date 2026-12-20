@@ -1,5 +1,6 @@
 import { House } from 'lucide-react'
-import { type ReactNode, useEffect, useState } from 'react'
+import { createContext, type ReactNode, useContext, useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 import { TABS, type Tab } from './tabs'
 
@@ -9,6 +10,14 @@ type Props = {
   children: ReactNode
   /** タブの中の画面の見出し（明日の準備など）。無ければタブの名前（ホームは今日の日付） */
   title?: string
+}
+
+// 切り替えの状態は各画面に置いたまま、ボタンだけ見出しの横に表示する。
+const TitleSlot = createContext<HTMLDivElement | null>(null)
+
+export function TitleActions({ children }: { children: ReactNode }) {
+  const slot = useContext(TitleSlot)
+  return slot ? createPortal(children, slot) : children
 }
 
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']
@@ -38,14 +47,21 @@ function useNow() {
  * - 下：5つのタブ。選択中は、背景の色・文字の太さ・上の短い線で示す（docs/design/README.md）
  */
 export function Layout({ tab, onNavigate, children, title }: Props) {
-  const { date, time } = jstLabels(useNow())
+  const { date } = jstLabels(useNow())
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null)
+  const schedule = tab.id === 'schedule'
   const home = tab.id === 'home' && !title
+  const heading = (
+    <h1 className="text-[1.6875rem] text-(--tab-strong) leading-snug tracking-[0.025em]">
+      {title ?? tab.label}
+    </h1>
+  )
   return (
     <div data-tab={tab.id} className="flex min-h-dvh flex-col">
       {/* ホームは、ロゴ・日付を上部の空の中に置く（U2-1。HomeHero） */}
       {!home && (
         <header className="bg-linear-to-b from-(--tab-header) to-transparent px-5 pt-[calc(1.25rem+env(safe-area-inset-top))] pb-3">
-          <div className="mx-auto flex max-w-md flex-col gap-4">
+          <div className={`mx-auto flex max-w-md flex-col ${schedule ? 'gap-2' : 'gap-4'}`}>
             <div className="flex items-center justify-between gap-3">
               <span className="flex items-center gap-2 whitespace-nowrap font-heading font-bold text-[min(1.3rem,6.5vw)] text-home-strong tracking-[0.07em]">
                 <span
@@ -57,19 +73,17 @@ export function Layout({ tab, onNavigate, children, title }: Props) {
                 おうち
               </span>
               <span className="text-muted-foreground text-[min(0.8125rem,4.4vw)] tracking-wide">
-                {home ? time : date}
+                {date}
               </span>
             </div>
-            <h1 className="text-[1.6875rem] text-(--tab-strong) leading-snug tracking-[0.025em]">
-              {home ? (
-                <>
-                  <span className="sr-only">ホーム　</span>
-                  {date}
-                </>
-              ) : (
-                (title ?? tab.label)
-              )}
-            </h1>
+            {schedule ? (
+              <div className="flex items-center justify-between gap-2">
+                {heading}
+                <div ref={setSlot} className="min-w-0 max-w-56 flex-1 empty:hidden" />
+              </div>
+            ) : (
+              heading
+            )}
           </div>
         </header>
       )}
@@ -78,7 +92,7 @@ export function Layout({ tab, onNavigate, children, title }: Props) {
         key={tab.id}
         className="tab-content mx-auto flex w-full max-w-md flex-1 flex-col gap-5 overflow-x-clip px-5 pt-1 pb-[calc(6.5rem+env(safe-area-inset-bottom))]"
       >
-        {children}
+        <TitleSlot value={slot}>{children}</TitleSlot>
       </main>
 
       <nav
