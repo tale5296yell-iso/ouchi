@@ -131,6 +131,7 @@
 }
 
 .hero-car {
+  row-gap: 0.625rem;
   margin-top: clamp(0.6rem, 7cqw, 2rem);
   max-width: min(100%, max(45%, 9.3rem));
 }
