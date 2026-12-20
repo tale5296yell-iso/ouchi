@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 
 import { takeHomeScroll, usePath } from '@/app/usePath'
-import { dateInput, startOfDay, ymdOf } from '@/schedule/date'
+import { carTimeLabel, dateInput, startOfDay, ymdOf } from '@/schedule/date'
 import type { CarView, EventView } from '@/schedule/types'
 import { route } from '@/test/route'
 import { HomeSheets, relationText, type SheetTarget } from './HomeSheets'
@@ -362,6 +362,67 @@ describe('主役を押す（HomeHero）', () => {
         Response.json({ error: { code: 'kondate_closed', message: 'x' } }, { status: 403 }),
     })
 
+  it('予約中は下の帯に次の予約者を表示し、今と次で別々の予約を開く', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue((S + 12 * 3600) * 1000)
+    const user = userEvent.setup()
+    const midnight = S + 24 * 3600
+    const current = {
+      id: 'current',
+      mine: true,
+      label: '車の予約あり',
+      reservedBy: 'm1',
+      startAt: S,
+      endAt: midnight,
+    }
+    const next = {
+      ...current,
+      id: 'next',
+      mine: false,
+      reservedBy: 'm2',
+      startAt: midnight + 9.5 * 3600,
+      endAt: midnight + 11.5 * 3600,
+    }
+    serve([next, current])
+    const open = vi.fn()
+    render(<HomeHero onOpenSheet={open} />)
+    const strip = await screen.findByRole('button', { name: /次の車の予約.*予約者.*はな/ })
+    const active = screen.getByRole('button', { name: /車の予約中.*予約者.*自分/ })
+    expect(active).toHaveTextContent(/明日\s*0:00\s*まで/)
+    expect(active.querySelector('svg text')).toHaveTextContent('い')
+    expect(active).not.toHaveTextContent('はな')
+    expect(strip).toHaveClass('hero-reservation-strip')
+    expect(strip).toHaveTextContent(/明日\s*9:30\s*–\s*11:30/)
+    expect(strip.querySelector('svg text')).toHaveTextContent('は')
+    expect(strip).not.toHaveTextContent('自分')
+    await user.click(active)
+    await user.click(strip)
+    expect(open).toHaveBeenNthCalledWith(1, expect.objectContaining({ kind: 'car', car: current }))
+    expect(open).toHaveBeenNthCalledWith(2, expect.objectContaining({ kind: 'car', car: next }))
+  })
+
+  it('車があるときは左上のカードから次の予約を開き、予約者が非公開なら名前やアイコンを出さない', async () => {
+    const user = userEvent.setup()
+    const next = {
+      id: 'next',
+      mine: false,
+      label: '車の予約あり',
+      reservedBy: null,
+      startAt: now + 7200,
+      endAt: now + 10800,
+    }
+    serve([next])
+    const open = vi.fn()
+    render(<HomeHero onOpenSheet={open} />)
+    const card = await screen.findByRole('button', { name: /次の車の予約/ })
+    expect(screen.getByRole('img', { name: '家と車の絵' })).toBeVisible()
+    expect(card).toHaveClass('hero-reservation-compact')
+    expect(card).toHaveTextContent('家族')
+    expect(card).not.toHaveTextContent(/自分|いそ|はな|こたろう/)
+    expect(card.querySelector('svg[viewBox="0 0 64 64"]')).toBeNull()
+    await user.click(card)
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ kind: 'car', car: next }))
+  })
+
   it('次の予約まで60分以内なら「詳しく」でその予約のシートを開く', async () => {
     const user = userEvent.setup()
     const r = {
@@ -375,13 +436,17 @@ describe('主役を押す（HomeHero）', () => {
     serve([r])
     const open = vi.fn()
     render(<HomeHero onOpenSheet={open} onNavigate={vi.fn()} />)
-    await user.click(await screen.findByRole('button', { name: /詳しく/ }))
+    const button = await screen.findByRole('button', { name: /詳しく/ })
+    expect(
+      within(screen.getByRole('region', { name: /^ホーム/ })).getAllByRole('button'),
+    ).toHaveLength(1)
+    await user.click(button)
     expect(open).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'car', car: expect.objectContaining({ id: 'c9' }) }),
     )
   })
 
-  it('補足カードの時刻と名前は、それぞれまとまりで折る', async () => {
+  it('60分以内の予約の時刻と名前はそれぞれ別の行で折る', async () => {
     serve([
       {
         id: 'c9',
@@ -393,9 +458,10 @@ describe('主役を押す（HomeHero）', () => {
       },
     ])
     render(<HomeHero onOpenSheet={vi.fn()} onNavigate={vi.fn()} />)
-    const name = await screen.findByText('はな')
-    expect(name.tagName).toBe('SPAN')
-    expect(name).toHaveClass('inline-block')
+    const name = await screen.findByText('予約者 はな')
+    expect(name).toHaveClass('wrap-anywhere')
+    const time = carTimeLabel(now + 20 * 60, now + 80 * 60)
+    expect(screen.getByText((value) => value.endsWith(time))).toHaveClass('block')
   })
 
   it('取得中・失敗の主役は押せない（› を付けない）', async () => {
