@@ -19,7 +19,8 @@ export default defineConfig(({ mode }) => ({
       injectRegister: false,
       disable: mode === 'test',
       devOptions: { enabled: false },
-      includeAssets: ['favicon.svg', 'apple-touch-icon-180x180.png'],
+      // 「朝の家」は公開用の完成アイコンのみ。旧版のキャッシュと区別するため別のパスに置く。
+      includeAssets: ['favicon.svg', 'icons/morning/apple-touch-icon-180x180.png'],
       // manifest は CSS 変数を使えないので、色を HEX で書く（src/index.css と同じ値）
       manifest: {
         id: '/',
@@ -33,10 +34,10 @@ export default defineConfig(({ mode }) => ({
         theme_color: '#fcfaf5',
         background_color: '#fcfaf5',
         icons: [
-          { src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' },
-          { src: 'pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+          { src: 'icons/morning/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+          { src: 'icons/morning/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
           {
-            src: 'maskable-icon-512x512.png',
+            src: 'icons/morning/maskable-icon-512x512.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'maskable',
