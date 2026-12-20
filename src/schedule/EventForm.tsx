@@ -73,6 +73,8 @@ type Draft = {
   carOn: boolean
   carBefore: number
   carAfter: number
+  /** 単発の終日に付いた車の時間。日付を変えない編集で、返却・延長を上書きしない */
+  adjustedCar?: { startAt: number; endAt: number; car: { startAt: number; endAt: number } }
   /** この回だけの形で、この回に車を使うか（繰り返しの車があるときだけ） */
   carThisTime: boolean
   repeat: RepeatKind
@@ -123,6 +125,14 @@ function draftOf(e: DetailedEvent | undefined, day: Ymd): Draft {
     visibility: e.visibility,
     memberIds: [...e.memberIds],
     carOn: Boolean(e.car || e.carRule),
+    adjustedCar:
+      e.allDay && e.car && !e.rrule && (e.car.startAt !== e.startAt || e.car.endAt !== e.endAt)
+        ? {
+            startAt: e.startAt,
+            endAt: e.endAt,
+            car: { startAt: e.car.startAt, endAt: e.car.endAt },
+          }
+        : undefined,
     carBefore: e.allDay
       ? CAR_MARGIN
       : e.car
@@ -166,7 +176,12 @@ function rangeOf(d: Draft): { startAt: number; endAt: number } | string {
 function carOf(d: Draft): { startAt: number; endAt: number } | null {
   const r = rangeOf(d)
   if (!d.carOn || typeof r === 'string') return null
-  if (d.allDay) return r
+  if (d.allDay) {
+    const saved = d.adjustedCar
+    return saved && d.repeat === 'none' && saved.startAt === r.startAt && saved.endAt === r.endAt
+      ? saved.car
+      : r
+  }
   return { startAt: r.startAt - d.carBefore, endAt: r.endAt + d.carAfter }
 }
 
@@ -668,7 +683,17 @@ export function EventForm({
       {status.kind === 'conflict' && (
         <div role="alert" className="flex flex-col gap-2 rounded-xl bg-kondate/10 p-3">
           <p className="font-bold">ほかの端末で先に変わりました。上書きしていません。</p>
-          {status.latest && (
+          {once && status.latest && (
+            // 競合時に返る予定は繰り返しの初回。この回の時刻や車の有無で編集し直すには一覧を読み直す。
+            <button
+              type="button"
+              className="min-h-11 self-start rounded-xl border border-input bg-card px-4 font-bold"
+              onClick={onCancel}
+            >
+              一覧に戻って読み直す
+            </button>
+          )}
+          {!once && status.latest && (
             <>
               <p className="text-sm">
                 今の内容：{status.latest.title}（{dateInput(status.latest.startAt)}{' '}
@@ -863,6 +888,11 @@ function CarSection({
 }) {
   const range = rangeOf(draft)
   const car = carOf(draft)
+  const adjusted =
+    car &&
+    draft.allDay &&
+    typeof range !== 'string' &&
+    (range.startAt !== car.startAt || range.endAt !== car.endAt)
   const days = car && draft.allDay ? (car.endAt - car.startAt) / DAY : 0
   return (
     <fieldset className="flex flex-col gap-2">
@@ -881,7 +911,21 @@ function CarSection({
         <>
           {draft.allDay ? (
             <div className="mb-2 rounded-xl bg-home/10 p-3 text-home-strong" aria-live="polite">
-              {days > 7 ? (
+              {adjusted ? (
+                <>
+                  <p className="font-bold">車の時間は調整済みです</p>
+                  <p className="mt-1 font-bold text-ink tabular-nums">
+                    {carTimeLabel(car.startAt, car.endAt)}
+                  </p>
+                  <button
+                    type="button"
+                    className="min-h-11 text-sm underline"
+                    onClick={() => setDraft((d) => ({ ...d, adjustedCar: undefined }))}
+                  >
+                    終日予約に戻す
+                  </button>
+                </>
+              ) : days > 7 ? (
                 <p className="font-bold">車の予約は一度に7日間までです</p>
               ) : (
                 <>
@@ -938,7 +982,12 @@ function CarSection({
           )}
           {draft.visibility !== 'full' && (
             <p role="note" className="rounded-xl bg-kondate/10 p-3 text-sm">
-              車の予約（{draft.allDay ? '終日' : `${hhmm(car.startAt)}〜${hhmm(car.endAt)}`}
+              車の予約（
+              {adjusted
+                ? carTimeLabel(car.startAt, car.endAt)
+                : draft.allDay
+                  ? '終日'
+                  : `${hhmm(car.startAt)}〜${hhmm(car.endAt)}`}
               ）と、あなたの名前は家族に見えます。
             </p>
           )}

@@ -10,28 +10,44 @@ self.addEventListener('push', (event) => {
     data = {}
   }
   const title = data.title || 'おうち'
+  const car = data.url?.startsWith('/#car-end=')
+  const actions = car
+    ? [
+        { action: 'return', title: '帰ってきた' },
+        { action: 'extend', title: '延長する' },
+      ].slice(0, self.Notification?.maxActions ?? 2)
+    : []
   event.waitUntil(
     self.registration.showNotification(title, {
       body: data.body || 'お知らせがあります',
-      icon: '/pwa-192x192.png',
+      icon: '/icons/morning/pwa-192x192.png',
       badge: '/pwa-192x192.png',
       data: { url: data.url || '/' },
+      ...(actions.length ? { actions } : {}),
     }),
   )
 })
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
-  const url = new URL(event.notification.data?.url || '/', self.location.origin).href
+  const url = new URL(event.notification.data?.url || '/', self.location.origin)
+  // 予約は更新せず、ログイン後に内容を確かめる画面へ。ボタンのない端末では予約の詳細を開く。
+  if (
+    url.hash.startsWith('#car-end=') &&
+    (event.action === 'return' || event.action === 'extend')
+  ) {
+    url.hash += `&action=${event.action}`
+  }
+  const destination = url.origin === self.location.origin ? url.href : self.location.origin
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (list) => {
       for (const c of list) {
-        if ('focus' in c) {
-          c.navigate?.(url)
-          return c.focus()
+        if ('focus' in c && 'navigate' in c) {
+          const opened = await c.navigate(destination).catch(() => null)
+          if (opened) return opened.focus()
         }
       }
-      return self.clients.openWindow(url)
+      return self.clients.openWindow(destination)
     }),
   )
 })

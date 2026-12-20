@@ -26,8 +26,14 @@ export function SignedOutScreen({ onSignedIn }: { onSignedIn: () => void }) {
   }, [invite])
 
   const done = () => {
-    // 招待のリンクの合言葉を URL から消してから、アプリへ
-    window.history.replaceState(null, '', '/')
+    // 招待の合言葉は残さない。通常のログインで、ホームに届いた車の通知だけは本人確認に引き継ぐ。
+    const { pathname, hash } = window.location
+    const carNotice =
+      !invite &&
+      !setupNeeded &&
+      pathname === '/' &&
+      /^#car-end=[\w-]+&until=\d+(?:&action=(?:return|extend))?$/.test(hash)
+    window.history.replaceState(null, '', carNotice ? `/${hash}` : '/')
     onSignedIn()
   }
 

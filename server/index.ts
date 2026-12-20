@@ -16,6 +16,7 @@ import { home } from './home/routes'
 import { kondate } from './kondate/routes'
 import { nowSec } from './lib/crypto'
 import { me } from './me'
+import { planCarReminders } from './notify/car'
 import { planEventReminders } from './notify/events'
 import { notify } from './notify/routes'
 import { planPrep } from './prep/notify'
@@ -65,10 +66,11 @@ app.onError((err, c) => {
   return c.json({ error: { code: 'server_error', message: 'サーバーでエラーが起きました' } }, 500)
 })
 
-/** 毎分：予定・ゴミ出し・明日の準備の通知を送信箱に入れてから、送る時刻を過ぎた物を送る */
+/** 毎分：予定・車の予約・ゴミ出し・明日の準備の通知を送信箱に入れてから、送る時刻を過ぎた物を送る */
 async function everyMinute(env: AppEnv['Bindings'], now: number) {
   for (const [name, plan] of [
     ['予定', planEventReminders],
+    ['車の予約', planCarReminders],
     ['ゴミ出し', planGarbage],
     ['明日の準備', planPrep],
   ] as const) {

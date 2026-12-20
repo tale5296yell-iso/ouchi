@@ -1040,6 +1040,8 @@ events.put('/:id/occurrences/:key', async (c) => {
       const e0 = (row[2] as number | null) ?? key + duration
       const b = { key, startAt: s0 - carRule.beforeMin * 60, endAt: e0 + carRule.afterMin * 60 }
       const on = body.car === true
+      // 件名などだけを変えた回は、確定済みの返却・延長時刻を規則の値で上書きしない。
+      const moved = s0 !== (prev?.startAt ?? key) || e0 !== (prev?.endAt ?? key + duration)
       // この回の予約は時刻の組を直接受け取らず、予定の長さを使う。車なしの回は長いままでよい。
       if (isAllDayCar(rec, carRule) && e0 - s0 > MAX_CAR_LENGTH) {
         if (on) return tooLongCar(c)
@@ -1070,9 +1072,20 @@ events.put('/:id/occurrences/:key', async (c) => {
                            AND o.start_at < ? AND ? < o.end_at)
                         THEN 'conflict' ELSE 'active' END
                 WHERE event_id = ? AND occurrence_key = ? AND (status != 'cancelled' OR ?)
-                  AND ${guard}`,
+                  AND (status != 'active' OR ?) AND ${guard}`,
             )
-            .bind(b.startAt, b.endAt, now, b.endAt, b.startAt, id, key, on ? 1 : 0, ...g),
+            .bind(
+              b.startAt,
+              b.endAt,
+              now,
+              b.endAt,
+              b.startAt,
+              id,
+              key,
+              on ? 1 : 0,
+              moved ? 1 : 0,
+              ...g,
+            ),
         )
         const ins = on
           ? insertBookings(db, {
@@ -1249,6 +1262,17 @@ events.post('/:id/split', async (c) => {
   if (isAllDayCar(nf, newMargins) && nf.endAt - nf.startAt > MAX_CAR_LENGTH) return tooLongCar(c)
 
   const me = c.get('me')
+  // 日時・規則の変わらない分割では、既に始まった予約を新しい予定に引き継ぐ。
+  // 作り直すと、終日の早期返却が消えたり、時間指定の進行中の予約が抜けたりする。
+  const keepStarted =
+    oldCar &&
+    newMargins &&
+    oldCar.beforeMin === newMargins.beforeMin &&
+    oldCar.afterMin === newMargins.afterMin &&
+    f.rrule === rec.rrule &&
+    f.allDay === rec.allDay &&
+    f.startAt === key &&
+    f.endAt === key + (rec.endAt - rec.startAt)
   const newId = crypto.randomUUID()
   const now = nowSec()
   const guard = 'EXISTS (SELECT 1 FROM events WHERE id = ? AND version = ? AND deleted_at IS NULL)'
@@ -1288,6 +1312,14 @@ events.post('/:id/split', async (c) => {
       )
       .bind(newId, id, newId),
     // 旧の繰り返しの、分割点以降の車の行と「この回だけ車なし」は、新しい繰り返しへ移す
+    ...(keepStarted
+      ? [
+          db
+            .prepare(`UPDATE car_reservations SET event_id = ?, version = version + 1, updated_at = ?
+        WHERE event_id = ? AND occurrence_key >= ? AND start_at < ? AND ${guard}`)
+            .bind(newId, now, id, key, now, ...g),
+        ]
+      : []),
     db
       .prepare(
         `DELETE FROM car_reservations WHERE event_id = ? AND occurrence_key >= ? AND ${guard}`,

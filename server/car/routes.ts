@@ -1,15 +1,16 @@
+import { timingSafeEqual } from 'node:crypto'
 import { type Context, Hono } from 'hono'
 
 import { requireMember, requireUser } from '../auth/require'
 import type { AppEnv } from '../env'
-import { nowSec } from '../lib/crypto'
-import { MAX_RANGE } from '../lib/time'
+import { hashToken, nowSec } from '../lib/crypto'
+import { DAY, MAX_RANGE } from '../lib/time'
 import { blockedByRules } from './rules'
 import { projectCarFor } from './share'
 import { carConflict, carTimes, findCar, listCars, NO_OVERLAP } from './sql'
 
 /*
- * 車の予約の API（PR 2-4）。予定に紐づく予約の作成・変更は、予定の API（server/events/routes.ts）が
+ * 車の予約の API（PR 2-4）。予定に紐づく予約の作成・変更（返却・延長を除く）は、予定の API（server/events/routes.ts）が
  * 予定と同じ batch で行う。ここで作れるのは、予定に紐づかない予約だけ。
  * - 家族の大人だけが予約できる。変更・取消は予約した本人だけ
  * - 重なりの判定と書き込みは1つの文（architecture.md の 3.4）。重なれば 409 と、重なった予約（一覧と同じ形）
@@ -182,6 +183,99 @@ const versionConflict = (c: C) =>
     { error: { code: 'conflict', message: 'ほかの端末で変わりました。読み直してください' } },
     409,
   )
+
+/** 直前の変更だけを戻せるよう、本人・変更後の版・元の終了時刻をまとめて署名する。 */
+function undoProof(
+  c: C,
+  row: { id: string; version: number; updatedAt: number },
+  originalEnd: number,
+) {
+  return hashToken(
+    c.env.SESSION_PEPPER,
+    JSON.stringify(['car-undo', c.get('user').id, row.id, row.version, row.updatedAt, originalEnd]),
+  )
+}
+
+/** 予約中の車を返却・延長する。予定や繰り返しの規則はそのまま、この回の終了だけ変える。 */
+car.post('/:id/adjust', async (c) => {
+  const me = c.get('me')
+  if (me.role === 'child') return forbidden(c, '車の予約は大人だけができます')
+  const id = c.req.param('id')
+  const userId = c.get('user').id
+  const row = await findCar(c, id)
+  if (!row) return notFound(c)
+  if (row.userId !== userId) return forbidden(c, '予約した本人だけが変えられます')
+  const body = await c.req.json().catch(() => null)
+  if (!Number.isInteger(body?.version)) return bad(c, '版を付けてください')
+  if (body.version !== row.version) return versionConflict(c)
+  const times = carTimes({ startAt: row.startAt, endAt: body.endAt })
+  if (!times || times.endAt === row.endAt) return bad(c, '車を使う時間を確かめてください')
+  const { startAt, endAt } = times
+  const now = nowSec()
+  const today = now - ((now + 9 * 3600) % DAY)
+  if (body.action === 'return') {
+    // 終了済みの予約も、当日中だけ実際の返却時刻に直せる。
+    if (row.endAt < today || endAt < today || endAt > now) {
+      return bad(c, '今日の今までの時刻を選んでください')
+    }
+  } else if (body.action === 'extend') {
+    if (startAt > now || row.endAt <= now || endAt < row.endAt) {
+      return bad(c, '予約中の車だけ延長できます')
+    }
+  } else if (body.action === 'undo') {
+    const bytes = new TextEncoder()
+    const proof = bytes.encode(await undoProof(c, row, endAt))
+    const token = bytes.encode(typeof body.undoToken === 'string' ? body.undoToken : '')
+    if (
+      now - row.updatedAt >= 60 ||
+      token.length !== proof.length ||
+      !timingSafeEqual(token, proof)
+    ) {
+      return bad(c, 'この変更はもう元に戻せません')
+    }
+  } else {
+    return bad(c, '操作を選んでください')
+  }
+  const db = c.env.DB
+  if (endAt > row.endAt && (await blockedByRules(db, me.familyId, row.endAt, endAt))) {
+    return ruleConflict(c)
+  }
+
+  // 古い編集画面から車が元に戻らないよう、紐づく予定は版だけ進める。
+  // 同じ取引で車の行を変える前に同一条件を使う。競合時はどちらも更新しない。
+  const guard = `id = ? AND family_id = ? AND user_id = ? AND version = ? AND status = 'active'
+    AND ${NO_OVERLAP}`
+  const args = [id, me.familyId, userId, row.version, me.familyId, id, endAt, startAt]
+  const statements: D1PreparedStatement[] = []
+  if (row.eventId) {
+    statements.push(
+      db
+        .prepare(
+          `UPDATE events SET version = version + 1
+          WHERE id = ? AND owner_user_id = ? AND deleted_at IS NULL
+            AND EXISTS (SELECT 1 FROM car_reservations WHERE ${guard})`,
+        )
+        .bind(row.eventId, userId, ...args),
+    )
+  }
+  statements.push(
+    db
+      .prepare(
+        `UPDATE car_reservations SET end_at = ?, version = version + 1, updated_at = ?
+        WHERE ${guard}`,
+      )
+      .bind(endAt, now, ...args),
+  )
+  const after = { ...row, endAt, version: row.version + 1, updatedAt: now }
+  const undoToken = body.action === 'undo' ? undefined : await undoProof(c, after, row.endAt)
+  const results = await db.batch(statements)
+  if (!results.at(-1)?.meta.changes) {
+    const current = await findCar(c, id)
+    if (!current) return notFound(c)
+    return current.version === row.version ? carConflict(c, startAt, endAt, id) : versionConflict(c)
+  }
+  return c.json({ reservation: projectCarFor(userId, after), undoToken })
+})
 
 car.patch('/:id', async (c) => {
   const id = c.req.param('id')

@@ -6,6 +6,7 @@ import { logout, type Me } from '@/auth/useMe'
 import { FamilySection } from '@/family/FamilySection'
 import { GarbageSection } from '@/garbage/GarbageSection'
 import { HomeGarbage } from '@/garbage/HomeGarbage'
+import { CarReceipt, type Receipt } from '@/home/CarAdjustment'
 import { HomeHero } from '@/home/HomeHero'
 import { HomeSheets, type SheetTarget } from '@/home/HomeSheets'
 import { HomeToday } from '@/home/HomeToday'
@@ -13,6 +14,7 @@ import { useHomeFeed } from '@/home/useHomeFeed'
 import { ItemsPage } from '@/items/ItemsPage'
 import { BackToLife, LifeMenu } from '@/life/LifeMenu'
 import { NotifySettings } from '@/notify/NotifySettings'
+import { useCarNotification } from '@/notify/useCarNotification'
 import { HomePrep } from '@/prep/HomePrep'
 import { tomorrowOf } from '@/prep/PrepPage'
 import { InstallHintCard, InstallSection } from '@/pwa/InstallSection'
@@ -52,6 +54,22 @@ export function HomePage({
     )
     setSheet({ ...t, pair: pair ?? null })
   }
+  const [receipt, setReceipt] = useState<Receipt | null>(null)
+  const clear = useCallback(() => setReceipt(null), [])
+  useCarNotification(schedule, (car, action) =>
+    openSheet({
+      kind: 'car',
+      car,
+      cars: schedule.cars,
+      action,
+      members: me.member ? [me.member] : [],
+      now: feed.now,
+    }),
+  )
+  const reload = () => {
+    setSheet(null)
+    schedule.retry()
+  }
   // 取得の切り替わりで旧応答の詳細を直ちに隠す。同じ番号の別の予定へ付け替えない。
   const discard =
     schedule.status !== 'ok' ||
@@ -90,6 +108,14 @@ export function HomePage({
       <HomeHero key={me.member.id} onNavigate={navigate} feed={feed} onOpenSheet={openSheet}>
         {onNavigate && <CarConflictNotice onOpen={() => onNavigate('/schedule')} />}
       </HomeHero>
+      {receipt && receipt.reservation.reservedBy === me.member.id && (
+        <CarReceipt
+          key={receipt.reservation.id + receipt.reservation.version}
+          receipt={receipt}
+          clear={clear}
+          reload={schedule.retry}
+        />
+      )}
       <HomeToday onNavigate={navigate} feed={feed} onOpenSheet={openSheet} onSettled={onSettled} />
       <div className="home-chores">
         <HomeGarbage
@@ -107,6 +133,18 @@ export function HomePage({
       </div>
       <InstallHintCard />
       <HomeSheets
+        adjustment={
+          me.member.role === 'child'
+            ? undefined
+            : {
+                now: feed.now,
+                reload,
+                saved: (value) => {
+                  setReceipt(value)
+                  reload()
+                },
+              }
+        }
         discard={discard}
         target={discard ? null : sheet}
         onClose={() => setSheet(null)}

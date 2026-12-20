@@ -134,6 +134,7 @@ export async function sendPush(
   message: unknown,
   key: VapidKey,
   now: number,
+  ttl = 24 * 60 * 60,
 ): Promise<number> {
   const body = await encryptPayload(enc.encode(JSON.stringify(message)), target.p256dh, target.auth)
   const res = await fetch(target.endpoint, {
@@ -142,7 +143,7 @@ export async function sendPush(
       Authorization: `vapid t=${await vapidJwt(target.endpoint, key, now)}, k=${key.publicKey}`,
       'Content-Encoding': 'aes128gcm',
       'Content-Type': 'application/octet-stream',
-      TTL: String(24 * 60 * 60),
+      TTL: String(ttl),
       Urgency: 'normal',
     },
     body,

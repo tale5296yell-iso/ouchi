@@ -225,3 +225,60 @@ describe('共有範囲と車', () => {
     expect(await month(env, admin, 2027, 2)).toEqual([])
   })
 })
+
+describe('車の時刻を調整した回', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it.each(['return', 'extend'])(
+    '車を %s した後、予定の件名だけを変えても調整が消えない',
+    async (action) => {
+      const key = jst(2027, 2, 13)
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime((key + 23 * H) * 1000)
+      const { env, admin, db } = await family()
+      const startAt = jst(2027, 1, 9)
+      const ev = await swim(env, admin, {
+        startAt,
+        endAt: startAt + DAY,
+        allDay: true,
+        car: { startAt, endAt: startAt + DAY },
+      })
+      const car = () =>
+        db
+          .prepare(
+            "SELECT id,event_id AS eventId,end_at AS endAt FROM car_reservations WHERE occurrence_key = ? AND status='active'",
+          )
+          .get(key) as { id: string; endAt: number }
+      const id = car().id
+      const endAt = key + (action === 'return' ? 22 : 25) * H
+      expect(
+        (await api(env, admin, `/car/${id}/adjust`, 'POST', { version: 1, action, endAt })).status,
+      ).toBe(200)
+      const path = `/events/${ev.id}`
+      expect(
+        (
+          await api(env, admin, `${path}/occurrences/${key}`, 'PUT', {
+            version: 2,
+            title: '変更',
+            car: true,
+            startAt: key,
+            endAt: key + DAY,
+          })
+        ).status,
+      ).toBe(200)
+      expect(car()).toEqual({ id, eventId: ev.id, endAt })
+      const split = await api(env, admin, `${path}/split`, 'POST', {
+        version: 3,
+        key,
+        title: '新しい件名',
+        car: { startAt: key, endAt: key + DAY },
+      })
+      expect(split.status).toBe(201)
+      const { event } = (await split.json()) as { event: View }
+      expect(car()).toEqual({ id, eventId: event.id, endAt })
+      expect(event).toMatchObject({ startAt: key, endAt: key + DAY, allDay: true })
+    },
+  )
+})

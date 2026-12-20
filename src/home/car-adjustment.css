@@ -1,0 +1,96 @@
+.car-adjust {
+  overflow-wrap: anywhere;
+  --car-gold: var(--color-kondate-strong);
+}
+.car-adjust .car-primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 3.375rem;
+  flex: 1;
+  padding: 0.35rem;
+  font-weight: 700;
+  border-radius: 1rem;
+  background: linear-gradient(120deg, var(--sheet-strong), var(--sheet-deep));
+  color: var(--color-on-strong);
+}
+.car-primary svg {
+  flex-shrink: 0;
+  width: 1.25rem;
+  height: 1.25rem;
+}
+.car-adjust .car-delay,
+.car-adjust .car-plus button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--car-gold) 14%, var(--card));
+  color: var(--car-gold);
+  border: 1px solid color-mix(in srgb, var(--car-gold) 58%, transparent);
+}
+.car-adjust .car-gold {
+  background: linear-gradient(112deg, #ffdfaf, #ffc587);
+  color: #412b12;
+}
+.car-clock,
+.car-shift {
+  display: block;
+  text-align: center;
+  background: color-mix(in srgb, var(--sheet-soft) 52%, var(--card));
+  border-radius: 1.1rem;
+  border: 1px solid var(--input);
+  padding: 0.9rem 0.5rem;
+  font-size: 0.8125rem;
+  color: var(--muted-foreground);
+}
+.car-clock:focus-within span:first-of-type {
+  outline: 2px solid var(--sheet-strong);
+  outline-offset: 2px;
+}
+.car-shift {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  gap: 0.35rem;
+}
+.car-shift strong {
+  display: block;
+  font-size: clamp(1rem, 5vw, 1.3rem);
+  color: var(--color-ink);
+}
+.car-shift div:last-child strong {
+  color: var(--car-gold);
+}
+.car-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.875rem;
+}
+.car-choices button {
+  min-height: 2.875rem;
+  border: 1px solid var(--input);
+  border-radius: 0.875rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  background-color: var(--card);
+}
+.car-choices:not(.car-plus) button[aria-pressed="true"] {
+  border-color: var(--sheet-strong);
+  background: var(--sheet-soft);
+  color: var(--sheet-strong);
+}
+.car-warning {
+  border-radius: 1rem;
+  background: #ffe9e1;
+  color: #8d3319;
+  padding: 0.875rem;
+  margin-top: 1rem;
+  font-size: 0.875rem;
+}
+[data-theme="dark"] .car-warning {
+  background: #422c29;
+  color: #ffc1ad;
+}
+.car-adjust button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

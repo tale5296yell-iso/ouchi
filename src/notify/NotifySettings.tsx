@@ -11,6 +11,10 @@ type Setting = { kind: string; enabled: boolean; time: string | null }
 
 const LABELS: Record<string, { label: string; note: string }> = {
   event: { label: '予定の通知', note: '予定ごとに決めた時間に届きます（予定を開いて決めます）' },
+  car_end: {
+    label: '車の予約終了の15分前',
+    note: '自分が予約した車の返却や延長を確認できます（15分以上の予約）',
+  },
   prep_evening: {
     label: '明日の準備（毎晩）',
     note: '明日の準備を確かめる知らせ。明日がゴミの日なら、そのことも入ります',
@@ -22,7 +26,7 @@ const LABELS: Record<string, { label: string; note: string }> = {
   garbage_morning: { label: 'ゴミ出し（当日の朝）', note: 'その日がゴミの日のときだけ届きます' },
 }
 
-export function NotifySettings() {
+export function useNotifySettings() {
   const unsupported = supportText()
   const [settings, setSettings] = useState<Setting[] | null>(null)
   const [devices, setDevices] = useState(0)
@@ -56,6 +60,20 @@ export function NotifySettings() {
     }
   }
 
+  const register = () => run(() => registerThisDevice())
+  const save = (kind: string, enabled: boolean, time: string | null = null) =>
+    run(async () => {
+      await api(`/notify/settings/${kind}`, {
+        method: 'PUT',
+        body: { enabled, time: time ?? undefined },
+      })
+      return undefined
+    })
+  return { unsupported, settings, devices, busy, message, register, save }
+}
+
+export function NotifySettings() {
+  const { unsupported, settings, devices, busy, message, register, save } = useNotifySettings()
   return (
     <section className="flex flex-col gap-3">
       <h2 className="text-lg">通知</h2>
@@ -71,7 +89,7 @@ export function NotifySettings() {
           <button
             type="button"
             disabled={busy}
-            onClick={() => run(() => registerThisDevice())}
+            onClick={register}
             className="min-h-11 self-start rounded-xl border border-input px-4 font-bold disabled:opacity-50"
           >
             この端末で通知を受け取る
@@ -81,14 +99,6 @@ export function NotifySettings() {
       {settings?.map((s) => {
         const l = LABELS[s.kind]
         if (!l) return null
-        const save = (enabled: boolean, time: string | null) =>
-          run(async () => {
-            await api(`/notify/settings/${s.kind}`, {
-              method: 'PUT',
-              body: { enabled, time: time ?? undefined },
-            })
-            return undefined
-          })
         return (
           <div key={s.kind} className="flex flex-wrap items-start gap-2">
             <label className="flex min-h-11 flex-1 items-start gap-2">
@@ -97,7 +107,7 @@ export function NotifySettings() {
                 className="mt-1 size-5"
                 checked={s.enabled}
                 disabled={busy}
-                onChange={(e) => save(e.target.checked, s.time)}
+                onChange={(e) => save(s.kind, e.target.checked, s.time)}
               />
               <span>
                 <span className="font-bold">{l.label}</span>
@@ -111,7 +121,7 @@ export function NotifySettings() {
                 className="min-h-11 rounded-xl border border-input bg-card px-2"
                 value={s.time}
                 disabled={busy || !s.enabled}
-                onChange={(e) => e.target.value && save(s.enabled, e.target.value)}
+                onChange={(e) => e.target.value && save(s.kind, s.enabled, e.target.value)}
               />
             )}
           </div>

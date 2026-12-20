@@ -256,7 +256,7 @@ export function pickHero(input: HeroInput): Hero {
   }
   return {
     kind: '6',
-    lines: list.some((r) => jstDay(r.startAt) === jstDay(now))
+    lines: list.some((r) => jstDay(r.startAt) <= jstDay(now) && jstDay(r.endAt - 1) >= jstDay(now))
       ? ['このあと', '車の予約は', 'ありません']
       : ['今日は', '車の予約は', 'ありません'],
     away,
@@ -271,7 +271,7 @@ export function tomorrowEvent(events: HeroEvent[], now: number): Hero['support']
   if (!first) return undefined
   return {
     label: '明日',
-    value: (first.allDay ? '終日' : hhmm(first.startAt)) + '　' + (first.title ?? '予定あり'),
+    value: `${first.allDay ? '終日' : hhmm(first.startAt)}　${first.title ?? '予定あり'}`,
     target: { kind: 'event', id: first.id, startAt: first.startAt },
   }
 }

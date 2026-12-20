@@ -24,6 +24,7 @@ import {
   type Member,
 } from '@/schedule/types'
 import { Sheet } from '@/ui/Sheet'
+import { CarAdjustment, type Receipt } from './CarAdjustment'
 import { MemberAvatar } from './MemberAvatar'
 import { isHomeRecurring } from './useHomeSchedule'
 
@@ -42,7 +43,13 @@ export type SheetTarget = {
   now: number
 } & (
   | { kind: 'event'; event: EventView }
-  | { kind: 'car'; car: CarView; cars: CarView[]; events?: EventView[] }
+  | {
+      kind: 'car'
+      car: CarView
+      cars: CarView[]
+      events?: EventView[]
+      action?: 'return' | 'extend'
+    }
 )
 
 const ymdText = (t: number) => dateInput(t)
@@ -514,10 +521,12 @@ function CarSheetBody({
 /** ホームのシート。閉じる動きの間も中身を残す */
 export function HomeSheets({
   target,
+  adjustment,
   discard,
   onClose,
   onNavigate,
 }: {
+  adjustment?: { now: number; saved: (receipt: Receipt) => void; reload: () => void }
   target: SheetTarget | null
   discard?: boolean
   onClose: () => void
@@ -532,6 +541,20 @@ export function HomeSheets({
   if (target) last.current = target
   const shownTarget = target ?? last.current
   const pair = shownTarget?.pair
+  let carBody: ReactNode = null
+  if (shownTarget?.kind === 'car') {
+    const { car, cars, members, now, action } = shownTarget
+    const linked = pair?.car === car && isDetailed(pair.event) ? pair.event : undefined
+    const detail = <CarSheetBody {...{ car, cars, linked, members, now, onNavigate }} />
+    carBody =
+      adjustment && car.mine && car.startAt <= now && car.endAt >= startOfDay(ymdOf(now)) ? (
+        <CarAdjustment key={car.id} {...adjustment} {...{ car, linked, members, action }}>
+          {detail}
+        </CarAdjustment>
+      ) : (
+        detail
+      )
+  }
   return (
     <Sheet
       open={Boolean(target)}
@@ -548,16 +571,7 @@ export function HomeSheets({
           onNavigate={onNavigate}
         />
       )}
-      {shownTarget?.kind === 'car' && (
-        <CarSheetBody
-          car={shownTarget.car}
-          cars={shownTarget.cars}
-          linked={pair?.car === shownTarget.car && isDetailed(pair.event) ? pair.event : undefined}
-          members={shownTarget.members}
-          now={shownTarget.now}
-          onNavigate={onNavigate}
-        />
-      )}
+      {carBody}
     </Sheet>
   )
 }
