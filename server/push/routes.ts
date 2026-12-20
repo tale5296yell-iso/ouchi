@@ -5,6 +5,7 @@ import type { AppEnv, Bindings } from '../env'
 import { garbageJobStillDue } from '../garbage/notify'
 import { nowSec, randomToken } from '../lib/crypto'
 import { text } from '../lib/validate'
+import { CAR_NOTICE_SEC, carJobStillDue, carMessage } from '../notify/car'
 import { eventJobStillDue } from '../notify/events'
 import { prepJobStillDue, prepMessage } from '../prep/notify'
 import { parseVapidKey, sendPush } from './webpush'
@@ -146,6 +147,7 @@ async function stillDue(
 ): Promise<boolean> {
   if (job.kind === 'test') return true
   if (now - job.fire_at > STALE_SEC) return false
+  if (job.kind === 'car_end') return carJobStillDue(db, job, now)
   if (job.kind === 'event') return eventJobStillDue(db, job)
   if (job.kind === 'garbage_evening' || job.kind === 'garbage_morning')
     return garbageJobStillDue(db, job)
@@ -189,7 +191,9 @@ export async function dispatchDue(
       .run()
     if (!claim.meta.changes) continue
 
-    const base = MESSAGES[job.kind]
+    const base = job.kind === 'car_end' ? carMessage(job) : MESSAGES[job.kind]
+    // 通信が戻るまで配信先に保留されても、終了後まで通知を残さない。
+    const ttl = job.kind === 'car_end' ? job.fire_at + CAR_NOTICE_SEC - now : undefined
     const message =
       base && job.kind === 'prep_evening'
         ? { ...base, body: await prepMessage(env.DB, job.user_id, job.ref_id) }
@@ -202,7 +206,7 @@ export async function dispatchDue(
     let delivered = 0
     for (const d of message ? devices.results : []) {
       try {
-        const status = await sendPush(d, message, key, now)
+        const status = await sendPush(d, message, key, now, ttl)
         if (status === 404 || status === 410) {
           await env.DB.prepare('UPDATE devices SET disabled_at = ?, updated_at = ? WHERE id = ?')
             .bind(now, now, d.id)

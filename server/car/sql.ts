@@ -27,7 +27,7 @@ export const NO_OVERLAP = `NOT EXISTS (
 
 const SELECT = `
   SELECT r.id, r.user_id AS userId, m.id AS memberId, r.event_id AS eventId,
-         r.start_at AS startAt, r.end_at AS endAt, r.version
+         r.start_at AS startAt, r.end_at AS endAt, r.version, r.updated_at AS updatedAt
     FROM car_reservations r
     LEFT JOIN members m ON m.user_id = r.user_id AND m.family_id = r.family_id AND m.deleted_at IS NULL
    WHERE r.family_id = ? AND r.status = 'active'`
@@ -42,10 +42,10 @@ export async function listCars(c: C, from: number, to: number) {
   return rows.results.map((r) => projectCarFor(c.get('user').id, r))
 }
 
-export async function findCar(c: C, id: string): Promise<CarRecord | null> {
+export async function findCar(c: C, id: string) {
   return c.env.DB.prepare(`${SELECT} AND r.id = ?`)
     .bind(c.get('me').familyId, id)
-    .first<CarRecord>()
+    .first<CarRecord & { updatedAt: number }>()
 }
 
 /** 重なった予約の応答（409）。ふだんの一覧と同じ形 */

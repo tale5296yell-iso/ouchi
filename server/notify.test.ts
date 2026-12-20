@@ -1,5 +1,7 @@
+import { planCarReminders } from './notify/car'
 import { dueReminders, planEventReminders } from './notify/events'
 import { dispatchDue } from './push/routes'
+import * as webpush from './push/webpush'
 import { api, invite, join, setup, setupFamily, type TestEnv } from './test/login'
 
 /* 通知の設定と予定の通知（server/notify/。段階4の 4-1・4-6） */
@@ -263,5 +265,98 @@ describe('通知の設定', () => {
       404,
     )
     expect((await api(env, admin, '/notify/settings/event', 'PUT', {})).status).toBe(400)
+  })
+})
+
+describe('車の予約終了15分前の通知', () => {
+  const endAt = T + H
+  const at = endAt - 15 * MIN
+
+  afterEach(() => vi.restoreAllMocks())
+
+  it('非公開の予定でも予約本人だけに一度届き、予定の内容は送らない', async () => {
+    const { env, admin, db, adminId, sent } = await family()
+    const send = vi.spyOn(webpush, 'sendPush')
+    await create(env, admin, { visibility: 'private', car: { startAt: T, endAt } })
+    const { id } = db.prepare('SELECT id FROM car_reservations').get() as { id: string }
+    expect(await planCarReminders(env.DB, at - 120)).toBe(0)
+    expect(await planCarReminders(env.DB, at - 60)).toBe(1)
+    expect(await dispatchDue(env, at - 1)).toBe(0)
+    expect(await planCarReminders(env.DB, at)).toBe(0)
+    expect(await dispatchDue(env, at + 10)).toBe(1)
+    expect(await dispatchDue(env, at + 60)).toBe(0)
+    expect(sent).toEqual(['https://push.example.com/send/admin'])
+    expect(jobs(db)).toEqual([{ user_id: adminId, status: 'sent', fire_at: at }])
+    expect(send.mock.calls[0]?.[1]).toEqual({
+      title: 'おうち',
+      body: '車の予約がまもなく終了します',
+      url: `/#car-end=${id}&until=${endAt}`,
+    })
+    expect(send.mock.calls[0]?.[4]).toBe(15 * MIN - 10)
+  })
+
+  it('延長したときは変更後の終了時刻に合わせて通知する', async () => {
+    const { env, admin, sent } = await family()
+    const made = await api(env, admin, '/car', 'POST', { startAt: T, endAt })
+    const { reservation } = (await made.json()) as { reservation: { id: string; version: number } }
+    expect(await planCarReminders(env.DB, at - 60)).toBe(1)
+    expect(
+      (
+        await api(env, admin, `/car/${reservation.id}`, 'PATCH', {
+          startAt: T,
+          endAt: endAt + H,
+          version: reservation.version,
+        })
+      ).status,
+    ).toBe(200)
+    expect(await dispatchDue(env, at)).toBe(0)
+    expect(await planCarReminders(env.DB, at + H)).toBe(1)
+    expect(await dispatchDue(env, at + H)).toBe(1)
+    expect(sent).toEqual(['https://push.example.com/send/admin'])
+  })
+
+  it.each(['返却', '取消', '重複', '退会', 'オフ', '終了済み'])(
+    '%s のときは送らない',
+    async (change) => {
+      const { env, db, admin, adminId, sent } = await family()
+      await api(env, admin, '/car', 'POST', { startAt: T, endAt })
+      expect(await planCarReminders(env.DB, at - 60)).toBe(1)
+      if (change === '返却') db.prepare('UPDATE car_reservations SET end_at = ?').run(at)
+      if (change === '取消') db.exec("UPDATE car_reservations SET status = 'cancelled'")
+      if (change === '重複') db.exec("UPDATE car_reservations SET status = 'conflict'")
+      if (change === '退会')
+        db.prepare('UPDATE members SET deleted_at = 1 WHERE user_id = ?').run(adminId)
+      if (change === 'オフ') {
+        expect(
+          (await api(env, admin, '/notify/settings/car_end', 'PUT', { enabled: false })).status,
+        ).toBe(200)
+      }
+      expect(await dispatchDue(env, change === '終了済み' ? endAt : at)).toBe(0)
+      expect(sent).toEqual([])
+      expect(jobs(db).map((j) => j.status)).toEqual(['cancelled'])
+    },
+  )
+
+  it('返却を元に戻すと、未送信の通知だけが復元される', async () => {
+    const { env, db, admin, sent } = await family()
+    await api(env, admin, '/car', 'POST', { startAt: T, endAt })
+    expect(await planCarReminders(env.DB, at - 60)).toBe(1)
+    db.prepare('UPDATE car_reservations SET end_at = ?').run(at)
+    expect(await dispatchDue(env, at)).toBe(0)
+    db.prepare('UPDATE car_reservations SET end_at = ?').run(endAt)
+    expect(await planCarReminders(env.DB, at + MIN)).toBe(1)
+    expect(await dispatchDue(env, at + MIN)).toBe(1)
+    expect(await planCarReminders(env.DB, at + 2 * MIN)).toBe(0)
+    expect(sent).toEqual(['https://push.example.com/send/admin'])
+  })
+
+  it('15分未満は開始前に通知せず、15分ちょうどは開始時に通知する', async () => {
+    const { env, admin, spouse, sent } = await family()
+    await api(env, admin, '/car', 'POST', { startAt: T, endAt: T + 10 * MIN })
+    await api(env, spouse, '/car', 'POST', { startAt: at, endAt })
+    expect(await planCarReminders(env.DB, T - 5 * MIN)).toBe(0)
+    expect(await planCarReminders(env.DB, at - MIN)).toBe(1)
+    expect(await dispatchDue(env, at)).toBe(1)
+    expect(sent).toEqual(['https://push.example.com/send/spouse'])
   })
 })

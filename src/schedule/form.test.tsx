@@ -545,6 +545,36 @@ describe('車を使う', () => {
     },
   )
 
+  it.each([
+    { hour: 22, label: '0:00 – 22:00', reset: false },
+    { hour: 25, label: '12/19 0:00 – 12/20 1:00', reset: false },
+    { hour: 22, label: '0:00 – 22:00', reset: true },
+  ])(
+    '終日予定の車を $hour 時までに調整後、件名だけ編集する（終日に戻す $reset）',
+    async ({ hour, label, reset }) => {
+      const user = userEvent.setup()
+      const event = mine({
+        allDay: true,
+        startAt: S,
+        endAt: S + DAY,
+        car: { id: 'c1', version: 2, startAt: S, endAt: S + hour * 3600 },
+      })
+      const calls = serve({ 'PATCH /api/events/e1': () => Response.json({ event }) }, [event])
+      render(<SchedulePage userId="u1" today={TODAY} />)
+      await user.click(await screen.findByRole('button', { name: /スイミング/ }))
+      expect(screen.getByText(label)).toBeInTheDocument()
+      if (reset) await user.click(screen.getByRole('button', { name: '終日予約に戻す' }))
+      await user.type(screen.getByLabelText('件名'), 'の練習')
+      await user.click(screen.getByRole('button', { name: '保存する' }))
+      expect(calls.find((c) => c.key === 'PATCH /api/events/e1')?.body).toMatchObject({
+        allDay: true,
+        startAt: S,
+        endAt: S + DAY,
+        car: { startAt: S, endAt: reset ? S + DAY : S + hour * 3600 },
+      })
+    },
+  )
+
   it('前後30分を提案し、予定を動かすと車も同じだけ動く', async () => {
     const user = userEvent.setup()
     const calls = serve({
@@ -700,6 +730,25 @@ describe('繰り返し', () => {
       startAt: S + 14 * 3600,
       endAt: S + 15 * 3600,
     })
+  })
+
+  it('ほかの端末で車の時間が変わったとき、繰り返しの初回の日時でこの回を上書きしない', async () => {
+    const user = userEvent.setup()
+    const first = series({ startAt: S - 28 * DAY, endAt: S - 28 * DAY + 3600, version: 2 })
+    serve(
+      {
+        [`PUT /api/events/e1/occurrences/${S + 14 * 3600}`]: () =>
+          Response.json({ error: { message: '変更あり' }, event: first }, { status: 409 }),
+      },
+      [series()],
+    )
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(await screen.findByRole('button', { name: /スイミング/ }))
+    await user.click(screen.getByRole('button', { name: /この回だけ/ }))
+    await user.click(screen.getByRole('button', { name: '保存する' }))
+    expect(screen.getByRole('button', { name: '保存する' })).toBeDisabled()
+    await user.click(await screen.findByRole('button', { name: '一覧に戻って読み直す' }))
+    await screen.findByRole('heading', { name: '2026年12月' })
   })
 
   it('「この回を取り消す」は取消を送る', async () => {
