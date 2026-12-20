@@ -69,13 +69,13 @@ export type Hero = {
   lead?: string
   big?: string
   after?: string
-  /** 予約者（「予約者 ママ」「予約者 自分」） */
+  /** 予約者の表示名または予定の件名 */
   by?: string
   /** 主役の下の小さな1行 */
   /** 文節のかたまり。狭い幅ではかたまりの間でだけ折る */
   note?: string[]
   /** 補足カード（事実があるときだけ）。target があるときだけ押せる（› を付ける） */
-  support?: { label: string; value: string; target?: HeroTarget }
+  support?: { label: string; value: string; by?: string; target?: HeroTarget }
   /** 主役を押した先（無ければ押せない） */
   target?: HeroTarget
   /** 背景の家の絵：予約中なら away */
@@ -119,7 +119,7 @@ export function pickHero(input: HeroInput): Hero {
   const carTarget = (r: HeroCar): HeroTarget | undefined =>
     fresh ? { kind: 'car', id: r.id } : undefined
   const nextFact = (r: HeroCar | undefined) =>
-    r ? { label: '次の車の予約', value: `${range(r)}　${who(r)}`, target: carTarget(r) } : undefined
+    r ? { label: '次の車の予約', value: range(r), by: who(r), target: carTarget(r) } : undefined
 
   // 1a 車の重なり（本人の物）
   if (input.conflicts && input.conflicts > 0) {
@@ -155,7 +155,8 @@ export function pickHero(input: HeroInput): Hero {
         : following
           ? {
               label: '次の予約',
-              value: `${at(following.startAt)}から　${who(following)}`,
+              value: `${at(following.startAt)}から`,
+              by: who(following),
               target: carTarget(following),
             }
           : next
@@ -171,11 +172,11 @@ export function pickHero(input: HeroInput): Hero {
     const day = dayOf(current.endAt)
     return {
       kind: '2',
-      lines: ['車の予約は'],
+      lines: ['予約中'],
       ...(day ? { day } : {}),
       big: hhmm(current.endAt),
       after: 'まで',
-      by: `予約者 ${who(current)}`,
+      by: who(current),
       support,
       note: car.kind === 'ok' ? undefined : ['最新の予約を', '確かめています'],
       target: carTarget(current),
@@ -205,7 +206,7 @@ export function pickHero(input: HeroInput): Hero {
       lead: 'あと',
       big: String(min),
       after: '分',
-      by: `予約者 ${who(next)}`,
+      by: who(next),
       support: nextFact(next),
       target: carTarget(next),
       away,
@@ -247,7 +248,7 @@ export function pickHero(input: HeroInput): Hero {
   if (next) {
     return {
       kind: '6',
-      lines: ['車は', '空いています'],
+      lines: ['空いています'],
       support: nextFact(next),
       away,
       tone: 'normal',

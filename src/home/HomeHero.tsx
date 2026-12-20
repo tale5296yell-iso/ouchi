@@ -1,10 +1,11 @@
-import { Check, ChevronRight, House, TriangleAlert } from 'lucide-react'
+import { CarFront, Check, ChevronRight, House, TriangleAlert } from 'lucide-react'
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { jstLabels } from '@/app/Layout'
 import type { Navigate } from '@/app/usePath'
 import type { DayForecast } from '@/prep/weather'
 import { type CarConflict, isDetailed, type Member } from '@/schedule/types'
+import { HeroReservation } from './HeroReservation'
 import type { SheetTarget } from './HomeSheets'
 import { HomeTonight } from './HomeTonight'
 import { type HeroCarState, type HeroTarget, pickHero, tomorrowEvent } from './heroPick'
@@ -107,9 +108,17 @@ export function HomeHero({
   useLayoutEffect(() => {
     wasPrep.current = hero.kind === '4'
   }, [hero.kind])
-  const target = hero.target
-  const driver = target?.kind === 'car' ? cars.find((c) => c.id === target.id)?.reservedBy : null
-  const driverMember = driver ? members.find((m) => m.id === driver) : undefined
+  const driverOf = (target?: HeroTarget) => {
+    if (target?.kind !== 'car') return
+    const id = cars.find((c) => c.id === target.id)?.reservedBy
+    return id ? members.find((m) => m.id === id) : undefined
+  }
+  const driverMember = driverOf(hero.target)
+  const current = hero.kind === '2'
+  const available = hero.kind === '6' && !!hero.support
+  const nextCar =
+    hero.kind !== '3' && hero.support?.target?.kind === 'car' ? hero.support : undefined
+  const eventWithCar = hero.kind === '5' && !!nextCar
   /** 押した先を開く。開けない（見つからない・つなぐ先が無い）ときは押せない見た目にする */
   const opener = (t: HeroTarget | undefined): (() => void) | undefined => {
     if (!t) return undefined
@@ -144,24 +153,6 @@ export function HomeHero({
   const { date, time } = jstLabels(now * 1000)
   const sub = night ? 'text-white' : 'text-[#10293a]'
 
-  const supportValue = hero.support && (
-    <b className="block text-sm tabular-nums">
-      {hero.support.value.split('　').map((part, i, all) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: 文の並びは変わらない
-        <span key={i} className="inline-block max-w-full wrap-anywhere align-top">
-          {hero.kind === '3' && i === 1 ? (
-            <>
-              {driverMember && <MemberAvatar member={driverMember} size="small" />} 予約者{' '}
-              <span className="inline-block max-w-full wrap-anywhere">{part}</span>
-            </>
-          ) : (
-            part
-          )}
-          {i < all.length - 1 ? '　' : ''}
-        </span>
-      ))}
-    </b>
-  )
   const forecast =
     weatherFresh.status === 'ok'
       ? weatherFresh.value.days?.find((d) => d.date === tonightDate)
@@ -191,7 +182,7 @@ export function HomeHero({
         </div>
         <WeatherCanvas scene={scene} />
         <div className="hero-copy">
-          <div className="flex flex-wrap items-center justify-between gap-1">
+          <div className="hero-header flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="flex items-center gap-2 font-bold font-heading text-[1.3rem] tracking-[0.07em]">
               <span
                 aria-hidden
@@ -201,7 +192,11 @@ export function HomeHero({
               </span>
               おうち
             </span>
-            <span className={`flex items-center gap-1 font-semibold text-sm ${sub}`}>
+            <h1 id="home-hero-title" className={`font-semibold text-[0.875rem] ${sub}`}>
+              <span className="sr-only">ホーム　</span>
+              {date}
+            </h1>
+            <span className={`ml-auto flex items-center gap-1 font-semibold text-sm ${sub}`}>
               {weather && (
                 <>
                   <img
@@ -220,12 +215,10 @@ export function HomeHero({
             </span>
           </div>
 
-          <div className="hero-main mt-1 flex flex-col items-start">
-            <h1 id="home-hero-title" className={`font-semibold text-[0.875rem] ${sub}`}>
-              <span className="sr-only">ホーム　</span>
-              {date}
-            </h1>
-            <HeroAction onClick={openHero} night={night}>
+          <div
+            className={`hero-main flex flex-col items-start ${current || available ? 'hero-car' : eventWithCar ? 'hero-upcoming' : ''}`}
+          >
+            <HeroAction onClick={openHero} night={night} current={current} secondary={eventWithCar}>
               <span
                 aria-live="polite"
                 className={`hero-head mt-1.5 block font-bold font-heading ${
@@ -236,14 +229,26 @@ export function HomeHero({
                   <Check aria-hidden className="tonight-done size-9" />
                 )}
                 {hero.tone === 'warn' && <TriangleAlert aria-hidden className="mb-1 size-5" />}
-                {hero.lines.map((l) => (
-                  <span key={l} className="hero-line">
-                    {l}
+
+                {current || available ? (
+                  <span className="hero-car-label">
+                    <CarFront aria-hidden className="size-[1.1em]" />
+                    <span className="sr-only">{current ? '車の予約中' : '車は空いています'}</span>
+                    <span aria-hidden>{hero.lines[0]}</span>
                   </span>
-                ))}
-                {hero.day && <span className="hero-line hero-day mt-0.5">{hero.day}</span>}
+                ) : (
+                  hero.lines.map((l) => (
+                    <span key={l} className="hero-line">
+                      {l}
+                    </span>
+                  ))
+                )}
+                {!current && hero.day && (
+                  <span className="hero-line hero-day mt-0.5">{hero.day}</span>
+                )}
                 {hero.big && (
                   <span className="hero-line hero-line-big mt-0.5">
+                    {current && hero.day && <>{hero.day} </>}
                     {hero.lead && <>{hero.lead} </>}
                     <b
                       key={hero.big}
@@ -252,21 +257,29 @@ export function HomeHero({
                       {hero.big}
                     </b>
                     {hero.after && <> {hero.after}</>}
+                    {eventWithCar && openHero && (
+                      <ChevronRight aria-hidden className="inline size-4" />
+                    )}
                   </span>
                 )}
               </span>
-              {/* 60分以内の車は、残り時間と予約枠が同じ詳細を開く。押す場所を一つにまとめる。 */}
-              {hero.kind === '3' && supportValue}
-              {hero.by && hero.kind !== '3' && (
+              {/* 60分以内は残り時間と予約枠を1つのボタンにまとめる。 */}
+              {hero.kind === '3' && (
+                <b className="block text-sm tabular-nums">{hero.support?.value}</b>
+              )}
+              {hero.by && (
                 <span
-                  className={`mt-1 line-clamp-2 wrap-anywhere font-semibold text-[0.875rem] ${sub}`}
+                  className={`mt-1 flex max-w-full items-center gap-1.5 font-semibold text-sm ${sub}`}
                 >
                   {driverMember && (
-                    <span className="mr-1 inline-block">
-                      <MemberAvatar member={driverMember} size="small" />
-                    </span>
+                    <MemberAvatar member={driverMember} size={current ? 'medium' : 'small'} />
                   )}
-                  {hero.by}
+                  <span className="line-clamp-2 min-w-0 wrap-anywhere">
+                    {current && <span className="sr-only">予約者 </span>}
+                    {hero.kind === '3' && '予約者 '}
+                    {hero.by}
+                  </span>
+                  {current && openHero && <ChevronRight aria-hidden className="size-4 shrink-0" />}
                 </span>
               )}
               {hero.note && (
@@ -279,7 +292,7 @@ export function HomeHero({
                 </span>
               )}
             </HeroAction>
-            {hero.support && hero.kind !== '3' && (
+            {hero.support && !nextCar && hero.kind !== '3' && (
               <HeroAction onClick={openSupport} night={night} secondary={!!openHero}>
                 <span
                   className={
@@ -293,10 +306,20 @@ export function HomeHero({
                     <ChevronRight aria-hidden className="inline size-4" />
                   )}
                 </span>
-                {supportValue}
+                <b className="block text-sm tabular-nums wrap-anywhere">{hero.support.value}</b>
               </HeroAction>
             )}
           </div>
+          {nextCar && (
+            <HeroReservation
+              strip={hero.away}
+              showCar={eventWithCar}
+              time={nextCar.value}
+              by={nextCar.by}
+              member={driverOf(nextCar.target)}
+              onClick={openSupport}
+            />
+          )}
         </div>
       </section>
       {children}
@@ -332,13 +355,15 @@ export function HomeHero({
   )
 }
 
-/** 主役の文。押せるときはボタンにし、「詳しく ›」を添える（押せない物には付けない） */
+/** 予約中や補足に操作の矢印があるときは「詳しく」を重ねない。 */
 function HeroAction({
+  current = false,
   secondary = false,
   onClick,
   night,
   children,
 }: {
+  current?: boolean
   secondary?: boolean
   onClick?: () => void
   night: boolean
@@ -349,10 +374,10 @@ function HeroAction({
     <button
       type="button"
       onClick={onClick}
-      className="hero-press relative min-h-11 max-w-full rounded-xl text-left"
+      className={`hero-press relative min-h-11 max-w-full rounded-xl text-left ${current ? 'hero-current' : ''}`}
     >
       {children}
-      {!secondary && (
+      {!secondary && !current && (
         <span
           className={`mt-2 inline-flex items-center gap-0.5 rounded-full px-3 py-1.5 font-semibold text-sm text-white shadow-sm backdrop-blur-sm [text-shadow:none] ${
             night ? 'bg-[#32485fc9]' : 'bg-[#154c59df]'

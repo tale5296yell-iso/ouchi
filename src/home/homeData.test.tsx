@@ -107,7 +107,7 @@ describe('ホームの上部の取り直し', () => {
       },
     ]
     fireEvent(document, new Event('visibilitychange'))
-    expect(await screen.findByText('車の予約は')).toBeInTheDocument()
+    expect(await screen.findByText('予約中')).toBeVisible()
     expect(calls.filter((c) => c.key.startsWith('GET /api/home/schedule')).length).toBe(2)
   })
 })
