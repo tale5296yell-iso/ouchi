@@ -70,6 +70,8 @@ type Item = {
   itemId: string
   name: string
   checked: number
+  quantity: number | null
+  unit: string
 }
 
 eventShopping.get('/event-shopping', async (c) => {
@@ -83,14 +85,14 @@ eventShopping.get('/event-shopping', async (c) => {
   const [member, events, changes, items, choices] = await db.batch([
     ...queries(c, from, to),
     db
-      .prepare(`SELECT l.event_id AS eventId,l.occurrence_key AS occurrenceKey,l.item_id AS itemId,i.name,i.checked
+      .prepare(`SELECT l.event_id AS eventId,l.occurrence_key AS occurrenceKey,l.item_id AS itemId,i.name,i.checked,i.quantity,i.unit
  FROM event_shopping l JOIN kondate_shopping_items i ON i.family_id=l.family_id AND i.id=l.item_id
  JOIN events e ON e.family_id=l.family_id AND e.id=l.event_id
  WHERE ${shared} AND i.list='buy' AND i.deleted_at_ms IS NULL
  ORDER BY i.created_at_ms, i.id`)
       .bind(familyId),
     db
-      .prepare(`SELECT id AS itemId,name FROM kondate_shopping_items
+      .prepare(`SELECT id AS itemId,name,quantity,unit FROM kondate_shopping_items
  WHERE family_id=? AND list='buy' AND checked=0 AND deleted_at_ms IS NULL
  ORDER BY created_at_ms DESC,id`)
       .bind(familyId),
@@ -114,7 +116,7 @@ eventShopping.get('/event-shopping', async (c) => {
     times.set(e.id, distinct)
   }
   const links = (items.results as Item[]).flatMap(
-    ({ eventId, occurrenceKey, itemId, name, checked }) => {
+    ({ eventId, occurrenceKey, itemId, name, checked, quantity, unit }) => {
       const startAt = times.get(eventId)?.get(occurrenceKey)
       return startAt === undefined
         ? []
@@ -124,6 +126,8 @@ eventShopping.get('/event-shopping', async (c) => {
               startAt,
               itemId,
               name,
+              quantity,
+              unit,
               checked: Boolean(checked),
               token: tokens.get(eventId),
             },
@@ -147,7 +151,7 @@ const request = z
     startAt: z.number().int(),
     action: z.enum(['add', 'link', 'unlink']),
     itemId: key,
-    name: z.string().trim().min(1).max(60).optional(),
+    name: z.string().trim().min(1).max(60),
   })
   .strict()
 
@@ -177,14 +181,16 @@ eventShopping.post('/event-shopping', async (c) => {
   let guard = access
   const args = [...accessArgs]
   const pair = 'family_id=? AND event_id=? AND occurrence_key=? AND item_id=?'
+  const currentItem = `SELECT 1 FROM kondate_shopping_items
+ WHERE family_id=? AND id=? AND name=? AND list='buy' AND deleted_at_ms IS NULL`
   if (action === 'unlink') {
+    // 購入済みの品も外せるが、別の端末で改名・削除された品は外さない。
     const removed = await db
-      .prepare(`DELETE FROM event_shopping WHERE ${pair} AND ${guard}`)
-      .bind(...ids, ...args)
+      .prepare(`DELETE FROM event_shopping WHERE ${pair} AND ${guard} AND EXISTS(${currentItem})`)
+      .bind(...ids, ...args, familyId, itemId, name)
       .run()
     return removed.meta.changes ? c.json({ ok: true }) : stale(c)
   }
-  if (!name) return invalid(c)
   // 2台から同名を追加しても未購入品は1つ。候補のIDと異なる品には勝手に結び付けない。
   // 同一IDの再送は主キーで止め、既にある関連を下で確認する。
   if (action === 'add') {
@@ -195,8 +201,7 @@ eventShopping.post('/event-shopping', async (c) => {
   }
   const link = db
     .prepare(`INSERT INTO event_shopping(family_id,event_id,occurrence_key,item_id)
- SELECT ?,?,?,? WHERE ${guard} AND EXISTS(SELECT 1 FROM kondate_shopping_items
- WHERE family_id=? AND id=? AND name=? AND list='buy' AND checked=0 AND deleted_at_ms IS NULL)
+ SELECT ?,?,?,? WHERE ${guard} AND EXISTS(${currentItem} AND checked=0)
  ON CONFLICT DO NOTHING`)
     .bind(...ids, ...args, familyId, itemId, name)
   if (action === 'link') {

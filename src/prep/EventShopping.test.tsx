@@ -39,7 +39,7 @@ it('未購入を先に表示し、購入済みの品を予定からだけ外せ�
   expect(items[1]).toHaveTextContent('購入済み牛乳')
   expect(screen.getByText(/外しても買い物リストに残り/)).toBeVisible()
   await user.click(button('牛乳を予定から外す'))
-  expect(onChange).toHaveBeenCalledWith({ action: 'unlink', itemId: milk.itemId })
+  expect(onChange).toHaveBeenCalledWith({ action: 'unlink', itemId: milk.itemId, name: milk.name })
   rerender(<EventShopping {...props} links={[{ ...water, checked: true }]} onChange={onChange} />)
   expect(screen.getByRole('heading')).toHaveTextContent('すべて購入済み')
 })
@@ -53,6 +53,18 @@ it('候補は開いてから選べる。紐づけ済みの品は除外する', a
   expect(screen.queryByRole('button', { name: '水' })).toBeNull()
   await user.click(button('お茶'))
   expect(onChange).toHaveBeenCalledWith({ action: 'link', itemId: 's-3', name: 'お茶' })
+})
+
+it('同じ品名の候補は数量と単位で選び分け、解除時にも区別できる', async () => {
+  const user = userEvent.setup()
+  const onChange = vi.fn().mockResolvedValue(undefined)
+  const a = { ...water, quantity: 1, unit: '本' }
+  const b = { ...a, itemId: 's-4', quantity: 3 }
+  render(<EventShopping {...props} links={[a]} choices={[a, b]} onChange={onChange} />)
+  expect(button('水 1 本を予定から外す')).toBeVisible()
+  await user.click(button('「いつでも」から選ぶ'))
+  await user.click(button('水 3 本'))
+  expect(onChange).toHaveBeenCalledWith({ action: 'link', itemId: b.itemId, name: '水' })
 })
 
 it('入力済みと同名の候補から選べる。無条件での新規追加を防ぐ', async () => {

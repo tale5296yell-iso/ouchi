@@ -495,6 +495,7 @@ describe('週表示で予定と買い物をつなぐ', () => {
           startAt: at,
           token: link.token,
           action: 'unlink',
+          name: link.name,
           itemId: link.itemId,
         },
       },

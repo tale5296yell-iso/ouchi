@@ -6,5 +6,6 @@ CREATE TABLE event_shopping (
   occurrence_key INTEGER NOT NULL, -- 単発は0。繰り返しはその回の元の開始時刻
   item_id TEXT NOT NULL,
   PRIMARY KEY (family_id, event_id, occurrence_key, item_id),
-  FOREIGN KEY (family_id, item_id) REFERENCES kondate_shopping_items(family_id, id)
+  -- 取込を取り消して品を物理削除したときだけ、関連も外す。予定は残す。
+  FOREIGN KEY (family_id, item_id) REFERENCES kondate_shopping_items(family_id, id) ON DELETE CASCADE
 );

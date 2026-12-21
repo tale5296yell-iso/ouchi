@@ -2,12 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, api } from '@/lib/api'
 import { dateInput } from '@/schedule/date'
 import { type DetailedEvent, type EventView, isDetailed } from '@/schedule/types'
+import type { ShoppingChoice, ShoppingOperation } from './EventShopping'
 
-type Choice = { itemId: string; name: string }
-type Link = Choice & { token: string; eventId: string; startAt: number; checked: boolean }
-type List = { choices: Choice[]; links: Link[] }
+type Link = ShoppingChoice & { token: string; eventId: string; startAt: number; checked: boolean }
+type List = { choices: ShoppingChoice[]; links: Link[] }
 type Viewer = { userId: string; memberId: string; familyId: string }
-type Change = { action: 'add' | 'link' | 'unlink'; itemId: string; name?: string }
 type Options = {
   userId: string
   memberId?: string
@@ -62,15 +61,18 @@ export function useEventShopping({
   onStale,
 }: Options) {
   const [result, setResult] = useState<FetchResult>()
+  // 同じ週で別の予定の書き込みが並行しても、保存のたびに再取得する。
+  // 読み取り同士は最後の要求だけを採用し、画面を離れたら両方を無効にする。
   const generation = useRef(0)
+  const readId = useRef(0)
   const load = useCallback(async () => {
-    const request = ++generation.current
+    const request = ++readId.current
     if (!events || !memberId || !familyId || document.hidden || !navigator.onLine) return
     try {
       const { viewer, links, choices } = await api<List & { viewer: Viewer }>(
         `${endpoint}?from=${from}&to=${to}`,
       )
-      if (request !== generation.current || document.hidden || !navigator.onLine) return
+      if (request !== readId.current || document.hidden || !navigator.onLine) return
       if (
         viewer.userId !== userId ||
         viewer.memberId !== memberId ||
@@ -82,7 +84,7 @@ export function useEventShopping({
       }
       setResult({ source: events, data: { links, choices } })
     } catch (e) {
-      if (request !== generation.current) return
+      if (request !== readId.current) return
       setResult({
         source: events,
         error:
@@ -99,6 +101,7 @@ export function useEventShopping({
     }
     const clear = () => {
       generation.current++
+      readId.current++
       setResult(undefined)
     }
     const hide = () => {
@@ -109,6 +112,7 @@ export function useEventShopping({
     void load()
     return () => {
       generation.current++
+      readId.current++
       document.removeEventListener('visibilitychange', hide)
       window.removeEventListener('offline', clear)
     }
@@ -127,7 +131,7 @@ export function useEventShopping({
       loading: !current,
       error: current?.error,
       retry: load,
-      onChange: async (operation: Change) => {
+      onChange: async (operation: ShoppingOperation) => {
         if (document.hidden || !navigator.onLine || !current?.data)
           throw new Error('最新の状態を確認してください。')
         const token = generation.current

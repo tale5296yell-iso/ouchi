@@ -65,6 +65,46 @@ describe('家族の予定に「いつでも」の買い物を紐づける', () =
       v: 1,
     })
   })
+  it('新しい品に在庫の対応を作らず、紐づけた既存の日用品は購入と取消が従来どおり反映される', async () => {
+    const { db, post, env, admin, scope, list } = await family()
+    expect((await post()).status).toBe(200)
+    expect(
+      db.prepare("SELECT stock_item_id FROM kondate_shopping_items WHERE id='s-1'").get(),
+    ).toEqual({ stock_item_id: null })
+    const made = await api(env, admin, '/kondate/items', 'POST', {
+      name: 'ティッシュ',
+      mode: 'count',
+      quantity: 1,
+      reorderPoint: 1,
+    })
+    const { item } = (await made.json()) as { item: { id: string } }
+    const { id } = db
+      .prepare("SELECT id FROM kondate_shopping_items WHERE stock_item_id=? AND list='buy'")
+      .get(item.id) as { id: string }
+    expect((await post({ action: 'link', itemId: id, name: 'ティッシュ' })).status).toBe(200)
+    const at = Date.now() + 1000
+    for (const checked of [true, false]) {
+      const time = checked ? at : at + 1000
+      const kind = checked ? 'check' : 'uncheck'
+      const changed = await api(env, admin, '/kondate/shopping/ops', 'POST', {
+        ops: [
+          {
+            opId: kind,
+            itemId: id,
+            kind,
+            createdAt: time,
+            scope,
+            payload: { checked, checkedAt: checked ? time : null },
+          },
+        ],
+      })
+      expect(changed.status).toBe(200)
+      expect((await list()).links).toContainEqual(expect.objectContaining({ itemId: id, checked }))
+      expect(
+        db.prepare('SELECT quantity FROM kondate_shopping_items WHERE id=?').get(item.id),
+      ).toEqual({ quantity: checked ? 2 : 1 })
+    }
+  })
   it('古い版やトークンのない要求は保存しない', async () => {
     const { post, db, list } = await family()
     expect((await post({ token: undefined })).status).toBe(400)
@@ -81,6 +121,8 @@ describe('家族の予定に「いつでも」の買い物を紐づける', () =
       startAt: start,
       itemId: 's-1',
       name: 'たまご',
+      quantity: null,
+      unit: '',
       checked: false,
     }
     expect((await list(other)).links).toEqual([expected])
@@ -135,6 +177,18 @@ describe('家族の予定に「いつでも」の買い物を紐づける', () =
     expect((await link()).status).toBe(409)
     expect((await list()).choices).toEqual([])
   })
+  it('数量と単位を表示し、品名が変わったら古い画面から解除させない', async () => {
+    const { post, db, list } = await family()
+    expect((await post()).status).toBe(200)
+    db.exec("UPDATE kondate_shopping_items SET name='牛乳',quantity=2,unit='本'")
+    expect((await post({ action: 'unlink' })).status).toBe(409)
+    expect((await post({ action: 'unlink', name: undefined })).status).toBe(400)
+    const item = { itemId: 's-1', name: '牛乳', quantity: 2, unit: '本' }
+    expect(await list()).toMatchObject({ links: [item], choices: [item] })
+    db.exec('UPDATE kondate_shopping_items SET checked=1')
+    expect((await post({ action: 'unlink', name: '牛乳' })).status).toBe(200)
+    expect((await list()).links).toHaveLength(0)
+  })
   it('繰り返しのこの回だけを追い、移動前の時刻を漏らさない。同時刻の2回はどちらにも出さない', async () => {
     const { env, admin, other, eventId, post, list } = await family('FREQ=DAILY;COUNT=3')
     expect((await post()).status).toBe(200)
@@ -152,6 +206,8 @@ describe('家族の予定に「いつでも」の買い物を紐づける', () =
         startAt: after,
         itemId: 's-1',
         name: 'たまご',
+        quantity: null,
+        unit: '',
         checked: false,
       },
     ])

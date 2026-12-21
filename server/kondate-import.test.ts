@@ -186,6 +186,19 @@ describe('移し替えの台本', () => {
     expect(milk).toEqual({ by: null })
   })
 
+  it('取込後に共有予定と結んだ品を戻すと、その関連だけが外れ、予定は残る', () => {
+    const db = target()
+    run(db, buildSql(inputFor(oldDb())))
+    db.exec("INSERT INTO event_shopping VALUES ('f1', 'e1', 0, 's-1')")
+    const rows = db
+      .prepare("SELECT * FROM kondate_import_rows WHERE import_id = 'imp-1'")
+      .all() as Parameters<typeof rollbackSql>[2]
+    run(db, rollbackSql('f1', 'imp-1', rows, NOW + 10))
+    expect(count(db, 'event_shopping')).toBe(0)
+    expect(count(db, 'kondate_shopping_items')).toBe(0)
+    expect(count(db, 'events')).toBe(1)
+  })
+
   it('取込の ID で入れた行だけを戻し、年齢は取込の後に変わっていなければ戻す', () => {
     const input = inputFor(oldDb())
     const db = target()

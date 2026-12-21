@@ -2,15 +2,26 @@ import { ChevronDown, CircleCheck, Link2, Plus } from 'lucide-react'
 import { useRef, useState } from 'react'
 
 import { newId } from '@/kondate/lib/id'
+import { formatQuantity } from '@/kondate/lib/quantity'
 import type { DetailedEvent } from '@/schedule/types'
 import { Note } from '@/ui/ui'
 
-type Item = { itemId: string; name: string }
-export type ShoppingOperation = { action: 'add' | 'link' | 'unlink'; itemId: string; name?: string }
+export type ShoppingChoice = {
+  itemId: string
+  name: string
+  quantity?: number | null
+  unit?: string
+}
+function itemLabel(item: ShoppingChoice) {
+  const qty = formatQuantity({ quantity: item.quantity ?? null, unit: item.unit ?? '' })
+  return qty ? `${item.name} ${qty}` : item.name
+}
+
+export type ShoppingOperation = { action: 'add' | 'link' | 'unlink'; itemId: string; name: string }
 type Props = {
   event: DetailedEvent
-  links: (Item & { checked: boolean })[]
-  choices: Item[]
+  links: (ShoppingChoice & { checked: boolean })[]
+  choices: ShoppingChoice[]
   onChange: (operation: ShoppingOperation) => Promise<void>
 }
 
@@ -26,7 +37,7 @@ function ShoppingPanel({ links, choices, onChange }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const sending = useRef(false)
-  const retry = useRef<Item | null>(null)
+  const retry = useRef<Pick<ShoppingChoice, 'itemId' | 'name'> | null>(null)
 
   const name = input.trim()
   const linked = new Set(links.map((item) => item.itemId))
@@ -98,14 +109,14 @@ function ShoppingPanel({ links, choices, onChange }: Props) {
                 <span
                   className={`min-w-0 flex-1 break-words ${item.checked ? 'text-muted-foreground line-through' : ''}`}
                 >
-                  {item.name}
+                  {itemLabel(item)}
                 </span>
                 <button
                   type="button"
                   className="min-h-11 min-w-11 shrink-0 text-sm text-muted-foreground"
-                  aria-label={`${item.name}を予定から外す`}
+                  aria-label={`${itemLabel(item)}を予定から外す`}
                   disabled={busy}
-                  onClick={() => change({ action: 'unlink', itemId: item.itemId })}
+                  onClick={() => change({ action: 'unlink', itemId: item.itemId, name: item.name })}
                 >
                   外す
                 </button>
@@ -183,7 +194,7 @@ function ShoppingPanel({ links, choices, onChange }: Props) {
                   onClick={() => change({ action: 'link', itemId: item.itemId, name: item.name })}
                 >
                   <Plus aria-hidden className="size-4 shrink-0" />
-                  <span className="min-w-0 break-words">{item.name}</span>
+                  <span className="min-w-0 break-words">{itemLabel(item)}</span>
                 </button>
               ))}
             </div>
