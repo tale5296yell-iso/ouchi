@@ -24,6 +24,7 @@ type Props = {
   cars: CarView[]
   onSelect: (day: Ymd) => void
   offline: boolean
+  hideDays?: boolean
 }
 
 type Span = { id: string; startAt: number; endAt: number }
@@ -77,6 +78,7 @@ export function WeekOverview({
   cars,
   onSelect,
   offline,
+  hideDays,
 }: Props) {
   const start = startOfDay(selected)
   const reservations = cars
@@ -100,31 +102,33 @@ export function WeekOverview({
 
   return (
     <section aria-label="家族の予定と車の予約" className="ui-card week-overview">
-      <div className="week-days">
-        {WEEKDAYS.map((label, i) => {
-          const day = ymdOf(from + i * DAY)
-          const count = events.filter((e) => overlapsDay(e, day)).length
-          const car = cars.some((r) => overlapsDay(r, day))
-          const current = sameYmd(day, today)
-          return (
-            <button
-              key={label}
-              type="button"
-              aria-label={`${dayLabel(day)}${current ? '、今日' : ''}、予定${count}件${car ? '、車の予約あり' : ''}`}
-              aria-pressed={sameYmd(day, selected)}
-              aria-current={current ? 'date' : undefined}
-              onClick={() => onSelect(day)}
-            >
-              <span>{label}</span>
-              <strong>{day.d}</strong>
-              <span aria-hidden className="week-mark">
-                {count > 0 && <span />}
-                {car && <CarFront size={14} />}
-              </span>
-            </button>
-          )
-        })}
-      </div>
+      {!hideDays && (
+        <div className="week-days">
+          {WEEKDAYS.map((label, i) => {
+            const day = ymdOf(from + i * DAY)
+            const count = events.filter((e) => overlapsDay(e, day)).length
+            const car = cars.some((r) => overlapsDay(r, day))
+            const current = sameYmd(day, today)
+            return (
+              <button
+                key={label}
+                type="button"
+                aria-label={`${dayLabel(day)}${current ? '、今日' : ''}、予定${count}件${car ? '、車の予約あり' : ''}`}
+                aria-pressed={sameYmd(day, selected)}
+                aria-current={current ? 'date' : undefined}
+                onClick={() => onSelect(day)}
+              >
+                <span>{label}</span>
+                <strong>{day.d}</strong>
+                <span aria-hidden className="week-mark">
+                  {count > 0 && <span />}
+                  {car && <CarFront size={14} />}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      )}
 
       <div className="week-summary" aria-live="polite">
         <div className="week-row">

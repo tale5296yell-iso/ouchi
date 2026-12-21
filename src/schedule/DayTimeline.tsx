@@ -1,10 +1,10 @@
 import { CarFront, ChevronRight, Lock, Repeat } from 'lucide-react'
-import type { CSSProperties } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { MemberAvatar } from '@/home/MemberAvatar'
 import { agendaClock, DAY, hhmm, startOfDay, type Ymd, ymdOf } from './date'
 import { describeRule } from './repeat'
 import { type dayTimeline, eventMembers } from './timeline'
-import { type CarView, type EventView, isDetailed, type Member } from './types'
+import { type CarView, type DetailedEvent, type EventView, isDetailed, type Member } from './types'
 
 function TimeColumn({
   item,
@@ -47,11 +47,13 @@ function CarNote({
   day,
   members,
   targets,
+  weekly,
 }: {
   car: CarView
   day: Ymd
   members: Map<string, Member>
   targets?: Member[]
+  weekly?: boolean
 }) {
   const start = startOfDay(day)
   const driver = car.reservedBy ? members.get(car.reservedBy) : undefined
@@ -59,14 +61,20 @@ function CarNote({
   return (
     <>
       <CarFront aria-hidden className="size-4 shrink-0" />
-      {targets ? <span className="sr-only">車の予約</span> : <h3>車の予約</h3>}
+      {targets ? (
+        <span className={weekly ? undefined : 'sr-only'}>
+          車<span className={weekly ? 'sr-only' : undefined}>の予約</span>
+        </span>
+      ) : (
+        <h3>車の予約</h3>
+      )}
       <span>
         <span className="inline-block">{agendaClock(car.startAt, start)}</span>
-        {' – '}
+        {weekly ? ' 〜 ' : ' – '}
         <span className="inline-block">{agendaClock(car.endAt, start)}</span>
       </span>
-      {driver && !same && (
-        <span>
+      {driver && (weekly || !same) && (
+        <span className={weekly ? 'ml-auto' : undefined}>
           {targets ? '予約者 ' : ''}
           {driver.displayName}
         </span>
@@ -80,22 +88,26 @@ export function DayTimeline({
   day,
   members,
   openEvent,
+  weekly = false,
+  preparation,
 }: {
   entries: ReturnType<typeof dayTimeline>
   day: Ymd
   members: Map<string, Member>
   openEvent: (e: EventView) => (() => void) | undefined
+  weekly?: boolean
+  preparation?: (event: DetailedEvent) => ReactNode
 }) {
   // 移動した回と通常の回が同じ時刻に重なっても、別の行として扱う。
   const counts = new Map<string, number>()
   return (
-    <ul className="agenda-list flex flex-col gap-2">
+    <ul className="agenda-list flex flex-col gap-2" data-weekly={weekly || undefined}>
       {entries.map((entry) => {
         if (entry.kind === 'car') {
           const car = entry.item
           return (
             <li key={`car:${car.id}`} className="agenda-car">
-              <CarNote car={car} day={day} members={members} />
+              <CarNote car={car} day={day} members={members} weekly={weekly} />
             </li>
           )
         }
@@ -116,57 +128,96 @@ export function DayTimeline({
           )
         const who = eventMembers(e, members)
         const onOpen = openEvent(e)
+        const extra = e.visibility === 'full' ? preparation?.(e) : null
+        const carInfo = entry.car && (
+          <span className="agenda-car">
+            <CarNote car={entry.car} day={day} members={members} targets={who} weekly={weekly} />
+          </span>
+        )
+        const meta = (
+          <>
+            {e.location && (
+              <span className="line-clamp-2 break-words text-muted-foreground text-xs">
+                {e.location}
+              </span>
+            )}
+            {e.rrule && (
+              <span className="flex items-center gap-1 text-muted-foreground text-xs">
+                <Repeat aria-hidden className="size-3 shrink-0" />
+                {describeRule(e.rrule, ymdOf(e.startAt))}
+              </span>
+            )}
+            {e.mine && e.visibility !== 'full' && (
+              <span className="flex items-center gap-1 text-muted-foreground text-xs">
+                <Lock aria-hidden className="size-3 shrink-0" />
+                {e.visibility === 'private' ? '自分だけ' : '家族には時間だけ'}
+              </span>
+            )}
+          </>
+        )
         return (
-          <li key={key}>
+          <li key={key} className={weekly || extra ? 'ui-card agenda-group' : undefined}>
             <button
               type="button"
-              className={entry.car ? 'agenda-row agenda-with-car' : 'agenda-row'}
+              className={
+                weekly ? 'agenda-detail' : entry.car ? 'agenda-row agenda-with-car' : 'agenda-row'
+              }
               onClick={onOpen}
               disabled={!onOpen}
             >
-              <TimeColumn item={e} day={day} />
-              <span
-                aria-hidden
-                className="agenda-marker"
-                style={{ backgroundColor: who[0]?.color }}
-              />
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="line-clamp-2 break-words font-bold">{e.title}</span>
-                {entry.car && (
-                  <span className="agenda-car">
-                    <CarNote car={entry.car} day={day} members={members} targets={who} />
+              {weekly ? (
+                <>
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className="font-bold">{e.title}</span>
+                      <span className="text-muted-foreground text-sm tabular-nums">
+                        {e.allDay
+                          ? '終日'
+                          : `${agendaClock(e.startAt, startOfDay(day))} 〜 ${agendaClock(e.endAt, startOfDay(day))}`}
+                      </span>
+                      {meta}
+                    </span>
+                    {who.length > 0 && (
+                      <span className="agenda-faces">
+                        {who.map((m) => (
+                          <span key={m.id} title={m.displayName} className="agenda-face">
+                            <MemberAvatar member={m} size="large" />
+                            <span className="sr-only">{m.displayName}</span>
+                          </span>
+                        ))}
+                      </span>
+                    )}
                   </span>
-                )}
-                {e.location && (
-                  <span className="line-clamp-2 break-words text-muted-foreground text-xs">
-                    {e.location}
+                  {carInfo}
+                </>
+              ) : (
+                <>
+                  <TimeColumn item={e} day={day} />
+                  <span
+                    aria-hidden
+                    className="agenda-marker"
+                    style={{ backgroundColor: who[0]?.color }}
+                  />
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="line-clamp-2 break-words font-bold">{e.title}</span>
+                    {carInfo}
+                    {meta}
+                    {who.length > 1 && (
+                      <span className="flex flex-wrap gap-1">
+                        {who.map((m) => (
+                          <Person member={m} key={m.id} />
+                        ))}
+                      </span>
+                    )}
                   </span>
-                )}
-                {e.rrule && (
-                  <span className="flex items-center gap-1 text-muted-foreground text-xs">
-                    <Repeat aria-hidden className="size-3 shrink-0" />
-                    {describeRule(e.rrule, ymdOf(e.startAt))}
-                  </span>
-                )}
-                {e.mine && e.visibility !== 'full' && (
-                  <span className="flex items-center gap-1 text-muted-foreground text-xs">
-                    <Lock aria-hidden className="size-3 shrink-0" />
-                    {e.visibility === 'private' ? '自分だけ' : '家族には時間だけ'}
-                  </span>
-                )}
-                {who.length > 1 && (
-                  <span className="flex flex-wrap gap-1">
-                    {who.map((m) => (
-                      <Person member={m} key={m.id} />
-                    ))}
-                  </span>
-                )}
-              </span>
-              {who.length === 1 && <Person member={who[0]} />}
-              {onOpen && (
-                <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                  {who.length === 1 && <Person member={who[0]} />}
+                  {onOpen && (
+                    <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                  )}
+                </>
               )}
             </button>
+            {extra}
           </li>
         )
       })}

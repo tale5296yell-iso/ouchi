@@ -113,3 +113,93 @@ describe('予定と車の補足', () => {
     expect(dayTimeline(next, [event], [late], links)).toHaveLength(0)
   })
 })
+
+describe('週の日別カードと準備の入口', () => {
+  it('車の予約が予定とひとまとまりになり、家族の登録順を保つ。準備は別のボタンで開く', async () => {
+    const open = vi.fn()
+    const prepare = vi.fn()
+    const item = { ...event, memberIds: ['b', 'a'] }
+    const entries = dayTimeline(day, [item], [car], new Map([[item, car]]))
+    render(
+      <DayTimeline
+        weekly
+        entries={entries}
+        day={day}
+        members={members}
+        openEvent={() => open}
+        preparation={(e) => (
+          <button type="button" onClick={() => prepare(e)}>
+            準備
+          </button>
+        )}
+      />,
+    )
+    expect(screen.getAllByRole('listitem')).toHaveLength(1)
+    const button = screen.getByRole('button', { name: /習い事/ })
+    expect(button).toHaveTextContent('14:00 〜 15:00')
+    expect(button).toHaveTextContent('車の予約13:30 〜 15:30予約者 あお')
+    expect(button.querySelectorAll('[title]')[0]).toHaveAttribute('title', 'あお')
+    expect(button.querySelectorAll('[title]')[1]).toHaveAttribute('title', 'もも')
+    const user = userEvent.setup()
+    await user.click(screen.getByText('準備'))
+    expect(prepare).toHaveBeenCalledWith(item)
+    expect(open).not.toHaveBeenCalled()
+    await user.click(screen.getByText('13:30'))
+    expect(open).toHaveBeenCalledOnce()
+  })
+
+  it.each([false, true])('準備を出すのは内容まで家族共有した予定だけ（週 %s）', (weekly) => {
+    const shared = { ...event, mine: true }
+    const entries = dayTimeline(
+      day,
+      [
+        shared,
+        { ...event, mine: true, visibility: 'busy' },
+        { ...event, mine: true, visibility: 'private' },
+        {
+          mine: false,
+          visibility: 'busy',
+          id: 'busy',
+          startAt: start,
+          endAt: start + DAY,
+          allDay: true,
+        },
+      ],
+      [car],
+    )
+    const preparation = vi.fn(() => <button type="button">準備</button>)
+    render(
+      <DayTimeline
+        weekly={weekly}
+        entries={entries}
+        day={day}
+        members={members}
+        openEvent={() => undefined}
+        preparation={preparation}
+      />,
+    )
+    expect(preparation).toHaveBeenCalledOnce()
+    expect(preparation).toHaveBeenCalledWith(shared)
+    expect(screen.getByRole('button', { name: '準備' })).toBeEnabled()
+    expect(screen.getByText('自分だけ')).toBeVisible()
+    expect(screen.getByText('家族には時間だけ')).toBeVisible()
+    expect(screen.getByText('予定あり')).toBeVisible()
+    expect(screen.getAllByRole('listitem')).toHaveLength(5)
+  })
+
+  it('週は単独参加でも車の予約者を表示し、日付をまたぐ時刻を区別する', () => {
+    const item = { ...event, memberIds: ['a'], startAt: start - DAY, endAt: start + DAY }
+    const entries = dayTimeline(day, [item], [car], new Map([[item, car]]))
+    render(
+      <DayTimeline
+        weekly
+        entries={entries}
+        day={day}
+        members={members}
+        openEvent={() => undefined}
+      />,
+    )
+    expect(screen.getByRole('button')).toHaveTextContent('12/30 0:00 〜 24:00')
+    expect(screen.getByText('予約者 あお')).toBeVisible()
+  })
+})

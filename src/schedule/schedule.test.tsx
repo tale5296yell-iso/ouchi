@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { Layout } from '@/app/Layout'
@@ -145,7 +145,7 @@ describe('予定のタブ', () => {
   })
 
   it('長い件名も行に収め、全文は読み上げられる', async () => {
-    const title = '運動会'.repeat(13) + '🏃'
+    const title = `${'運動会'.repeat(13)}🏃`
     serve([full({ title })])
     render(<SchedulePage userId="u1" today={TODAY} />)
     expect(await screen.findByText(title)).toHaveClass('line-clamp-2')
@@ -250,10 +250,15 @@ describe('予定と車のタイムライン', () => {
       render(<SchedulePage userId="u1" today={TODAY} />)
       await screen.findByText('スイミング')
       if (mode !== '月') await user.click(screen.getByRole('button', { name: mode }))
-      const day = await screen.findByRole('region', { name: '12月19日（土）' })
+      if (mode === '週')
+        await user.click(await screen.findByRole('button', { name: /^12月19日（土）、/ }))
+      const day =
+        mode === '週'
+          ? await screen.findByRole('dialog')
+          : await screen.findByRole('region', { name: '12月19日（土）' })
       const row = await within(day).findByRole('listitem')
       expect(row).toHaveTextContent('スイミング')
-      expect(row).toHaveTextContent('13:30 – 15:30')
+      expect(row).toHaveTextContent(mode === '週' ? '13:30 〜 15:30' : '13:30 – 15:30')
       expect(calls.some((c) => /^GET \/api\/car(?:\?|$)/.test(c.key))).toBe(false)
       await user.click(within(row).getByText('13:30'))
       expect(await screen.findByRole('heading', { name: 'スイミング' })).toBeVisible()
@@ -269,7 +274,7 @@ describe('予定と車のタイムライン', () => {
     },
   )
 
-  it('月・週・リストで終日、車、予定の順。日を選び直すとその日の明細が先頭になる', async () => {
+  it('月・週・リストで終日、車、予定の順。週では日別シートを開き直せる', async () => {
     const user = userEvent.setup()
     const car = {
       id: 'c',
@@ -290,31 +295,39 @@ describe('予定と車のタイムライン', () => {
     render(<SchedulePage userId="u1" today={TODAY} />)
     for (const mode of ['月', '週', 'リスト']) {
       await user.click(screen.getByRole('button', { name: mode }))
-      const day = await screen.findByRole('region', { name: '12月19日（土）' })
+      if (mode === '週')
+        await user.click(await screen.findByRole('button', { name: /^12月19日（土）、/ }))
+      const day =
+        mode === '週'
+          ? await screen.findByRole('dialog')
+          : await screen.findByRole('region', { name: '12月19日（土）' })
       const entries = await within(day).findAllByRole('listitem')
       expect(entries).toHaveLength(3)
       expect(entries[0]).toHaveTextContent('記念日')
       expect(entries[1]).toHaveTextContent('車の予約')
       expect(entries[2]).toHaveTextContent('スイミング')
+      if (mode === '週') {
+        await user.click(within(day).getByRole('button', { name: '閉じる' }))
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      }
     }
     await user.click(screen.getByRole('button', { name: '週' }))
+    await user.click(await screen.findByRole('button', { name: /^12月19日（土）、/ }))
     await screen.findByText('15:30〜24:00')
     fireEvent(window, new Event('offline'))
     expect(screen.queryByText('15:30〜24:00')).toBeNull()
     expect(screen.getByText(/車の空きは確認できません/)).toBeVisible()
     fireEvent(window, new Event('online'))
     await screen.findByText('15:30〜24:00')
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '閉じる' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     await user.click(
-      await screen.findByRole('button', { name: '12月18日（金）、予定0件、車の予約あり' }),
+      await screen.findByRole('button', { name: /^12月18日（金）、予定0件、車の予約あり/ }),
     )
-    const other = screen.getByRole('region', { name: '12月18日（金）' })
+    const other = await screen.findByRole('dialog', { name: '12月18日（金）' })
     expect(other).toHaveTextContent('車の予約')
     expect(other).toHaveTextContent('24:00')
     expect(other).not.toHaveTextContent('予定なし')
-    expect(
-      other.compareDocumentPosition(screen.getByText('今週のほかの日')) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
   })
 })
 
