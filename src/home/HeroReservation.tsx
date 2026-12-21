@@ -3,16 +3,14 @@ import { ChevronRight } from 'lucide-react'
 import type { Member } from '@/schedule/types'
 import { MemberAvatar } from './MemberAvatar'
 
-/** 車が描かれるときは左上、予約中は路面に表示する。次の予約の情報だけを使う。 */
+/** 車の有無を問わず、次の予約だけを左側の小さなカードに表示する。 */
 export function HeroReservation({
-  strip,
   showCar,
   time,
   by,
   member,
   onClick,
 }: {
-  strip: boolean
   showCar: boolean
   time: string
   by?: string
@@ -24,7 +22,7 @@ export function HeroReservation({
     <Tag
       type={onClick ? 'button' : undefined}
       onClick={onClick}
-      className={`hero-reservation ${strip ? 'hero-reservation-strip' : 'hero-reservation-compact'} ${onClick ? 'hero-press' : ''}`}
+      className={`hero-reservation hero-reservation-compact ${onClick ? 'hero-press' : ''}`}
     >
       <span className="hero-reservation-label">
         <span className="sr-only">次の車の予約</span>

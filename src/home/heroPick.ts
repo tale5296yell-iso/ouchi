@@ -4,9 +4,9 @@ import { jstHour } from './weatherScene'
 
 /*
  * ホームの主役と補足カードを選ぶ（段階U2 の U2-1。docs/plans/home-u2.md の 4章）。純粋な関数。
- * 優先順：1a 車の重なり → 1b アレルギー → 2 予約中 → 3 次の予約まで60分以内 → 4 夜の準備 → 5 次の予定が3時間以内 → 6 通常時。
+ * 優先順：1a 車の重なり → 1b アレルギー → 2 利用中 → 3 次の予約まで60分以内 → 4 夜の準備 → 5 次の予定が3時間以内 → 6 通常時。
  * 押した先（target）は U2-3：車はその予約の詳細、予定はその回の詳細のシート
- * 車の文は予約の話にとどめ、出発・送迎・返却・車の所在は推測しない（「送迎」「出発」「返却」は使わない）。
+ * 「利用中」は予約の時間内を指す。実際の出発・送迎・返却・車の所在は推測しない。
  * 取得中・失敗のときは「空いています」と言わない（7章）。
  */
 
@@ -52,7 +52,7 @@ export type HeroInput = {
   events?: HeroEvent[]
   /** 取得成功・1件以上のときだけ渡す。0 は保存済みの完了。 */
   prepRemaining?: number
-  /** 持ち物が主役のままチェックを保存中。警告・予約中・未確認を優先する。 */
+  /** 持ち物が主役のままチェックを保存中。警告・利用中・未確認を優先する。 */
   prepPending?: boolean
 }
 
@@ -78,7 +78,7 @@ export type Hero = {
   support?: { label: string; value: string; by?: string; target?: HeroTarget }
   /** 主役を押した先（無ければ押せない） */
   target?: HeroTarget
-  /** 背景の家の絵：予約中なら away */
+  /** 背景の家の絵：利用中なら away */
   away: boolean
   /** 主役の文の言い方を変えるための印（警告は目立たせる） */
   tone: 'normal' | 'warn'
@@ -101,7 +101,7 @@ export function pickHero(input: HeroInput): Hero {
   const away = Boolean(current)
   const who = (r: HeroCar) => (r.mine ? '自分' : nameOf(r.reservedBy) || '家族')
   const today = jstDay(now)
-  // 予約中の終了時刻と、切れ目なく続く次の予約の開始時刻に使う。
+  // 利用中の終了時刻と、切れ目なく続く次の予約の開始時刻に使う。
   const dayOf = (sec: number) => {
     if (jstDay(sec) === today) return ''
     if (jstDay(sec) === today + 1) return '明日'
@@ -145,7 +145,7 @@ export function pickHero(input: HeroInput): Hero {
       tone: 'warn',
     }
   }
-  // 2 予約中（取得中・失敗でも、10分以内の控えの「今の予約」は出してよい）
+  // 2 利用中（取得中・失敗でも、10分以内の控えの「今の予約」は出してよい）
   if (current) {
     // 続けて始まる予約（深夜0時をまたいでも、終わりの時刻と始まりが同じなら続き）
     const following = future.find((r) => r.startAt === current.endAt)
@@ -172,7 +172,7 @@ export function pickHero(input: HeroInput): Hero {
     const day = dayOf(current.endAt)
     return {
       kind: '2',
-      lines: ['予約中'],
+      lines: ['利用中'],
       ...(day ? { day } : {}),
       big: hhmm(current.endAt),
       after: 'まで',

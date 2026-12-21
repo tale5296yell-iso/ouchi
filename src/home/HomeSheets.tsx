@@ -330,7 +330,7 @@ function EventSheetBody({
 function carStatusText(c: { startAt: number; endAt: number }, now: number) {
   if (now >= c.endAt) return { text: '終わりました', live: false }
   if (now >= c.startAt)
-    return { text: `予約中・あと${durationText(c.endAt - now)}で終わり`, live: true }
+    return { text: `利用中・あと${durationText(c.endAt - now)}で終わり`, live: true }
   const min = Math.ceil((c.startAt - now) / 60)
   if (min <= 60) return { text: `あと${min}分で始まります`, live: false }
   return { text: `${dayWord(c.startAt, now)} ${hhmm(c.startAt)}から`, live: false }

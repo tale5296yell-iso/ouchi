@@ -43,7 +43,16 @@ describe('主役の選び方（pickHero）', () => {
     expect(h.support?.label).toBe('次の車の予約')
   })
 
-  it('2：予約中は「予約中」と終了時刻。続く予約は「15:30 から次の予約」で、空きと読ませない', () => {
+  it('開始時刻に「利用中」に切り替え、終了時刻には家の絵に車を戻す', () => {
+    const reservation = car({ startAt: NOW, endAt: NOW + 3600 })
+    const show = (now: number) => pickHero(base({ now, car: { kind: 'ok', list: [reservation] } }))
+    expect(show(NOW - 1)).toMatchObject({ kind: '3', away: false })
+    expect(show(NOW)).toMatchObject({ lines: ['利用中'], away: true })
+    expect(show(reservation.endAt - 1)).toMatchObject({ lines: ['利用中'], away: true })
+    expect(show(reservation.endAt)).toMatchObject({ kind: '6', away: false })
+  })
+
+  it('2：予約時間内は「利用中」と終了時刻。続く予約は開始時刻を示し、空きと読ませない', () => {
     const now = car({ startAt: NOW - 600, endAt: NOW + 3600 })
     const following = car({
       id: 'c2',
@@ -54,7 +63,7 @@ describe('主役の選び方（pickHero）', () => {
     })
     const h = pickHero(base({ car: { kind: 'ok', list: [now, following] } }))
     expect(h.kind).toBe('2')
-    expect(h.lines).toEqual(['予約中'])
+    expect(h.lines).toEqual(['利用中'])
     expect(h.after).toBe('まで')
     expect(h.by).toBe('ママ')
     expect(h.support?.label).toBe('次の予約')
@@ -172,7 +181,7 @@ describe('ホームの上部（HomeHero）', () => {
         Response.json({ error: { code: 'kondate_closed', message: 'x' } }, { status: 403 }),
     })
 
-  it('今日の日付を見出しにし、予約中は away の絵と予約者を表示する', async () => {
+  it('今日の日付を見出しにし、利用中は away の絵と予約者を表示する', async () => {
     const t = Math.floor(Date.now() / 1000)
     serve([
       {
@@ -187,8 +196,8 @@ describe('ホームの上部（HomeHero）', () => {
     render(<HomeHero />)
     expect(screen.getByRole('heading', { level: 1, name: /^ホーム/ })).toBeInTheDocument()
     expect(await screen.findByText('はな')).toBeVisible()
-    expect(screen.getByText('予約中')).toBeVisible()
-    expect(screen.getByRole('img', { name: '家の絵（車の予約中）' })).toHaveAttribute(
+    expect(screen.getByText('利用中')).toBeVisible()
+    expect(screen.getByRole('img', { name: '家の絵（車を利用中）' })).toHaveAttribute(
       'src',
       expect.stringMatching(/^\/api\/assets\/home-image\?state=away&scene=(day|sunset|night)$/),
     )
