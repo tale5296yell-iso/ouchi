@@ -150,7 +150,7 @@ function PantryRow({
   const longPress = useLongPress(() => setMenuOpen(true))
   return (
     <li className="flex min-h-14 flex-wrap items-center gap-2 border-t px-4 py-1">
-      <span className="flex min-w-0 flex-1 items-center gap-1">
+      <span className="flex min-w-[5.5rem] flex-1 items-center gap-1">
         <span
           {...longPress}
           style={{ WebkitTouchCallout: 'none' }}

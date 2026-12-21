@@ -1,4 +1,4 @@
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, ShoppingBasket } from 'lucide-react'
 import { useId, useState } from 'react'
 
 import type { Member, NgFood } from '@/kondate/api'
@@ -18,7 +18,8 @@ import { ShoppingRow } from './ShoppingRow'
 type RowItem = ShoppingItem & { weekly?: boolean }
 
 type Props = {
-  sectionId: ShoppingItem['section']
+  /** 売り場を指定しない場合は、両週のリストに並ぶ手動・毎週品目のまとまり */
+  sectionId?: ShoppingItem['section']
   items: RowItem[]
   settling: ReadonlySet<string>
   members: Map<string, Member>
@@ -52,7 +53,7 @@ export function CategorySection({
   const [doneOpen, setDoneOpen] = useState(false)
   const listId = useId()
   const doneId = useId()
-  const section = sectionById[sectionId]
+  const section = sectionId ? sectionById[sectionId] : { label: '毎週・手動追加', emoji: null }
 
   // チェック直後の品目は、端末への保存が終わる前から「チェック済み」として見せる（楽観的な表示）
   const shown = items.map((i) => (settling.has(i.id) && !i.checked ? { ...i, checked: true } : i))
@@ -81,7 +82,7 @@ export function CategorySection({
   return (
     <section
       aria-label={section.label}
-      className="overflow-hidden rounded-lg border bg-card shadow-sm dark:shadow-none"
+      className="overflow-hidden rounded-2xl border bg-card shadow-sm dark:shadow-none"
     >
       <h2>
         <button
@@ -89,12 +90,12 @@ export function CategorySection({
           aria-expanded={open}
           aria-controls={listId}
           onClick={() => setOpen(!open)}
-          className="flex min-h-14 w-full items-center gap-3 px-4 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          className="flex min-h-12 w-full items-center gap-3 px-4 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
         >
           <span aria-hidden className="text-2xl">
-            {section.emoji}
+            {section.emoji ?? <ShoppingBasket className="size-5 text-kondate-strong" />}
           </span>
-          <span className="flex-1 font-heading text-lg font-bold">{section.label}</span>
+          <span className="flex-1 font-heading text-base font-bold">{section.label}</span>
           <span className="text-sm text-muted-foreground tabular-nums">
             {remaining === 0 ? 'そろった' : `残り ${remaining}`}
           </span>
@@ -110,8 +111,8 @@ export function CategorySection({
 
       {open && (
         <div id={listId} className="border-t px-1 pb-1">
-          {active.length > 0 && <ul>{active.map(row)}</ul>}
-          {done.length > 0 && (
+          {!sectionId ? <ul>{shown.map(row)}</ul> : active.length > 0 && <ul>{active.map(row)}</ul>}
+          {sectionId && done.length > 0 && (
             <div className={cn(active.length > 0 && 'border-t')}>
               <button
                 type="button"

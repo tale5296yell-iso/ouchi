@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import type { SectionId } from '@/kondate/api/schema'
-import { addDays, fromLocalDate, today } from '@/kondate/lib/date'
+import { addDays, fromLocalDate, startOfWeek, today } from '@/kondate/lib/date'
 import { normalizeFoodName } from '@/kondate/lib/foodCatalog'
 import { newId } from '@/kondate/lib/id'
 import {
@@ -24,14 +24,16 @@ import { rememberItemName } from './shopping'
 import { requestSync } from './sync'
 
 /*
- * 「来週用」の買い物リストの、端末での読み書き（計算は src/lib/nextWeekList.ts）。
+ * 「来週用」と「今週分」の買い物リストの、端末での読み書き（計算は lib/nextWeekList.ts）。
  * チェックは「買った」の印として Dexie に書き、outbox に積んで家族と共有する（サーバーでは list='next'）。
  * 手で足した品目（手動追加）も同じ表に置き、同じ流れで家族と共有する。
  * 献立から計算した材料は、オフラインの店でも見られるよう端末に写しを置く。
  */
 
 const SNAPSHOT_KEY = 'kondate:next-list'
+const EARLIER_KEY = 'kondate:current-list'
 
+// week は材料を集計した初日。来週用は従来どおり月曜、今週分は今日から。
 type Snapshot = { week: string; items: NextIngredient[] }
 
 export function useNextMarks(week: string): NextMark[] | undefined {
@@ -48,14 +50,28 @@ export function useWeeklyItems(): NextMark[] | undefined {
   return useLiveQuery(() => db.nextMarks.where('week').equals(WEEKLY).toArray(), [])
 }
 
-/** 献立から計算した材料の写しを置く（オフラインで献立が読めないときに使う） */
-export function saveNextSnapshot(week: string, items: NextIngredient[]) {
-  writeJson(SNAPSHOT_KEY, { week, items } satisfies Snapshot)
+/** 読み込みの順番を問わず、後の週を従来の鍵に、前の週を別の鍵に置く。 */
+export function saveNextSnapshot(week: string, items: NextIngredient[], from = week) {
+  if (startOfWeek(from) !== week) return
+  const snapshot: Snapshot = { week: from, items }
+  const last = readJson<Snapshot>(SNAPSHOT_KEY)
+  if (last && last.week > addDays(week, 6)) {
+    writeJson(EARLIER_KEY, snapshot)
+    return
+  }
+  // 月曜に来週の献立が先に読めても、先週保存した今週分（旧版を含む）を残す。
+  if (last && last.week < week && last.week >= addDays(week, -7)) writeJson(EARLIER_KEY, last)
+  writeJson(SNAPSHOT_KEY, snapshot)
 }
 
-export function loadNextSnapshot(week: string): NextIngredient[] | null {
-  const s = readJson<Snapshot>(SNAPSHOT_KEY)
-  return s && s.week === week ? s.items : null
+/** 前日までの材料を含む写しは、そのまま今日からの分として見せない。 */
+export function loadNextSnapshot(week: string, from = week): NextIngredient[] | null {
+  if (startOfWeek(from) !== week) return null
+  for (const key of [SNAPSHOT_KEY, EARLIER_KEY]) {
+    const s = readJson<Snapshot>(key)
+    if (s?.week === from && Array.isArray(s.items)) return s.items
+  }
+  return null
 }
 
 /** 来週用の品目の名前（「AI に頼む」で来週の材料を二重に足さないため） */
@@ -167,10 +183,14 @@ async function weekMarksOf(weeklyId: string): Promise<NextMark[]> {
 }
 
 /**
- * 来週用に足す。weekly なら毎週買うものとして登録する。
- * 同じ名前がもう毎週に入っていれば、二重にせずその登録を書き換え、今週分は買っていない状態に戻す
+ * 週をまたいで共通の品目を足す。weekly なら毎週買うものとして登録する。
+ * 同じ名前がもう毎週に入っていれば、登録は書き換え、表示中の週だけ買っていない状態に戻す。
  */
-export async function addNextItem(input: NewNextItem, weekly = false): Promise<void> {
+export async function addNextItem(
+  input: NewNextItem,
+  weekly = false,
+  week = nextWeekStart(today()),
+): Promise<void> {
   rememberItemName(input.name, input.section)
   if (weekly) {
     const key = normalizeFoodName(input.name)
@@ -178,7 +198,7 @@ export async function addNextItem(input: NewNextItem, weekly = false): Promise<v
       (m) => normalizeFoodName(m.name) === key,
     )
     if (same) {
-      const marks = await weekMarksOf(same.id)
+      const marks = (await weekMarksOf(same.id)).filter((m) => m.week === week)
       // 登録の中身は update で送る（サーバーは既存の行への add では、チェックの状態しか反映しない）
       await writeNext(same.id, 'update', async () => {
         await db.nextMarks.update(same.id, input)
@@ -209,7 +229,7 @@ export async function addNextItem(input: NewNextItem, weekly = false): Promise<v
 }
 
 /**
- * 手で足した品目を直す。id は画面の行の id（week はいま出している来週）。
+ * 手で足した品目を直す。id は画面の行の id（week は表示している週）。
  * 「毎週入れる」を切り替えたら、登録の形を入れ替える（買った印は引き継ぐ）
  */
 export async function updateNextItem(
@@ -314,13 +334,14 @@ async function deleteMarks(marks: NextMark[]) {
 }
 
 /**
- * 週が変わったら、前の週までの印を消す（来週用のリストは新しい来週の分に入れ替わる）。
+ * 来週の月曜を基準に、今週と来週の購入・非表示の印を残し、先週以前の印を消す。
  * 手で足した品目は、まだ買っていなければ残し、今週の月曜より前に買ったものだけを消す。
  * 毎週買うものは登録を残し、前の週の印だけが消える
  */
-export async function pruneOldNextMarks(week: string) {
-  const thisMonday = fromLocalDate(addDays(week, -7)).getTime()
-  const old = await db.nextMarks.where('week').below(week).toArray()
+export async function pruneOldNextMarks(nextMonday: string) {
+  const monday = addDays(nextMonday, -7)
+  const thisMonday = fromLocalDate(monday).getTime()
+  const old = await db.nextMarks.where('week').below(monday).toArray()
   const staleManual = (await db.nextMarks.where('week').equals(MANUAL_WEEK).toArray()).filter((m) =>
     isStaleManual(m, thisMonday),
   )

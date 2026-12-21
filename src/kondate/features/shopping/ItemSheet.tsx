@@ -236,7 +236,7 @@ export function ItemSheet({
                 describedBy={ids.weekly}
               />
               <p id={ids.weekly} className="text-sm text-muted-foreground">
-                パンや牛乳など、毎週買うものに。買ったあとも、月曜になるとまた並びます。やめるときは、オフにするか削除します。
+                オンなら今週分と来週用で別々にチェックできます。オフなら購入のチェックは両週で共通です。登録の変更や削除は両方の週に反映されます。
               </p>
             </div>
           )}

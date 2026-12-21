@@ -22,10 +22,12 @@ import {
   useShoppingItems,
 } from '@/kondate/db/shopping'
 import { useIsOffline } from '@/kondate/db/sync'
+import { startOfWeek } from '@/kondate/lib/date'
 import { normalizeFoodName } from '@/kondate/lib/foodCatalog'
 import { useOperatorId } from '@/kondate/lib/operator'
 import { sections } from '@/kondate/lib/sections'
 import { readJson, writeJson } from '@/kondate/lib/storage'
+import { useToday } from '@/kondate/lib/useToday'
 import { cn } from '@/kondate/lib/utils'
 import { AddFab } from './AddFab'
 import { CategorySection } from './CategorySection'
@@ -67,17 +69,26 @@ export function ShoppingPage() {
     writeJson(TAB_KEY, v)
   }
   const pantryKeys = usePantryKeys()
-  const label = tabs.find(([v]) => v === tab)?.[1] ?? ''
+  const today = useToday()
+  const monday = startOfWeek(today)
+  const [shown, setShown] = useState<string | null>(null)
+  const current = shown === monday
+  const [addSlot, setAddSlot] = useState<HTMLDivElement | null>(null)
+  const tabLabel = (value: Tab) =>
+    value === 'next' && current ? '今週分' : tabs.find(([v]) => v === value)?.[1]
 
   return (
-    <>
-      <AppHeader title="買い物" />
+    <div>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+        <AppHeader title="買い物" />
+        <div ref={setAddSlot} className="empty:hidden" />
+      </div>
       <div
         role="tablist"
         aria-label="表示の切り替え"
-        className="mb-4 grid grid-cols-3 gap-1 rounded-lg bg-muted p-1"
+        className="mb-3 grid grid-cols-3 gap-1 rounded-2xl bg-muted p-1"
       >
-        {tabs.map(([value, text]) => (
+        {tabs.map(([value]) => (
           <button
             key={value}
             type="button"
@@ -85,24 +96,36 @@ export function ShoppingPage() {
             aria-selected={tab === value}
             onClick={() => setTab(value)}
             className={cn(
-              'h-12 rounded-md text-base outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
-              tab === value ? 'bg-card font-bold shadow-sm' : 'text-muted-foreground',
+              'min-h-11 rounded-xl text-base outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+              tab === value
+                ? 'bg-card font-bold shadow-sm inset-ring inset-ring-current'
+                : 'text-muted-foreground',
+              tab === value &&
+                value === 'next' &&
+                (current ? 'text-home-strong' : 'text-kondate-strong'),
             )}
           >
-            {text}
+            {tabLabel(value)}
           </button>
         ))}
       </div>
-      <div role="tabpanel" aria-label={label}>
+      <div role="tabpanel" aria-label={tabLabel(tab)}>
         {tab === 'next' ? (
-          <NextWeekList pantryKeys={pantryKeys} />
+          <NextWeekList
+            key={monday}
+            today={today}
+            current={current}
+            onCurrent={(on) => setShown(on ? monday : null)}
+            addSlot={addSlot}
+            pantryKeys={pantryKeys}
+          />
         ) : tab === 'buy' ? (
           <BuyList pantryKeys={pantryKeys} />
         ) : (
           <PantryView />
         )}
       </div>
-    </>
+    </div>
   )
 }
 
