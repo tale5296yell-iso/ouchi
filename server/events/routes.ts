@@ -1,5 +1,4 @@
 import { type Context, Hono } from 'hono'
-
 import { requireMember, requireUser } from '../auth/require'
 import {
   blockedByRules,
@@ -20,6 +19,8 @@ import { type Exception, occurrences } from './occurrences'
 import { countBefore, isOccurrence, jstYmd, lastEnd, parseRule, withEnd } from './rrule'
 import { indexExceptions, scheduleQueries } from './schedule'
 import { type EventRecord, type EventView, projectEventFor, type Visibility } from './share'
+import { moveShoppingLinks, shoppingLinksChanged } from './shoppingLinks'
+import { shoppingToken } from './shoppingToken'
 
 /*
  * 予定の API（PR 2-1。1回だけの予定。繰り返しは 2-5a）。architecture.md の 3.3・4章・5章。
@@ -160,11 +161,16 @@ async function calendar(c: C, from: number, to: number) {
   records.sort((a, b) => a.startAt - b.startAt || a.endAt - b.endAt || a.id.localeCompare(b.id))
   const reservations = cars.results as HomeCar[]
   const match = carMatcher(userId, role, reservations)
+  const requestTokens = role !== 'child' && c.req.query('preparation') === '1'
+  const tokens = new Map<string, Promise<string>>()
   const events: EventView[] = []
   const pairs: { eventIndex: number; carIndex: number }[] = []
   for (const record of records) {
     const event = projectEventFor(userId, record)
     if (!event) continue
+    if (requestTokens && event.visibility === 'full' && !tokens.has(event.id)) {
+      tokens.set(event.id, shoppingToken(c.env.SESSION_PEPPER, event.id, record.version))
+    }
     const carIndex = match(record)
     if (carIndex !== undefined) pairs.push({ eventIndex: events.length, carIndex })
     events.push(event)
@@ -174,6 +180,13 @@ async function calendar(c: C, from: number, to: number) {
     events,
     reservations: reservations.map((r) => projectCarFor(userId, r)),
     pairs,
+    ...(requestTokens
+      ? {
+          shoppingTokens: await Promise.all(
+            [...tokens].map(async ([eventId, t]) => ({ eventId, token: await t })),
+          ),
+        }
+      : {}),
   })
 }
 
@@ -860,16 +873,29 @@ events.patch('/:id', async (c) => {
     } else if (rule && ruleReq === null) {
       ruleStmts = removeRuleStatements(c, id, xGuard, now, isAllDayCar(rec, rule))
     }
+    const shopping =
+      moving || (!rec.rrule && f.rrule)
+        ? await moveShoppingLinks(
+            db,
+            c.get('me').familyId,
+            id,
+            rec.rrule ? rec.startAt : 0,
+            { ...f, id },
+            xGuard,
+          )
+        : []
     const results = await db.batch([
       ...carStmts,
       ...xStmts,
       ...offStmts,
       ...ruleStmts,
+      ...shopping,
       ...memberStatements(c, id, f.memberIds, rec.version, done),
       update,
     ])
     changed = results[results.length - 1]?.meta.changes ?? 0
-  } catch {
+  } catch (error) {
+    if (shoppingLinksChanged(error)) return conflict(c, rec)
     // 同じ回の予約が同時に作られた（一意の制約）など。batch は丸ごと戻っている
     changed = 0
   }
@@ -1113,6 +1139,14 @@ events.put('/:id/occurrences/:key', async (c) => {
            location = excluded.location, memo = excluded.memo, updated_at = excluded.updated_at`,
       )
       .bind(id, key, ...row, now, now, id, rec.version),
+    ...(row[0] === 'cancelled'
+      ? [
+          db
+            .prepare(`DELETE FROM event_shopping
+              WHERE family_id = ? AND event_id = ? AND occurrence_key = ? AND ${guard}`)
+            .bind(c.get('me').familyId, id, key, id, rec.version),
+        ]
+      : []),
     ...carStmts,
     db
       .prepare(
@@ -1277,7 +1311,18 @@ events.post('/:id/split', async (c) => {
   const now = nowSec()
   const guard = 'EXISTS (SELECT 1 FROM events WHERE id = ? AND version = ? AND deleted_at IS NULL)'
   const g = [id, rec.version]
-  const results = await db.batch([
+  const shopping = await moveShoppingLinks(
+    db,
+    me.familyId,
+    id,
+    key,
+    { ...nf, id: newId },
+    {
+      sql: guard,
+      args: g,
+    },
+  )
+  const batch = db.batch([
     db
       .prepare(
         `INSERT INTO events (id, family_id, owner_user_id, visibility, title, location, memo, category,
@@ -1356,6 +1401,7 @@ events.post('/:id/split', async (c) => {
           now,
         })
       : []),
+    ...shopping,
     // 旧の繰り返しに残った分割点以降の例外は消す
     db
       .prepare(
@@ -1380,6 +1426,10 @@ events.post('/:id/split', async (c) => {
         rec.version,
       ),
   ])
+  const results = await batch.catch((error) => {
+    if (shoppingLinksChanged(error)) return []
+    throw error
+  })
   if (!results[results.length - 1]?.meta.changes) {
     const cur = await findVisible(c, id)
     return cur ? conflict(c, cur) : notFound(c)

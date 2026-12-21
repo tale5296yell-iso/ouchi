@@ -28,7 +28,17 @@ describe('移行', () => {
         .replace(/--.*$/gm, '')
         .replace(/'[^']*'/g, "''")
         .toUpperCase()
-      expect(sql, f).not.toMatch(/\b(DROP|DELETE|UPDATE|RENAME|REPLACE)\b/)
+      // 0019 の新表の外部キーは、取込取消で元の品が消えた時に関連を外すもの。
+      // 移行時に実行する削除文は引き続き禁止。新表の定義末尾だけを区別する。
+      let statements = sql
+      if (f === '0019_event_shopping.sql') {
+        expect(sql.trim()).toMatch(/^CREATE TABLE EVENT_SHOPPING \([^;]+\);$/)
+        statements = sql.replace(
+          /REFERENCES KONDATE_SHOPPING_ITEMS\(FAMILY_ID, ID\) ON DELETE CASCADE\s*\);\s*$/,
+          'REFERENCES KONDATE_SHOPPING_ITEMS(FAMILY_ID, ID));',
+        )
+      }
+      expect(statements, f).not.toMatch(/\b(DROP|DELETE|UPDATE|RENAME|REPLACE)\b/)
       for (const m of sql.matchAll(/ALTER\s+TABLE\s+\w+\s+(\w+)/g)) expect(m[1], f).toBe('ADD')
     }
   })
@@ -60,6 +70,7 @@ describe('移行', () => {
       'event_exceptions',
       'event_members',
       'event_reminders',
+      'event_shopping',
       'events',
       'families',
       'garbage_exceptions',
