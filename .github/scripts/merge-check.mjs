@@ -334,9 +334,18 @@ function checkReviews({ get, repo, number, pull, labels, files, threshold, risk,
     if (reviews.some((r) => r.state === 'CHANGES_REQUESTED' && r.commit_id !== head))
       reasons.push('以前の変更要求の解消を確認してください')
     // 旧ラベルが消えていても、既に届いた現版の必須・失敗を見逃さない。
-    if (!policy.required.includes('claude') &&
-        ['pending', 'findings', 'invalid'].includes(evidence('claude', head)))
-      reasons.push('Claude の確認状況または未解決の指摘を確認してください')
+    if (!policy.required.includes('claude')) {
+      // ラベルが外れた場合も、未確認のコミットを飛ばして最新の実判定を探す。
+      // 既に自動修正を照合した場合は修正前の指摘を再度数えない。
+      const start = follow ? commits.indexOf(fixed.next) : 0
+      for (const version of commits.slice(start).reverse()) {
+        const status = evidence('claude', version)
+        if (status === 'missing') continue
+        if (status !== 'clean')
+          reasons.push('Claude の確認状況または未解決の指摘を確認してください')
+        break
+      }
+    }
     const byCodex = (item) => item.user?.type === 'Bot' &&
       item.user.login === (bot || 'chatgpt-codex-connector[bot]')
     if (
