@@ -1,6 +1,7 @@
 import { jstMidnight } from './garbage/days'
+import { app } from './index'
 import { planPrep, prepDue, prepMessage } from './prep/notify'
-import { api, invite, join, login, setup, setupFamily, type TestEnv } from './test/login'
+import { APP, api, invite, join, login, setup, setupFamily, type TestEnv } from './test/login'
 import { forecastOf } from './weather/routes'
 
 /* 明日の準備と天気（server/prep/・server/weather/。段階4の 4-3〜4-5） */
@@ -131,6 +132,109 @@ describe('明日の準備の手入力', () => {
     ]) {
       expect((await api(env, admin, '/prep/items', 'POST', body)).status).toBe(400)
     }
+  })
+})
+
+describe('予定から家族の持ち物をまとめて準備', () => {
+  function viewer(s: Awaited<ReturnType<typeof family>>, user = s.adminId) {
+    const member = s.db
+      .prepare('SELECT id, family_id FROM members WHERE user_id = ?')
+      .get(user) as { id: string; family_id: string }
+    return { 'X-Prep-User': user, 'X-Prep-Member': member.id, 'X-Prep-Family': member.family_id }
+  }
+
+  function request(
+    env: TestEnv,
+    cookie: string,
+    headers: Record<string, string>,
+    path: string,
+    method: string,
+    body?: unknown,
+  ) {
+    return app.request(
+      `${APP}/api/prep/${path}`,
+      {
+        method,
+        headers: { cookie, origin: APP, 'content-type': 'application/json', ...headers },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      },
+      env,
+    )
+  }
+
+  it('同日分を一括で追加し、夫婦の同時操作や再送でも重複やチェックの巻き戻りがない', async () => {
+    const s = await family()
+    const body = { date: DATE, titles: [' 水筒 ', 'お弁当', '水筒'] }
+    const add = () => request(s.env, s.admin, viewer(s), 'packing', 'POST', body)
+    const res = await Promise.all([
+      add(),
+      request(s.env, s.spouse, viewer(s, s.spouseId), 'packing', 'POST', body),
+    ])
+    expect(res.map((r) => r.status)).toEqual([200, 200])
+    const { items } = (await res[0].json()) as { items: { id: string }[] }
+    expect(items).toEqual([
+      expect.objectContaining({ title: '水筒', kind: 'item', memberId: null, checked: false }),
+      expect.objectContaining({ title: 'お弁当', kind: 'lunch', memberId: null, checked: false }),
+    ])
+    s.db.exec("UPDATE members SET role = 'child' WHERE role = 'adult'")
+    const headers = viewer(s, s.spouseId)
+    expect((await request(s.env, s.spouse, headers, 'packing', 'POST', body)).status).toBe(403)
+    expect(
+      (await request(s.env, s.spouse, headers, `items/${items[0].id}`, 'PATCH', { checked: true }))
+        .status,
+    ).toBe(200)
+    expect(await (await add()).json()).toEqual({
+      items: [{ ...items[0], checked: true }, items[1]],
+    })
+  })
+
+  it('利用者・所属の切り替えと照合情報の不足では取得・追加・チェックをすべて拒否する', async () => {
+    const s = await family()
+    const headers = viewer(s, s.spouseId)
+    const body = { date: DATE, titles: ['水筒'] }
+    const other = await moveToOtherFamily(s)
+    const current = viewer(s, s.spouseId)
+    const first = await request(s.env, other, current, 'packing', 'POST', body)
+    const { items } = (await first.json()) as { items: { id: string }[] }
+    for (const stale of [
+      headers,
+      { ...current, 'X-Prep-User': s.adminId },
+      { ...current, 'X-Prep-Member': 'm-old' },
+      { 'X-Prep-User': s.spouseId } as Record<string, string>,
+    ]) {
+      for (const res of [
+        await request(s.env, other, stale, `items?date=${DATE}`, 'GET'),
+        await request(s.env, other, stale, 'packing', 'POST', { date: DATE, titles: ['着替え'] }),
+        await request(s.env, other, stale, `items/${items[0].id}`, 'PATCH', { checked: true }),
+      ]) {
+        expect(res.status).toBe(403)
+        expect(await res.json()).toMatchObject({ error: { code: 'scope_changed' } })
+      }
+    }
+    expect((await request(s.env, other, {}, 'packing', 'POST', body)).status).toBe(403)
+    expect(
+      await (await request(s.env, other, current, `items?date=${DATE}`, 'GET')).json(),
+    ).toEqual({ items })
+  })
+
+  it('不正な品や上限超過は1件も保存せず、重複は上限に含めない', async () => {
+    const s = await family()
+    const add = (titles: string[]) =>
+      request(s.env, s.admin, viewer(s), 'packing', 'POST', { date: DATE, titles })
+    const titles = Array.from({ length: 49 }, (_, i) => `品${i}`)
+    expect((await add(titles)).status).toBe(200)
+    for (const bad of [[], ['追加', ' '], ['追加', '別の品']])
+      expect((await add(bad)).status).toBe(400)
+    const final = await add(['品0', '最後'])
+    expect(final.status).toBe(200)
+    const { items } = (await final.json()) as { items: { title: string }[] }
+    expect(items.map((row) => row.title)).toEqual([...titles, '最後'])
+    const extra = await api(s.env, s.admin, '/prep/items', 'POST', {
+      date: DATE,
+      kind: 'item',
+      title: '上限外',
+    })
+    expect(extra.status).toBe(400)
   })
 })
 

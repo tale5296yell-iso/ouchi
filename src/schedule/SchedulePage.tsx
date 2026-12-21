@@ -5,6 +5,7 @@ import { TitleActions } from '@/app/Layout'
 import { cameFromHome, useSearch } from '@/app/usePath'
 import { ApiError, api } from '@/lib/api'
 import { EventPreparation } from '@/prep/EventPreparation'
+import { PackingScope } from '@/prep/PackingScope'
 import { useEventShopping } from '@/prep/useEventShopping'
 import type { Todo } from '@/todo/types'
 import { Sheet } from '@/ui/Sheet'
@@ -30,7 +31,7 @@ import { EventForm } from './EventForm'
 import { MonthCalendar } from './MonthCalendar'
 import { dayTimeline } from './timeline'
 import { type CarView, type DetailedEvent, type EventView, isDetailed, type Member } from './types'
-import { WeekDashboard, WeekNotices } from './WeekDashboard'
+import { WeekDashboard, WeekHeader, WeekNotices } from './WeekDashboard'
 import { WeekOverview } from './WeekOverview'
 
 /*
@@ -231,6 +232,8 @@ export function SchedulePage({
   }, [reload])
   const grid = monthGrid(month.y, month.m)
   const range = rangeOf(mode, grid, selected)
+  // 日曜0時に返却する前週の車も受け渡しの判定に含める。日別の表示範囲は変えない。
+  const calendarFrom = mode === 'week' ? range.from - 60 : range.from
   // 月・週を動かした瞬間に、前の期間の結果で空き時間を示さない。
   const wantShopping = mode === 'week' && canEditPrep && !!memberId && !!familyId
   const current =
@@ -246,7 +249,7 @@ export function SchedulePage({
     let alive = true
     setData({ status: 'loading' })
     Promise.all([
-      readCalendar(range.from, range.to, wantShopping),
+      readCalendar(calendarFrom, range.to, wantShopping),
       api<{ members: Member[] }>('/family'),
     ])
       .then(([ev, fam]) => {
@@ -263,10 +266,18 @@ export function SchedulePage({
           return
         }
         // 予定と予約の対応は画面だけで使い、月別の控えには加えない。
-        saveMonth(userId, range.from, range.to, ev.events, fam.members, ev.cars)
+        const inRange = ev.events.filter((e) => e.endAt > range.from)
+        saveMonth(
+          userId,
+          range.from,
+          range.to,
+          inRange,
+          fam.members,
+          ev.cars.filter((c) => c.endAt > range.from),
+        )
         setData({
           status: 'ok',
-          events: ev.events,
+          events: inRange,
           cars: ev.cars,
           tokens: document.hidden ? undefined : ev.tokens,
           links: document.hidden ? undefined : ev.links,
@@ -302,7 +313,17 @@ export function SchedulePage({
     return () => {
       alive = false
     }
-  }, [range.from, range.to, reload, userId, memberId, familyId, onMismatch, wantShopping])
+  }, [
+    calendarFrom,
+    range.from,
+    range.to,
+    reload,
+    userId,
+    memberId,
+    familyId,
+    onMismatch,
+    wantShopping,
+  ])
 
   // ホームからの入口（?d=…&e=… / &new=1）
   const search = useSearch()
@@ -657,6 +678,9 @@ export function SchedulePage({
         </div>
       )}
       {mode === 'list' && <div className="flex justify-end">{addButton}</div>}
+      {mode === 'week' && data.status === 'error' && !weekOpen && (
+        <WeekHeader from={range.from} today={today} onMove={move} onSelect={select} />
+      )}
       {mode === 'week' && data.status === 'ok' && (
         <WeekDashboard
           shopping={shopping.missing}
@@ -797,7 +821,7 @@ export function SchedulePage({
               if (!creation?.fromHome) backToMonth(ymdOf(e.startAt))
             }}
             onDeleted={closeCreation}
-            onCancel={closeCreation}
+            onCancel={weekOpen ? () => setCreation(null) : closeCreation}
           />
         ) : (
           <section
@@ -854,14 +878,18 @@ export function SchedulePage({
                   onSelect={select}
                 />
                 {entries.length ? (
-                  <DayTimeline
-                    preparation={preparation}
-                    weekly
-                    entries={entries}
-                    day={selected}
-                    members={members}
-                    openEvent={offline ? () => undefined : openEvent}
-                  />
+                  <PackingScope.Provider
+                    value={memberId && familyId ? { userId, memberId, familyId, onMismatch } : null}
+                  >
+                    <DayTimeline
+                      preparation={preparation}
+                      weekly
+                      entries={entries}
+                      day={selected}
+                      members={members}
+                      openEvent={offline ? () => undefined : openEvent}
+                    />
+                  </PackingScope.Provider>
                 ) : (
                   <p className="ui-card p-4">この日の予定はありません。</p>
                 )}

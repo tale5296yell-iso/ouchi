@@ -1,10 +1,11 @@
 import { Backpack, Check, Luggage, Music, Plus } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { ApiError, api } from '@/lib/api'
 import { dateInput, dayLabel, ymdOf } from '@/schedule/date'
 import type { DetailedEvent } from '@/schedule/types'
 import { Button, Note } from '@/ui/ui'
+import { usePackingScope } from './PackingScope'
 
 const kits = [
   { name: 'お出かけ', icon: Backpack, items: ['水筒', 'タオル', 'お弁当', '帽子', 'おやつ'] },
@@ -20,18 +21,48 @@ type Item = {
   checked: boolean
 }
 
-type Props = { event: DetailedEvent; canEdit: boolean }
-
-export function EventPacking({ event, canEdit }: Props) {
-  // 登録者本人の非公開の予定からも、家族向けの準備を出さない。
-  if (event.visibility !== 'full') return null
-  return <Packing key={`${event.id}:${event.startAt}:${canEdit}`} event={event} canEdit={canEdit} />
+function sharedItems(items: Item[]) {
+  return items.filter((i) => i.memberId === null && i.kind !== 'submit')
 }
 
-function Packing({ event, canEdit }: Props) {
+type Props = { event: DetailedEvent; canEdit: boolean }
+
+type Scope = NonNullable<ReturnType<typeof usePackingScope>>
+// 同じ日の他のパネルに再取得を促す。品物自体は保持しない。
+const listeners = new Set<(viewer: string, date: string | null) => void>()
+
+function scopeChanged(e: unknown) {
+  // 所属変更・権限の変更・セッション切れはいずれも再確認する。
+  return e instanceof ApiError && (e.status === 401 || e.status === 403)
+}
+
+export function EventPacking({ event, canEdit }: Props) {
+  const scope = usePackingScope()
+  // 登録者本人の非公開の予定からも、家族向けの準備を出さない。
+  if (event.visibility !== 'full') return null
+  if (!scope) return <p role="alert">ログイン状態を確認してください。</p>
+  const viewer = JSON.stringify([scope.userId, scope.memberId, scope.familyId])
+  return (
+    <Packing
+      key={`${viewer}:${event.id}:${event.startAt}:${canEdit}`}
+      viewer={viewer}
+      scope={scope}
+      event={event}
+      canEdit={canEdit}
+    />
+  )
+}
+
+function Packing({ event, canEdit, scope, viewer }: Props & { scope: Scope; viewer: string }) {
+  const { userId, memberId, familyId, onMismatch } = scope
+  const headers = useMemo(
+    () => ({ 'X-Prep-User': userId, 'X-Prep-Member': memberId, 'X-Prep-Family': familyId }),
+    [userId, memberId, familyId],
+  )
+  const [denied, setDenied] = useState(false)
   const date = dateInput(event.startAt)
   const [items, setItems] = useState<Item[] | null>(null)
-  const [reload, setReload] = useState(0)
+  const [reload, setReload] = useState(1)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   // 共有済みの件名に応じて開くセットだけを変える。追加する品は必ず本人が選ぶ。
@@ -43,28 +74,59 @@ function Packing({ event, canEdit }: Props) {
   const [picked, setPicked] = useState<string[]>([])
   const [custom, setCustom] = useState('')
   const [adding, setAdding] = useState<boolean | null>(null)
-  const mounted = useRef(false)
+  const changed = useCallback(
+    (source: string, day: string | null) => {
+      if (source !== viewer) return
+      if (day === null) {
+        setDenied(true)
+        setItems(null)
+        setPicked([])
+        setCustom('')
+      } else if (day === date) {
+        setReload((n) => n + 1)
+      }
+    },
+    [date, viewer],
+  )
   useEffect(() => {
-    void reload
-    mounted.current = true
+    listeners.add(changed)
+    return () => {
+      listeners.delete(changed)
+    }
+  }, [changed])
+
+  function refreshOthers() {
+    for (const listener of listeners) if (listener !== changed) listener(viewer, date)
+  }
+  const deny = useCallback(() => {
+    for (const listener of listeners) listener(viewer, null)
+    onMismatch?.()
+  }, [viewer, onMismatch])
+
+  useEffect(() => {
+    if (!reload || busy || denied) return
     let live = true
-    api<{ items: Item[] }>(`/prep/items?date=${date}`)
+    api<{ items: Item[] }>(`/prep/items?date=${date}`, { headers })
       .then(({ items }) => {
         if (!live) return
-        const common = items.filter((i) => i.memberId === null && i.kind !== 'submit')
+        const common = sharedItems(items)
         setItems(common)
         setPicked((prev) => prev.filter((name) => !common.some((i) => i.title === name)))
         setAdding((prev) => prev ?? common.length === 0)
+        setReload(0)
       })
-      .catch(() => {
-        if (live) setError('持ち物を読み込めませんでした。')
+      .catch((e) => {
+        if (!live) return
+        if (scopeChanged(e)) return deny()
+        setItems(null)
+        setError('持ち物を読み込めませんでした。')
       })
     return () => {
       live = false
-      mounted.current = false
     }
-  }, [date, reload])
+  }, [date, reload, busy, denied, headers, deny])
 
+  if (denied) return <p role="alert">ログイン状態を確認してください。</p>
   if (!items)
     return error ? (
       <div className="flex flex-col gap-2">
@@ -95,36 +157,22 @@ function Packing({ event, canEdit }: Props) {
     if (busy || !pending.length) return
     setBusy(true)
     setError('')
-    let refresh = false
     try {
-      // 1件ずつ確定。途中で止まったら、登録済みのものを除いて再試行する。
-      for (const title of pending) {
-        if (!mounted.current) return
-        const body = {
-          date,
-          memberId: null,
-          kind: title === 'お弁当' ? 'lunch' : 'item',
-          title,
-          suggested: true,
-        } as const
-        try {
-          const { id } = await api<{ id: string }>('/prep/items', { method: 'POST', body })
-          setItems((prev) => [...(prev ?? []), { id, ...body, checked: false }])
-        } catch (e) {
-          if (!(e instanceof ApiError && e.status === 409)) throw e
-          refresh = true
-        }
-        setPicked((prev) => prev.filter((name) => name !== title))
-      }
+      // 一度の送信でまとめて保存。画面を閉じても途中までの登録にならない。
+      const response = await api<{ items: Item[] }>('/prep/packing', {
+        method: 'POST',
+        headers,
+        body: { date, titles: pending },
+      })
+      setItems(sharedItems(response.items))
+      setPicked([])
       setCustom('')
       setAdding(false)
+      refreshOthers()
     } catch (e) {
-      setError(`${(e as Error).message} 残りの品をもう一度追加してください。`)
+      if (scopeChanged(e)) return deny()
+      setError((e as Error).message)
     } finally {
-      if (refresh) {
-        setItems(null)
-        setReload((n) => n + 1)
-      }
       setBusy(false)
     }
   }
@@ -133,12 +181,16 @@ function Packing({ event, canEdit }: Props) {
     setError('')
     const checked = !item.checked
     try {
-      await api(`/prep/items/${item.id}`, { method: 'PATCH', body: { checked } })
+      await api(`/prep/items/${item.id}`, { method: 'PATCH', headers, body: { checked } })
       setItems((prev) => prev?.map((i) => (i.id === item.id ? { ...i, checked } : i)) ?? null)
+      refreshOthers()
     } catch (e) {
+      if (scopeChanged(e)) return deny()
       setError((e as Error).message)
-      if (e instanceof ApiError && e.status === 404)
+      if (e instanceof ApiError && e.status === 404) {
         setItems((prev) => prev?.filter((i) => i.id !== item.id) ?? null)
+        refreshOthers()
+      }
     } finally {
       setBusy(false)
     }
@@ -146,7 +198,10 @@ function Packing({ event, canEdit }: Props) {
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div>
-        <h3 className="font-bold">{dayLabel(ymdOf(event.startAt))}の家族共通の持ち物</h3>
+        <h3 className="font-bold">
+          {date !== dateInput(event.endAt - 1) && '初日・'}
+          {dayLabel(ymdOf(event.startAt))}の家族共通の持ち物
+        </h3>
         <Note>この日のほかの予定と共通です。予定日を変えても持ち物は移動しません。</Note>
       </div>
       {items.length > 0 ? (
