@@ -100,6 +100,8 @@
   bottom: calc(5rem + env(safe-area-inset-bottom));
   margin-top: auto;
   margin-bottom: -1.25rem;
+}
+.todo-add > .ui-todo-add {
   box-shadow: 0 3px 10px #45271025;
 }
 .todo-sheet {

@@ -1,13 +1,13 @@
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
-import { DAY, startOfDay, ymdOf } from '@/schedule/date'
+import { DAY, dateInput, startOfDay, ymdOf } from '@/schedule/date'
 import { route } from '@/test/route'
 import { END_OF_DAY } from './group'
 import { todayProgress } from './TodayProgress'
 import { TodoPage } from './TodoPage'
-import type { Todo } from './types'
+import type { HistoryRow, Todo } from './types'
 
 /* Todo のタブ（PR 3-2） */
 
@@ -44,6 +44,30 @@ function serve(todos: Todo[], extra: Record<string, (init?: RequestInit) => Resp
     'GET /api/family': () => Response.json({ members: MEMBERS }),
     ...extra,
   })
+}
+
+/** 一覧と同じ完了情報から履歴を返し、繰り返しの前の回があれば末尾に足す。 */
+function historyOf(items: Todo[], previous: HistoryRow[] = []) {
+  return () =>
+    Response.json({
+      history: [
+        ...items.flatMap((t) =>
+          t.done
+            ? [
+                {
+                  todoId: t.id,
+                  title: t.title,
+                  kind: t.kind,
+                  occurrenceKey: t.occurrenceKey,
+                  completedAt: t.done.at,
+                  completedBy: t.done.by,
+                },
+              ]
+            : [],
+        ),
+        ...previous,
+      ],
+    })
 }
 
 describe('やることの追加と戻る操作', () => {
@@ -166,7 +190,7 @@ describe('Todo のタブ', () => {
     serve([item], {
       'POST /api/todos/t1/complete': () => {
         item.done = { by: 'm1', at: today }
-        return Response.json({ ok: true })
+        return Response.json({ ok: true, already: false, completedAt: today, completedBy: 'm1' })
       },
     })
     render(<TodoPage />)
@@ -176,6 +200,8 @@ describe('Todo のタブ', () => {
     expect(progress).not.toHaveTextContent('今日の分、完了！')
     expect(await screen.findByText('今日の分、完了！')).toBeInTheDocument()
     expect(progress).toHaveTextContent('100%')
+    expect(screen.queryByRole('region', { name: '完了' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /を完了にする/ })).not.toBeInTheDocument()
   })
 
   it('縦移動は無視し、左スワイプで確認、右で閉じる。確定時のみ同時刻の明日へ変更', async () => {
@@ -275,7 +301,8 @@ describe('Todo のタブ', () => {
   it('完了を押すとチェックが弾み、今の回の識別子で送る', async () => {
     const user = userEvent.setup()
     const calls = serve([todo({ repeat: 'weekly', occurrenceKey: 'W2026-12-14' })], {
-      'POST /api/todos/t1/complete': () => Response.json({ ok: true, already: false }),
+      'POST /api/todos/t1/complete': () =>
+        Response.json({ ok: true, already: false, completedAt: today, completedBy: 'm1' }),
     })
     render(<TodoPage />)
     await user.click(await screen.findByRole('button', { name: '「回覧板を回す」を完了にする' }))
@@ -285,15 +312,150 @@ describe('Todo のタブ', () => {
     })
   })
 
-  it('完了の取り消し', async () => {
+  it('未完了には完了欄を出さず、完了直後は同じ回を元に戻せる', async () => {
     const user = userEvent.setup()
-    const calls = serve([todo({ done: { by: 'm2', at: today } })], {
-      'POST /api/todos/t1/undo': () => Response.json({ ok: true }),
+    const item = todo({ repeat: 'daily', occurrenceKey: `D${dateInput(today)}` })
+    const calls = serve(
+      [item, todo({ id: 't2', title: '済んだ用事', done: { by: 'm2', at: today } })],
+      {
+        'POST /api/todos/t1/complete': () => {
+          item.done = { by: 'm1', at: today }
+          return Response.json({ ok: true, already: false, completedAt: today, completedBy: 'm1' })
+        },
+        'POST /api/todos/t1/undo': () => {
+          item.done = null
+          return Response.json({ ok: true })
+        },
+      },
+    )
+    render(<TodoPage />)
+    const check = await screen.findByRole('button', { name: /を完了にする/ })
+    expect(screen.queryByText('済んだ用事')).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '完了' })).not.toBeInTheDocument()
+    await user.click(check)
+    await user.click(await screen.findByRole('button', { name: /元に戻す/ }))
+    expect(await screen.findByRole('button', { name: /を完了にする/ })).toBeEnabled()
+    expect(calls.find((c) => c.key === 'POST /api/todos/t1/undo')?.body).toMatchObject({
+      key: item.occurrenceKey,
+      completedAt: today,
+      completedBy: 'm1',
+    })
+  })
+
+  it('完了直後の「元に戻す」は8秒で消え、完了欄も残らない', async () => {
+    const item = todo()
+    serve([item], {
+      'POST /api/todos/t1/complete': () => {
+        item.done = { by: 'm1', at: today }
+        return Response.json({ ok: true, already: false, completedAt: today, completedBy: 'm1' })
+      },
     })
     render(<TodoPage />)
-    expect(await screen.findByText('はなが完了')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '「回覧板を回す」の完了を取り消す' }))
-    expect(calls.some((c) => c.key === 'POST /api/todos/t1/undo')).toBe(true)
+    const check = await screen.findByRole('button', { name: /を完了にする/ })
+    vi.useFakeTimers()
+    try {
+      await act(async () => {
+        fireEvent.click(check)
+      })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(450)
+      })
+      expect(check).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /元に戻す/ })).toBeEnabled()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(8000)
+      })
+      expect(screen.queryByRole('button', { name: /元に戻す/ })).not.toBeInTheDocument()
+      expect(screen.queryByText(item.title)).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('完了に失敗したら項目を残し、元に戻す操作も出さない', async () => {
+    const user = userEvent.setup()
+    serve([todo()], {
+      'POST /api/todos/t1/complete': () => {
+        throw new Error('offline')
+      },
+    })
+    render(<TodoPage />)
+    await user.click(await screen.findByRole('button', { name: /を完了にする/ }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /を完了にする/ })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: /元に戻す/ })).not.toBeInTheDocument()
+  })
+
+  it('同時に家族が先に完了した場合は、自分の取り消しとして案内しない', async () => {
+    const user = userEvent.setup()
+    const item = todo({ dueAt: today })
+    serve([item], {
+      'POST /api/todos/t1/complete': () => {
+        item.done = { by: 'm2', at: today }
+        return Response.json({ ok: true, already: true })
+      },
+    })
+    render(<TodoPage />)
+    await user.click(await screen.findByRole('button', { name: /を完了にする/ }))
+    expect(await screen.findByText('今日の分、完了！')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /元に戻す/ })).not.toBeInTheDocument()
+  })
+
+  it('履歴で今の回だけ未完了に戻し、前の回を残す', async () => {
+    const user = userEvent.setup()
+    const item = todo({
+      repeat: 'daily',
+      occurrenceKey: `D${dateInput(today)}`,
+      done: { by: 'm2', at: today },
+    })
+    const previous = {
+      todoId: item.id,
+      title: item.title,
+      kind: item.kind,
+      completedAt: today - DAY,
+      completedBy: 'm1',
+      occurrenceKey: `D${dateInput(today - DAY)}`,
+    }
+    const calls = serve([item], {
+      'GET /api/todos/history': historyOf([item], [previous]),
+      'POST /api/todos/t1/undo': () => {
+        item.done = null
+        return Response.json({ ok: true })
+      },
+    })
+    render(<TodoPage />)
+    await user.click(await screen.findByRole('button', { name: '完了履歴' }))
+    const restore = await screen.findByRole('button', { name: '「回覧板を回す」を未完了に戻す' })
+    expect(screen.getAllByText(item.title)).toHaveLength(2)
+    await user.click(restore)
+    await waitFor(() => expect(screen.getAllByText(item.title)).toHaveLength(1))
+    expect(screen.getByText(/0:00 いそ/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /を未完了に戻す/ })).not.toBeInTheDocument()
+    expect(calls.find((c) => c.key === 'POST /api/todos/t1/undo')?.body).toMatchObject({
+      key: item.occurrenceKey,
+      completedAt: today,
+      completedBy: 'm2',
+    })
+    await user.click(screen.getByRole('button', { name: '未完了' }))
+    expect(
+      await screen.findByRole('button', { name: '「回覧板を回す」を完了にする' }),
+    ).toBeEnabled()
+  })
+
+  it('子どもは自分の個人用だけ履歴から戻せる', async () => {
+    const user = userEvent.setup()
+    const done = { by: 'm1', at: today }
+    const items = [todo({ done }), todo({ id: 't2', title: '自分の用事', kind: 'personal', done })]
+    serve(items, { 'GET /api/todos/history': historyOf(items) })
+    render(<TodoPage isChild />)
+    await user.click(await screen.findByRole('button', { name: '完了履歴' }))
+    expect(
+      await screen.findByRole('button', { name: '「自分の用事」を未完了に戻す' }),
+    ).toBeEnabled()
+    expect(screen.getByText('回覧板を回す')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: '「回覧板を回す」を未完了に戻す' }),
+    ).not.toBeInTheDocument()
   })
 
   it('追加：担当者・優先度・日付だけの期限（23:59）・サブタスクを送る', async () => {
