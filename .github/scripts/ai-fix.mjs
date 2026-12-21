@@ -1,4 +1,5 @@
 // ai-fix:review-mode-v1
+// ai-fix:codex-request-v1
 // 実行元は ai-fix.yml。PR の中のコードを実行せず、基点の版からこの2ファイルを読む。
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
@@ -20,19 +21,36 @@ export function history(comments) {
     .sort((a, b) => a.round - b.round)
 }
 
-// 公式ボットの完了記録が現版を指し、指摘なしのときだけ空の結果を認める。
-export function cleanReceipt(comments, bot, head) {
-  return comments.some((c) => {
-    if (c.user.login !== bot || c.user.type !== 'Bot') return false
-    const m = c.body.match(/^<!-- codex-review-state:v1 (.+) -->$/m)
-    if (!m) return false
+// GitHub の時刻だけを比較する。集計コメントは再依頼のたびに同じ投稿が更新される。
+const timestamp = (value) =>
+  typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value)
+    ? Date.parse(value)
+    : Number.NaN
+
+export function cleanReceipt(comments, bot, head, requestedAt) {
+  let found = false
+  for (const c of comments) {
+    if (c.user.login !== bot || c.user.type !== 'Bot' || !(timestamp(c.updated_at) > requestedAt))
+      continue
+    const m = c.body.match(
+      /^(?:<!-- codex-pull-request-review-summary -->\r?\n)?<!-- codex-review-state:v1 ([^\r\n]+) -->(?:\r?\n|$)/,
+    )
+    if (!m) continue
     try {
       const s = JSON.parse(m[1]).code_review
-      return s.status === 'completed' && s.commit_sha === head && s.has_any_findings === false
+      if (s.commit_sha !== head) continue
+      if (
+        s.status !== 'completed' ||
+        s.has_any_findings !== false ||
+        s.has_unresolved_findings !== false
+      )
+        return false
+      found = true
     } catch {
       return false
     }
-  })
+  }
+  return found
 }
 
 // 同じ実行で得た構造化出力だけを使う。自由記述の過去のコメントは使わない。
@@ -209,18 +227,28 @@ export async function run(stage, env, event, request = api, pause = sleep) {
   const results = {}
   if (collector) results.claude = claudeResult(env.CLAUDE_RESULT, head)
   if (mode === 'claude' && results.claude.failed) return stop('Claude の単独確認を完了できません。')
+  const requestId = Number(env.CODEX_REQUEST_ID)
+  const requestedAt = timestamp(env.CODEX_REQUESTED_AT)
+  if (
+    mode === 'full' &&
+    (!Number.isSafeInteger(requestId) || requestId <= 0 || !Number.isFinite(requestedAt))
+  )
+    return stop('今回の Codex 依頼の番号または時刻が不明です。')
   let lines = []
   let sawReceipt = false
-  // 最終の照会で初めて報告が届いたときも、1回だけ猶予を設ける。
-  const polls = mode === 'claude' ? 0 : collector ? 40 : 3
-  for (let i = 0; i < polls || (i === polls && sawReceipt); i++) {
+  // 順序の異なる投稿と集計更新を、従来どおり最長40回の待機で照合する。
+  const polls = mode === 'claude' ? 0 : collector ? 41 : 3
+  for (let i = 0; i < polls; i++) {
     if (i) await pause(collector ? 15000 : 3000)
     if (!current(getPull())) return
     const reviews = request(pr + '/reviews?per_page=100')
     const review = reviews
       .filter(
         (r) =>
-          r.user.login === bot && r.commit_id === head && (collector || r.id === event.review.id),
+          r.user.login === bot &&
+          r.user.type === 'Bot' &&
+          r.commit_id === head &&
+          (collector ? timestamp(r.submitted_at) > requestedAt : r.id === event.review.id),
       )
       .at(-1)
     if (review) {
@@ -229,27 +257,33 @@ export async function run(stage, env, event, request = api, pause = sleep) {
       if (results.codex) break
     } else if (collector) {
       const notes = comments()
-      if (cleanReceipt(notes, bot, head)) {
-        results.codex = { head, complete: true, required: [] }
-        break
-      }
-      // 過去の未解決点が残るなど、現版の結果と全体の状態が食い違う場合は人に返す。
+      // 同じ版への再依頼では、前回の定型報告も完了記録も残る。新しい両方が必要。
       const receipt = notes.some(
         (c) =>
           c.user?.login === bot &&
           c.user.type === 'Bot' &&
+          Number.isSafeInteger(c.id) &&
+          c.id > requestId &&
+          timestamp(c.created_at) >= requestedAt &&
           c.body.startsWith('<!-- codex-review-receipt:v1 -->') &&
           c.body.includes("Didn't find any major issues") &&
           c.body.includes('**Reviewed commit:** `' + head.slice(0, 10) + '`'),
       )
-      // 何回目の照会でも、報告を初めて見た後の15秒は状態の反映を待つ。
-      if (receipt && sawReceipt)
-        return stop('今回の指摘なしの報告と、版ごとの完了記録を照合できません。')
-      sawReceipt = receipt
+      sawReceipt ||= receipt
+      if (receipt && cleanReceipt(notes, bot, head, requestedAt)) {
+        results.codex = { head, complete: true, required: [] }
+        break
+      }
     }
   }
   const fresh = getPull()
   if (!current(fresh) || !matchesMode(fresh, attempts)) return
+  if (mode === 'full' && !results.codex)
+    return stop(
+      sawReceipt
+        ? '今回の Codex の指摘なしの報告と対象版の完了記録を期限内に照合できません。'
+        : '今回の Codex のレビューまたは指摘なしの報告を期限内に確認できません。',
+    )
   const decision = decide(fresh, results)
   if (decision.action === 'skip') return
   if (decision.action !== 'fix') return stop(decision.reason)
