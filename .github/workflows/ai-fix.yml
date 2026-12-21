@@ -12,6 +12,10 @@ on:
       claude_result:
         type: string
         required: true
+      codex_request_id:
+        type: string
+      codex_requested_at:
+        type: string
 
 concurrency:
   group: ai-fix-${{ github.event.pull_request.number }}
@@ -64,6 +68,11 @@ jobs:
             echo 'go=no' >>"$GITHUB_OUTPUT"
             exit 0
           fi
+          if [ "$REVIEW_MODE" = full ] && ! grep -Fxq '// ai-fix:codex-request-v1' rules/.github/scripts/ai-fix.mjs; then
+            echo '::notice::基点が依頼ごとの照合に未対応です。自動修正をせず、手動で確認してください。'
+            echo 'go=no' >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
           cp rules/.github/scripts/ai-fix{,-guard}.mjs "$RUNNER_TEMP/"
           echo 'go=yes' >>"$GITHUB_OUTPUT"
       - name: 対象の照合と修正の予約
@@ -72,6 +81,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CLAUDE_RESULT: ${{ inputs.claude_result }}
+          CODEX_REQUEST_ID: ${{ inputs.codex_request_id }}
+          CODEX_REQUESTED_AT: ${{ inputs.codex_requested_at }}
           HAS_PAT: ${{ secrets.AI_PUSH_TOKEN != '' }}
         run: node "$RUNNER_TEMP/ai-fix.mjs" prepare
       - uses: actions/checkout@v6

@@ -69,6 +69,7 @@ class ClaudeReview(unittest.TestCase):
             env.pop("messages", None)
         run = subprocess.run([sys.executable, "-I", script], cwd=self.root, env=env,
                              text=True, capture_output=True, timeout=10)
+        self.log = run.stdout
         self.assertNotIn(PRIVATE, summary.read_text() + run.stdout + run.stderr)
         if not allow_failure:
             self.assertEqual(run.returncode, 0, run.stderr)
@@ -139,8 +140,37 @@ class ClaudeReview(unittest.TestCase):
         notes = json.dumps([[{"user":{"login":"claude[bot]"}}]])
         self.assertNotIn("go", self.step("current", retry=True, COMMENTS=comments))
         self.pull["labels"] = [{"name":"ai-review:full"}]
-        self.assertNotIn("go", self.step("current", retry=True, MODE="full", NOTES=notes))
+        self.assertNotIn("go", self.step("current", retry=True, MODE="full", COMMENTS=comments))
+        self.assertIn("現版", self.log)
+        self.assertEqual("yes", self.step("current", retry=True, MODE="full", NOTES=notes)["go"])
         self.assertEqual("yes", self.step("current", retry=True, MODE="full")["go"])
+
+    def test_重要な変更で事前相談があっても差分全体を独立に確認(self):
+        self.pull["labels"] = [{"name":"ai-review:full"}]
+        notes = json.dumps([[{"user":{"login":"claude[bot]"}}] * 3])
+        command = f"git diff --no-ext-diff --no-textconv {BASE}...{HEAD}"
+        for retry in (False, True):
+            out = self.step("current", retry=retry, MODE="full", NOTES=notes)
+            self.assertEqual(out["tools"], f"Read,Glob,Grep,Bash({command}),")
+            self.assertTrue(out["prompt"].startswith(command))
+            for expected in ("全ファイル", "権限の境界", "失敗例", "再検証"):
+                self.assertIn(expected, out["prompt"])
+            self.assertNotIn("plugins", self.steps["review"]["with"])
+        self.assertEqual(0, self.jobs["claude-first"]["steps"][0]["with"]["fetch-depth"])
+
+    def test_停止理由を公開しても回答本文は載せない(self):
+        data = self.example()
+        for patch, reason in [
+            ({"checks":[]}, "0 / 1"),
+            ({"required":[PRIVATE]}, "必須の指摘"),
+            ({"reason":PRIVATE}, "形式"),
+            ({"reason":"その他"}, "理由"),
+        ]:
+            self.receipt(dict(data, **patch), "stop")
+            self.assertIn("::warning::", self.log)
+            self.assertIn(reason, self.log)
+        self.receipt(dict(data, complete=False, reason="差分未確認"), "retry")
+        self.assertIn("::notice::", self.log)
 
     def test_制限や失敗の再試行を禁止(self):
         data = dict(self.example(), complete=False, reason="差分未確認", checks=[])
