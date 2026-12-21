@@ -151,7 +151,7 @@ const request = z
     startAt: z.number().int(),
     action: z.enum(['add', 'link', 'unlink']),
     itemId: key,
-    name: z.string().trim().min(1).max(60),
+    name: z.string().min(1).max(60),
   })
   .strict()
 
@@ -160,7 +160,10 @@ eventShopping.post('/event-shopping', async (c) => {
   if (role === 'child') return denied(c)
   const result = request.safeParse(await c.req.json().catch(() => null))
   if (!result.success) return invalid(c)
-  const { eventId, startAt, action, itemId, name } = result.data
+  const { eventId, startAt, action, itemId } = result.data
+  // 新規入力だけ空白を取り除く。取込済みの品は表示した名前のまま照合する。
+  const name = action === 'add' ? result.data.name.trim() : result.data.name
+  if (!name) return invalid(c)
   if (memberId !== result.data.memberId || familyId !== result.data.familyId) return denied(c)
   if (!minuteAt(startAt)) return invalid(c)
   const db = c.env.DB

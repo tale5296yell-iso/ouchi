@@ -105,6 +105,18 @@ describe('家族の予定に「いつでも」の買い物を紐づける', () =
       ).toEqual({ quantity: checked ? 2 : 1 })
     }
   })
+  it('新規の品名は整え、取込済みの品は前後の空白も含めて照合する', async () => {
+    const { db, post, list } = await family()
+    expect((await post({ name: '　 ' })).status).toBe(400)
+    expect((await post({ name: '　たまご ' })).status).toBe(200)
+    expect((await list()).links).toMatchObject([{ name: 'たまご' }])
+    const name = '　牛乳 '
+    db.prepare("UPDATE kondate_shopping_items SET name=? WHERE id='s-1'").run(name)
+    expect((await post({ name: '牛乳', action: 'unlink' })).status).toBe(409)
+    expect((await post({ name, action: 'unlink' })).status).toBe(200)
+    expect((await post({ name, action: 'link' })).status).toBe(200)
+    expect((await list()).links).toMatchObject([{ name }])
+  })
   it('古い版やトークンのない要求は保存しない', async () => {
     const { post, db, list } = await family()
     expect((await post({ token: undefined })).status).toBe(400)
