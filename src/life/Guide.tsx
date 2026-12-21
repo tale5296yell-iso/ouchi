@@ -1,21 +1,19 @@
-import {
-  ChevronRight,
-  Image as ImageIcon,
-  Lightbulb,
-  Search,
-  X,
-  ZoomIn,
-  ZoomOut,
-} from 'lucide-react'
+import { ChevronRight, Lightbulb, Search, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { useState } from 'react'
 import { Sheet } from '@/ui/Sheet'
 import { GuideArt } from './GuideArt'
 import guide from './guide.json'
+import { guideIcons } from './guideIcons'
 import { matchesGuide } from './guideSearch'
 import './guide.css'
 
 type Example = { screen: string; text: string }
-type Topic = { q: string; steps: (string | Example)[]; note?: string }
+type Topic = {
+  icon: keyof typeof guideIcons
+  q: string
+  steps: (string | Example)[]
+  note?: string
+}
 type Chapter = { id: string; title: string; topics: Topic[] }
 
 // アプリ本体を開くときは画像を取得しない。ガイドでも表示する見本だけ読み込む。
@@ -123,6 +121,7 @@ function TopicButton({
   featured: boolean
   onClick: () => void
 }) {
+  const [Icon, color] = guideIcons[topic.icon]
   const image = firstPicture(topic)
   const [failed, setFailed] = useState(false)
   const preview = featured && image && !failed
@@ -131,13 +130,14 @@ function TopicButton({
       type="button"
       className={preview ? 'guide-cover' : 'guide-row'}
       aria-haspopup="dialog"
+      aria-description={image ? '画面例あり' : undefined}
       onClick={onClick}
     >
       <span className="flex items-center gap-2 font-bold leading-snug">
-        {image && !preview && (
-          <ImageIcon size={18} aria-label="画面例あり" className="shrink-0 text-life-strong" />
-        )}
-        <span className="flex-1">{topic.q}</span>
+        <span className={`guide-topic-icon ${color}`} aria-hidden="true">
+          <Icon size={20} strokeWidth={1.9} />
+        </span>
+        <span className="min-w-0 flex-1 text-balance">{topic.q}</span>
         <ChevronRight size={18} aria-hidden className="shrink-0 text-life-strong" />
       </span>
       {preview && (
