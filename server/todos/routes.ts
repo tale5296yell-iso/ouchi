@@ -462,6 +462,7 @@ todos.post('/:id/complete', async (c) => {
   if (!isPeriodKey(key) || (t.repeat === null) !== (key === 'once')) {
     return bad(c, '回を確かめてください')
   }
+  const completedAt = nowSec()
   const r = await c.env.DB.prepare(
     `INSERT INTO todo_completions (todo_id, occurrence_key, completed_by_user_id, completed_at)
      VALUES (?, ?, ?, ?)
@@ -470,9 +471,10 @@ todos.post('/:id/complete', async (c) => {
        undone_at = NULL
      WHERE todo_completions.undone_at IS NOT NULL`,
   )
-    .bind(id, key, c.get('user').id, nowSec())
+    .bind(id, key, c.get('user').id, completedAt)
     .run()
-  return c.json({ ok: true, already: !r.meta.changes })
+  if (!r.meta.changes) return c.json({ ok: true, already: true })
+  return c.json({ ok: true, already: false, completedAt, completedBy: c.get('me').memberId })
 })
 
 /** 完了の取り消し */
@@ -484,11 +486,37 @@ todos.post('/:id/undo', async (c) => {
   const body = await c.req.json().catch(() => ({}))
   const key = body?.key ?? t.occurrenceKey
   if (!isPeriodKey(key)) return bad(c, '回を確かめてください')
-  await c.env.DB.prepare(
+  // 新しい一覧・履歴は表示した完了の時刻と人も送る。ホームと旧版は従来のキーのみ。
+  // 別の人が完了し直した場合や、繰り返しの回が進んだ場合に古い操作を通さない。
+  const checked = body?.completedAt !== undefined
+  if (
+    checked &&
+    (key !== t.occurrenceKey ||
+      !t.done ||
+      t.done.at !== body.completedAt ||
+      t.done.by !== body.completedBy)
+  ) {
+    return conflict(c, null)
+  }
+  const result = await c.env.DB.prepare(
     `UPDATE todo_completions SET undone_at = ?
-      WHERE todo_id = ? AND occurrence_key = ? AND undone_at IS NULL`,
+      WHERE todo_id = ? AND occurrence_key = ? AND undone_at IS NULL
+        AND (? = 0 OR (completed_at = ? AND
+          (SELECT id FROM members WHERE family_id = ? AND user_id = todo_completions.completed_by_user_id AND deleted_at IS NULL) IS ?
+          AND EXISTS (SELECT 1 FROM todos WHERE id = ? AND version = ? AND deleted_at IS NULL)))`,
   )
-    .bind(nowSec(), id, key)
+    .bind(
+      nowSec(),
+      id,
+      key,
+      checked ? 1 : 0,
+      t.done?.at ?? null,
+      c.get('me').familyId,
+      t.done?.by ?? null,
+      id,
+      t.version,
+    )
     .run()
+  if (checked && !result.meta.changes) return conflict(c, null)
   return c.json({ ok: true })
 })

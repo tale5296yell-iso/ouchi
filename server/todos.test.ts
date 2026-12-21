@@ -112,6 +112,36 @@ describe('完了', () => {
     expect(db.prepare('SELECT count(*) AS n FROM todo_completions').get()).toEqual({ n: 1 })
   })
 
+  it('完了履歴の取り消しでは、同じ時刻でも家族が完了し直した記録を消さない', async () => {
+    const { env, admin, spouse, db } = await family()
+    const t = await create(env, admin, {})
+    const path = `/todos/${t.id}`
+    const done = (await (await api(env, admin, `${path}/complete`, 'POST', {})).json()) as Json
+    const request = { key: 'once', completedAt: done.completedAt, completedBy: done.completedBy }
+    expect((await api(env, admin, `${path}/undo`, 'POST', request)).status).toBe(200)
+    await api(env, spouse, `${path}/complete`, 'POST', {})
+    db.prepare('UPDATE todo_completions SET completed_at = ? WHERE todo_id = ?').run(
+      done.completedAt as number,
+      t.id,
+    )
+    expect((await api(env, admin, `${path}/undo`, 'POST', request)).status).toBe(409)
+    expect((await list(env, admin))[0]?.done).not.toBeNull()
+  })
+
+  it('履歴から前の回を誤って取り消さない', async () => {
+    const { env, admin } = await family()
+    const t = await create(env, admin, { repeat: 'weekly' })
+    const key = 'W2020-01-06'
+    const done = (await (
+      await api(env, admin, `/todos/${t.id}/complete`, 'POST', { key })
+    ).json()) as Json
+    expect((await api(env, admin, `/todos/${t.id}/undo`, 'POST', { ...done, key })).status).toBe(
+      409,
+    )
+    const history = (await (await api(env, admin, '/todos/history')).json()) as { history: Json[] }
+    expect(history.history).toHaveLength(1)
+  })
+
   it('毎週の Todo は、今週の回だけが完了になり、翌週の回は未完了のまま', async () => {
     const { env, admin, db } = await family()
     const t = await create(env, admin, { title: '上履きを洗う', repeat: 'weekly' })
