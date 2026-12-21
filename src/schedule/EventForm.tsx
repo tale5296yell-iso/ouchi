@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Clock3,
   LockKeyhole,
+  Sparkles,
   TriangleAlert,
   UsersRound,
 } from 'lucide-react'
@@ -26,7 +27,9 @@ import {
   type Ymd,
   ymdOf,
 } from './date'
+import type { QuickDraft } from './quickEntry'
 import { buildRule, type RepeatKind, readRule, repeatOptions } from './repeat'
+import { SentenceEntry } from './SentenceEntry'
 import {
   type CarView,
   type DetailedEvent,
@@ -47,6 +50,7 @@ type Props = {
   event?: DetailedEvent
   /** 追加のときの日 */
   day: Ymd
+  fromHome?: boolean
   members: Member[]
   /**
    * occurrence：繰り返しの「この回だけ」を変える（event はその回。件名・場所・メモ・時刻だけ）。
@@ -154,6 +158,22 @@ function draftOf(e: DetailedEvent | undefined, day: Ymd): Draft {
   }
 }
 
+/** 文章で指定できる項目だけを置き換える。車の候補と確認フォームで同じ計算を使う。 */
+function withSentence(d: Draft, q: QuickDraft): Draft {
+  return {
+    ...d,
+    title: q.title,
+    startDate: q.date,
+    endDate: q.endDate,
+    allDay: q.allDay,
+    startTime: q.allDay ? '10:00' : q.start,
+    endTime: q.allDay ? '11:00' : q.end,
+    carOn: q.car,
+    carBefore: CAR_MARGIN,
+    carAfter: CAR_MARGIN,
+  }
+}
+
 /** 入力の予定の時間。だめなら理由の文 */
 function rangeOf(d: Draft): { startAt: number; endAt: number } | string {
   let startAt: number | null
@@ -258,6 +278,7 @@ function withDuration(d: Draft, minutes: number): Draft {
 export function EventForm({
   event,
   day,
+  fromHome = false,
   members,
   mode = 'event',
   onSaved,
@@ -268,6 +289,19 @@ export function EventForm({
   /** この回以降（event は繰り返しの中身に、この回の時刻と識別子を入れた物） */
   const split = mode === 'split'
   const [draft, setDraft] = useState(() => draftOf(event, day))
+  const [writing, setWriting] = useState(false)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const previousMode = useRef(writing)
+  useEffect(() => {
+    if (previousMode.current === writing) return
+    previousMode.current = writing
+    // シートの取っ手ごと動かさず、入力部分だけを先頭に戻す。
+    heading.current?.focus({ preventScroll: true })
+    heading.current?.closest('.overflow-y-auto')?.scrollTo?.(0, 0)
+  }, [writing])
+  const switchInput = () => {
+    setWriting(!writing)
+  }
   const [duration, setDuration] = useState<number | null>(null)
   const alert = useRef<HTMLDivElement>(null)
   const sharing = useRef<HTMLFieldSetElement>(null)
@@ -410,6 +444,41 @@ export function EventForm({
     setDuration(minutes)
     setDraft(withDuration({ ...draft, title }, minutes))
   }
+  const canWrite = !event && mode === 'event'
+  const repeating = draft.repeat !== 'none'
+  if (writing && canWrite && !repeating) {
+    const original = draftOf(undefined, day)
+    const changed =
+      duration !== null ||
+      (
+        [
+          'title',
+          'allDay',
+          'startDate',
+          'endDate',
+          'startTime',
+          'endTime',
+          'carOn',
+          'carBefore',
+          'carAfter',
+        ] as const
+      ).some((k) => draft[k] !== original[k])
+    return (
+      <SentenceEntry
+        heading={heading}
+        selected={fromHome ? undefined : original.startDate}
+        changed={changed}
+        carRange={(q) => carOf(withSentence(draft, q))}
+        onBack={switchInput}
+        onApply={(q) => {
+          setDuration(null)
+          setDraft(withSentence(draft, q))
+          setStatus({ kind: 'idle' })
+          switchInput()
+        }}
+      />
+    )
+  }
   return (
     <form
       className="flex flex-col gap-4"
@@ -418,15 +487,38 @@ export function EventForm({
         void save()
       }}
     >
-      <h2 id="event-form-title" className="text-xl text-schedule-strong">
-        {once
-          ? 'この回を変える'
-          : split
-            ? 'この回以降を変える'
-            : event
-              ? '予定を変える'
-              : '予定を追加'}
-      </h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2
+          ref={heading}
+          tabIndex={-1}
+          id="event-form-title"
+          className="text-xl text-schedule-strong"
+        >
+          {once
+            ? 'この回を変える'
+            : split
+              ? 'この回以降を変える'
+              : event
+                ? '予定を変える'
+                : '予定を追加'}
+        </h2>
+        {canWrite && (
+          <button
+            type="button"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-schedule/15 px-3 font-bold text-sm text-schedule-strong disabled:opacity-50"
+            onClick={switchInput}
+            disabled={repeating || status.kind === 'saving'}
+          >
+            <Sparkles aria-hidden className="size-4" />
+            文章で入力
+          </button>
+        )}
+        {canWrite && repeating && (
+          <p className="w-full text-ink/75 text-sm">
+            繰り返す予定は文章で入力できません。手入力で続けてください。
+          </p>
+        )}
+      </div>
 
       <div className={event ? 'ui-card flex flex-col gap-4 p-4' : 'flex flex-col gap-2'}>
         <label className="flex flex-col gap-1">

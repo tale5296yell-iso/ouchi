@@ -766,6 +766,7 @@ export function SchedulePage({
       >
         <EventForm
           day={creation?.day ?? selected}
+          fromHome={creation?.fromHome}
           members={[...members.values()]}
           onSaved={(e) => {
             closeCreation()
