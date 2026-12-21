@@ -1,5 +1,16 @@
 // 統合担当が、確認済みの基点から実行する。GitHub には読み取りだけを行う。
 import { execFileSync } from 'node:child_process'
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+} from 'node:fs'
+import { dirname, isAbsolute, join, normalize } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { history } from './ai-fix.mjs'
 import { codexEvidence } from './merge-codex.mjs'
@@ -93,12 +104,82 @@ function readRisk(file) {
   return (name) => tests.some((t) => t.test(name))
 }
 
+// 進行担当が独立した担当から直接受け取った結果を、PR の外で照合する。
+// この記録は署名ではない。実際の担当と独立性は進行担当が会話で確認する。
+function checkSubagent(file, { repo, number, approved, base }) {
+  requireThat(
+    typeof file === 'string' && isAbsolute(file),
+    '標準レビューの記録を絶対パスで指定してください',
+  )
+  const owner = (entry, mode) =>
+    process.platform === 'win32' ||
+    (entry.uid === process.getuid() && (entry.mode & 0o777) === mode)
+  let report
+  try {
+    // リンク経由や作業ツリー内の記録を採用しない。読み出し前に実体を照合する。
+    const dir = dirname(file)
+    requireThat(realpathSync.native(file) === normalize(file), '実体のパスが異なります')
+    for (let path = dir; ; path = dirname(path)) {
+      const entry = lstatSync(path)
+      requireThat(entry.isDirectory() && !entry.isSymbolicLink(), '保存場所が不正です')
+      // 一部のクラウド環境では /tmp にも空の .git マウントが置かれる。
+      const marker = join(path, '.git')
+      const git = lstatSync(marker, { throwIfNoEntry: false })
+      requireThat(!git || (git.isDirectory() && !readdirSync(marker).length), '作業ツリーの中です')
+      if (path === dir) requireThat(owner(entry, 0o700), '専用フォルダを確認してください')
+      if (dirname(path) === path) break
+    }
+    const before = lstatSync(file)
+    requireThat(before.isFile() && !before.isSymbolicLink(), '通常ファイルが必要です')
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      const entry = fstatSync(fd)
+      requireThat(
+        entry.isFile() &&
+          entry.dev === before.dev &&
+          entry.ino === before.ino &&
+          entry.nlink === 1 &&
+          owner(entry, 0o600) &&
+          entry.size > 0 &&
+          entry.size <= 65536,
+        'ファイルが不正です',
+      )
+      const raw = readFileSync(fd, 'utf8')
+      report = JSON.parse(raw)
+      // 型とキー数は下で照合。平坦な記録の文字列以外にある区切りも数え、重複キーを拒否する。
+      const separators = raw.replace(/"(?:[^"\\]|\\.)*"/g, '').split(':').length - 1
+      requireThat(separators === Object.keys(report).length, '確認記録のキーが重複しています')
+    } finally {
+      closeSync(fd)
+    }
+  } catch {
+    throw Error(
+      '標準レビューの記録を安全に読み取れません。リポジトリ外の専用フォルダ・権限・形式を確認してください',
+    )
+  }
+  requireThat(
+    report?.repo === repo &&
+      report.pr === number &&
+      report.base === base &&
+      report.head === approved &&
+      typeof report.reviewer === 'string' &&
+      /^\/root(?:\/[a-z0-9_]+)+$/.test(report.reviewer) &&
+      report.independent === true &&
+      report.complete === true &&
+      report.required === 0 &&
+      typeof report.summary === 'string' &&
+      report.summary.trim() &&
+      Object.keys(report).length === 9,
+    '標準レビューの対象版・独立した担当・所見・完了と必須指摘の解消を確認してください',
+  )
+}
+
 export function plan({ files, pull, labels, risk, threshold, fixed }) {
   const names = fileNames(files, pull.changed_files)
   const rules = names.some(workflow)
   const other =
     names.some((x) => !x.startsWith('.github/') && risk(x)) || labels.includes('review:full')
-  const full = rules || other || names.some(risk) || (fixed && labels.includes('ai-review:full'))
+  const full = rules || other || names.some(risk) || labels.includes('ai-review:full')
   const docs = names.every(doc)
   requireThat(
     [threshold, pull.additions, pull.deletions].every((n) => Number.isSafeInteger(n) && n >= 0),
@@ -107,9 +188,14 @@ export function plan({ files, pull, labels, risk, threshold, fixed }) {
   const standard = fixed || (!docs && pull.additions + pull.deletions >= threshold)
   let required = []
   if (full) required = rules && !other ? ['codex'] : ['codex', 'claude']
-  else if (standard) required = [!fixed && /^codex\/.+/.test(pull.head.ref) ? 'claude' : 'codex']
+  else {
+    // 旧方式ですでに依頼した結果や処理中の修正は、手元の記録だけで上書きしない。
+    if (fixed) required = ['codex']
+    else required = ['codex', 'claude'].filter((who) => labels.includes('ai-review:' + who))
+  }
   return {
     required,
+    needSubagent: standard && !full,
     needTest: !docs,
     needPreview: !docs,
     allowPreviewSkip:
@@ -242,10 +328,39 @@ function checkReviews({ get, repo, number, pull, labels, files, threshold, risk,
     ['pending', 'findings', 'invalid'].includes(evidence('codex', head))
   )
     reasons.push('Codex の確認状況または未解決の指摘を確認してください')
+  // 途中で小変更になっても、以前の指摘を消さない。
+  if (!fileNames(files, pull.changed_files).some(workflow) && policy.required.length < 2) {
+    // 旧版に残った変更要求を、コミット追加や記録だけで解消扱いにしない。
+    if (reviews.some((r) => r.state === 'CHANGES_REQUESTED' && r.commit_id !== head))
+      reasons.push('以前の変更要求の解消を確認してください')
+    // 旧ラベルが消えていても、既に届いた現版の必須・失敗を見逃さない。
+    if (!policy.required.includes('claude') &&
+        ['pending', 'findings', 'invalid'].includes(evidence('claude', head)))
+      reasons.push('Claude の確認状況または未解決の指摘を確認してください')
+    const byCodex = (item) => item.user?.type === 'Bot' &&
+      item.user.login === (bot || 'chatgpt-codex-connector[bot]')
+    if (
+      !policy.required.includes('codex') &&
+      evidence('codex', head) !== 'clean' &&
+      (comments.some((c) => byCodex(c) && c.body?.includes('<!-- codex-review-state:v1 ')) ||
+        reviews.some((r) => byCodex(r) && r.state !== 'DISMISSED') ||
+        lines.some((l) => byCodex(l) && l.in_reply_to_id == null))
+    )
+      reasons.push('以前の Codex の確認記録と未解決の指摘を確認してください')
+  }
   return { policy, reasons }
 }
 
-export function checkMerge({ repo, number, approved, base, threshold = 30, bot, get = ghGet }) {
+export function checkMerge({
+  repo,
+  number,
+  approved,
+  base,
+  subagentReview,
+  threshold = 30,
+  bot,
+  get = ghGet,
+}) {
   requireThat(
     /^[\w.-]+\/[\w.-]+$/.test(repo) &&
       Number.isSafeInteger(number) &&
@@ -303,6 +418,8 @@ export function checkMerge({ repo, number, approved, base, threshold = 30, bot, 
     risk,
     bot,
   })
+  if (policy.needSubagent) checkSubagent(subagentReview, { repo, number, approved, base })
+  else requireThat(subagentReview === undefined, 'この変更には標準レビューの記録は使えません')
   reasons.push(...inspectRuns({ ...policy, get: once, repo, number, head: approved, base }))
   const last = read()
   requireThat(
@@ -318,14 +435,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [repo, n, flag, approved, baseFlag, base, ...extra] = process.argv.slice(2)
   try {
     requireThat(
-      flag === '--approved' && baseFlag === '--base' && !extra.length,
-      '使い方：node .github/scripts/merge-check.mjs OWNER/REPO PR番号 --approved 許可した版 --base 基点の版',
+      flag === '--approved' &&
+        baseFlag === '--base' &&
+        (!extra.length || (extra.length === 2 && extra[0] === '--subagent-review')),
+      '使い方：node .github/scripts/merge-check.mjs OWNER/REPO PR番号 --approved 許可した版 --base 基点の版 [--subagent-review 記録の絶対パス]',
     )
     const reasons = checkMerge({
       repo,
       number: Number(n),
       approved,
       base,
+      subagentReview: extra[1],
       threshold: Number(process.env.AI_REVIEW_SMALL_LINES || 30),
       bot: process.env.CODEX_BOT || undefined,
     })
