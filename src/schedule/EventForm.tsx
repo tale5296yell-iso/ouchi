@@ -13,6 +13,16 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { MemberAvatar } from '@/home/MemberAvatar'
 import { ApiError, api } from '@/lib/api'
 import { ReminderSelect } from '@/notify/ReminderPicker'
+import { FormPreparation } from '@/prep/FormPreparation'
+import {
+  emptyPrep,
+  type PendingPrep,
+  type PrepScope,
+  type PrepTarget,
+  prepHeaders,
+  savePrep,
+} from '@/prep/formPrep'
+import { PrepRecovery } from '@/prep/PrepRecovery'
 import {
   carTimeLabel,
   DAY,
@@ -46,6 +56,7 @@ import {
  */
 
 type Props = {
+  prepScope?: PrepScope
   /** 編集のときの予定（本人の物）。無ければ追加 */
   event?: DetailedEvent
   /** 追加のときの日 */
@@ -276,6 +287,7 @@ function withDuration(d: Draft, minutes: number): Draft {
 }
 
 export function EventForm({
+  prepScope,
   event,
   day,
   fromHome = false,
@@ -289,6 +301,14 @@ export function EventForm({
   /** この回以降（event は繰り返しの中身に、この回の時刻と識別子を入れた物） */
   const split = mode === 'split'
   const [draft, setDraft] = useState(() => draftOf(event, day))
+  const [prep, setPrep] = useState(emptyPrep)
+  const [pending, setPending] = useState<PendingPrep | null>(null)
+  const hasPrep = prep.packing.length > 0 || prep.shopping.length > 0
+  const unfinished = prep.packingInput.trim()
+    ? '持ち物'
+    : prep.shoppingInput.trim()
+      ? '買い物'
+      : null
   const [writing, setWriting] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
   const previousMode = useRef(writing)
@@ -306,10 +326,11 @@ export function EventForm({
   const alert = useRef<HTMLDivElement>(null)
   const sharing = useRef<HTMLFieldSetElement>(null)
   const VisibilityIcon = visibilityIcons[draft.visibility]
-  const [version, setVersion] = useState(event?.version)
+  const [source, setSource] = useState(event)
+  const version = source?.version
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
   useEffect(() => {
-    if (!event && (status.kind === 'error' || status.kind === 'car')) {
+    if (status.kind === 'error' || (!event && status.kind === 'car')) {
       alert.current?.scrollIntoView?.({ block: 'start' })
     }
   }, [event, status])
@@ -357,6 +378,12 @@ export function EventForm({
   }
 
   const save = async (d: Draft = draft, confirm = false) => {
+    if (
+      status.kind === 'saving' ||
+      status.kind === 'conflict' ||
+      (status.kind === 'split' && !confirm)
+    )
+      return
     const body = toBody(d, once)
     if (typeof body === 'string') {
       setStatus({ kind: 'error', message: body })
@@ -366,19 +393,49 @@ export function EventForm({
       fail(new ApiError(0, ''))
       return
     }
+    const scope = d.visibility === 'full' ? prepScope : undefined
+    if (scope && unfinished) {
+      setStatus({
+        kind: 'error',
+        message: `${unfinished}に入力中の品があります。「追加」を押すか、入力欄を空にしてください。`,
+      })
+      return
+    }
+    const headers = scope && hasPrep ? prepHeaders(scope) : undefined
+    type Receipt = { prepTarget?: PrepTarget }
+    const finish = async (receipt: Receipt) => {
+      const startAt = body.startAt as number
+      if (scope && hasPrep) {
+        const rest = await savePrep({
+          scope,
+          startAt,
+          target: receipt.prepTarget,
+          packing: prep.packing,
+          shopping: prep.shopping,
+        })
+        if (rest) {
+          setPending(rest)
+          return
+        }
+      }
+      // 送信中に閉じたシートから、次に開いた予定を閉じない。
+      if (heading.current) onSaved({ startAt })
+    }
     setStatus({ kind: 'saving' })
     try {
       if (split && event) {
-        await api(`/events/${event.id}/split`, {
+        const r = await api<Receipt>(`/events/${event.id}/split`, {
           method: 'POST',
+          headers,
           body: { ...body, version, key: event.occurrenceKey, confirm },
         })
-        onSaved({ startAt: body.startAt as number })
+        await finish(r)
         return
       }
       if (once && event) {
-        await api(`/events/${event.id}/occurrences/${event.occurrenceKey}`, {
+        const r = await api<Receipt>(`/events/${event.id}/occurrences/${event.occurrenceKey}`, {
           method: 'PUT',
+          headers,
           body: {
             version,
             title: body.title,
@@ -390,23 +447,28 @@ export function EventForm({
             ...(event.carRule ? { car: d.carThisTime } : {}),
           },
         })
-        onSaved({ startAt: body.startAt as number })
+        await finish(r)
         return
       }
       const r = event
-        ? await api<{ event: DetailedEvent }>(`/events/${event.id}`, {
+        ? await api<Receipt & { event: DetailedEvent }>(`/events/${event.id}`, {
             method: 'PATCH',
+            headers,
             body: { ...body, version, confirm },
           })
-        : await api<{ event: DetailedEvent }>('/events', { method: 'POST', body })
-      if (reminder && reminder.value !== reminder.saved) {
+        : await api<Receipt & { event: DetailedEvent }>('/events', {
+            method: 'POST',
+            headers,
+            body,
+          })
+      if (r.event && reminder && reminder.value !== reminder.saved) {
         // 通知は予定とは別に保存する。失敗しても予定の保存は取り消さない（後で選び直せる）
         await api(`/notify/reminders/${r.event.id}`, {
           method: 'PUT',
           body: { minutesBefore: reminder.value },
         }).catch(() => {})
       }
-      onSaved(r.event)
+      await finish(r)
     } catch (e) {
       fail(e)
     }
@@ -433,6 +495,9 @@ export function EventForm({
       fail(e)
     }
   }
+
+  if (pending)
+    return <PrepRecovery pending={pending} onDone={() => onSaved({ startAt: pending.startAt })} />
 
   const carSection = (
     <div className="ui-card px-3 py-1">
@@ -481,6 +546,7 @@ export function EventForm({
   }
   return (
     <form
+      inert={status.kind === 'saving'}
       className="flex flex-col gap-4"
       onSubmit={(e) => {
         e.preventDefault()
@@ -723,6 +789,27 @@ export function EventForm({
         </label>
       )}
 
+      {prepScope && draft.visibility === 'full' && (
+        <FormPreparation
+          draft={prep}
+          onChange={setPrep}
+          day={draft.startDate}
+          repeat={repeating && !once}
+          scope={prepScope}
+          existing={
+            source?.visibility === 'full'
+              ? { eventId: source.id, startAt: source.startAt }
+              : undefined
+          }
+          disabled={status.kind === 'saving'}
+        />
+      )}
+      {draft.visibility !== 'full' && (hasPrep || unfinished) && (
+        <p role="status" className="rounded-xl bg-kondate/10 p-3 text-sm">
+          「内容まで共有」に戻すと準備の入力を続けられます。今の共有範囲では持ち物・買い物の変更は保存されません。
+        </p>
+      )}
+
       <details className="ui-card group px-3 py-1" open={event ? true : undefined}>
         <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 font-bold">
           {once
@@ -807,7 +894,8 @@ export function EventForm({
                         }
                       : latest
                   setDraft(draftOf(base, day))
-                  setVersion(latest.version)
+                  setPrep(emptyPrep)
+                  setSource(base)
                   setStatus({ kind: 'idle' })
                 }}
               >
@@ -858,7 +946,9 @@ export function EventForm({
               void save(d)
             }}
           >
-            車を予約せず予定だけ保存
+            {hasPrep && draft.visibility === 'full'
+              ? '車を予約せず予定と準備を保存'
+              : '車を予約せず予定だけ保存'}
           </button>
         </div>
       )}
@@ -900,6 +990,7 @@ export function EventForm({
           <button
             type="button"
             onClick={onCancel}
+            disabled={status.kind === 'saving'}
             className="col-start-1 row-start-1 min-h-11 rounded-xl border border-input font-bold"
           >
             やめる

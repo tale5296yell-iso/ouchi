@@ -1,10 +1,12 @@
 import { type Context, Hono } from 'hono'
-
 import { requireMember, requireUser } from '../auth/require'
+import { readExceptions } from '../car/rules'
 import type { AppEnv } from '../env'
-import { type Exception, occurrences } from '../events/occurrences'
-import { isYmd, jstMidnight } from '../garbage/days'
+import { type Exception, occurrences, occurrenceTimes } from '../events/occurrences'
+import { shoppingToken } from '../events/shoppingToken'
+import { isYmd, jstDate, jstMidnight } from '../garbage/days'
 import { nowSec } from '../lib/crypto'
+import { minuteAt } from '../lib/time'
 import { text } from '../lib/validate'
 
 /*
@@ -72,6 +74,42 @@ prep.get('/items', async (c) => {
   return list(c, rows.results)
 })
 
+const staleEvent = (c: C) =>
+  c.json(
+    { error: { code: 'changed', message: '予定が変わりました。週表示で確認してください。' } },
+    409,
+  )
+
+/** フォームからの再送時も、保存した版の初日・回にだけ登録する。週表示は従来どおり日付のみ。 */
+async function packingGuard(c: C, date: string, target: unknown) {
+  if (target === undefined) return { sql: 'SELECT 1', args: [] }
+  if (!target || typeof target !== 'object') return null
+  const { eventId, startAt, token } = target as Record<string, unknown>
+  const at = minuteAt(startAt)
+  if (typeof eventId !== 'string' || !at || jstDate(at) !== date) return null
+  const shared = "id = ? AND family_id = ? AND visibility = 'full' AND deleted_at IS NULL"
+  const ids = [eventId, c.get('me').familyId]
+  const db = c.env.DB
+  const event = await db
+    .prepare(
+      `SELECT version, rrule, start_at AS startAt, end_at AS endAt FROM events WHERE ${shared}`,
+    )
+    .bind(...ids)
+    .first<{ version: number; rrule: string | null; startAt: number; endAt: number }>()
+  if (!event || token !== (await shoppingToken(c.env.SESSION_PEPPER, eventId, event.version)))
+    return null
+  if (event.rrule) {
+    const xs = await readExceptions(db, eventId)
+    const matches = occurrenceTimes(event, xs, at, at + 1).filter((x) => x.startAt === at)
+    if (matches.length !== 1) return null
+  } else if (event.startAt !== at) return null
+  // 回だけの移動や中止でも版は進む。追加と同じ取引で再確認する。
+  return {
+    sql: `SELECT 1 FROM events WHERE ${shared} AND version = ?`,
+    args: [...ids, event.version],
+  }
+}
+
 /** 選んだ持ち物を一度に登録。同日の重複を除いた後、残りが上限を超えたら1件も追加しない。 */
 prep.post('/packing', async (c) => {
   if (!sameViewer(c, true)) return changed(c)
@@ -91,9 +129,13 @@ prep.post('/packing', async (c) => {
   const now = nowSec()
   const family = c.get('me').familyId
   const adult = `${active} AND role IN ('admin', 'adult')`
+  const guard = await packingGuard(c, date, body.target)
+  if (!guard) return staleEvent(c)
   const incoming = [...unique].map((title) => ({ id: crypto.randomUUID(), title }))
   const [member, , rows] = await db.batch<Record<string, unknown>>([
-    db.prepare(adult).bind(...scope(c)),
+    db
+      .prepare(`SELECT EXISTS (${guard.sql}) AS valid WHERE EXISTS (${adult})`)
+      .bind(...guard.args, ...scope(c)),
     db
       .prepare(
         `WITH today AS (SELECT member_id, kind, title FROM prep_items WHERE family_id = ? AND date = ?),
@@ -105,7 +147,7 @@ prep.post('/packing', async (c) => {
        INSERT INTO prep_items (id, family_id, date, member_id, kind, title, checked, created_by_user_id, created_at, updated_at)
        SELECT id, ?, ?, NULL, CASE title WHEN 'お弁当' THEN 'lunch' ELSE 'item' END, title, 0, ?, ?, ?
        FROM pending WHERE (SELECT count(*) FROM today) + (SELECT count(*) FROM pending) <= ?
-         AND EXISTS (${adult})`,
+         AND EXISTS (${adult}) AND EXISTS (${guard.sql})`,
       )
       .bind(
         family,
@@ -118,10 +160,12 @@ prep.post('/packing', async (c) => {
         now,
         MAX_ITEMS_PER_DAY,
         ...scope(c),
+        ...guard.args,
       ),
     dayItems(c, date),
   ])
   if (!member.results.length) return changed(c)
+  if (!member.results[0].valid) return staleEvent(c)
   const common = new Set(
     rows.results.filter((r) => r.memberId === null && r.kind !== 'submit').map((r) => r.title),
   )

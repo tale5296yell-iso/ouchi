@@ -464,9 +464,12 @@ export function SchedulePage({
     setReload((n) => n + 1)
   }
 
+  const prepScope =
+    canEditPrep && memberId && familyId ? { userId, memberId, familyId, onMismatch } : undefined
   if (view.kind === 'form') {
     return (
       <EventForm
+        prepScope={prepScope}
         event={view.event}
         mode={view.mode}
         day={selected}
@@ -812,6 +815,7 @@ export function SchedulePage({
       >
         {creation ? (
           <EventForm
+            prepScope={prepScope}
             day={creation.day}
             fromHome={creation.fromHome}
             members={[...members.values()]}
