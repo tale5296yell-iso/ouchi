@@ -259,3 +259,6 @@
     height: 1.125rem;
   }
 }
+.wd-header .wd-cross {
+  font-size: min(1.125rem, 4.95cqi);
+}

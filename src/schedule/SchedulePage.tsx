@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { TitleActions } from '@/app/Layout'
 import { cameFromHome, useSearch } from '@/app/usePath'
 import { ApiError, api } from '@/lib/api'
+import { EventPreparation } from '@/prep/EventPreparation'
 import type { Todo } from '@/todo/types'
 import { Sheet } from '@/ui/Sheet'
 import { CarConflicts } from './CarConflicts'
@@ -152,12 +153,14 @@ function DaysView({
 
 export function SchedulePage({
   userId,
+  canEditPrep = false,
   memberId,
   familyId,
   onMismatch,
   today: fixedToday,
 }: {
   userId: string
+  canEditPrep?: boolean
   memberId?: string
   familyId?: string
   onMismatch?: () => void
@@ -376,6 +379,16 @@ export function SchedulePage({
   const members = data.status === 'ok' ? data.members : new Map<string, Member>()
   const cars = data.status === 'ok' ? data.cars : []
   const entries = dayTimeline(selected, events, cars, data.status === 'ok' ? data.links : undefined)
+  const preparation =
+    data.status === 'ok' && !offline && data.savedAt === undefined
+      ? (event: DetailedEvent) => (
+          <EventPreparation
+            key={`${event.id}:${event.startAt}`}
+            event={event}
+            canEdit={canEditPrep}
+          />
+        )
+      : undefined
   const dayEventIds = new Set(
     entries.flatMap((entry) => (entry.kind === 'event' ? [entry.item.id] : [])),
   )
@@ -751,7 +764,11 @@ export function SchedulePage({
             onCancel={closeCreation}
           />
         ) : (
-          <section className="flex flex-col gap-3" aria-labelledby="week-day-title">
+          <section
+            data-tab="schedule"
+            className="flex flex-col gap-3"
+            aria-labelledby="week-day-title"
+          >
             <div className="flex flex-wrap items-center justify-between gap-1">
               <h2 id="week-day-title" className="text-lg">
                 {dayLabel(selected)}
@@ -796,6 +813,7 @@ export function SchedulePage({
                 />
                 {entries.length ? (
                   <DayTimeline
+                    preparation={preparation}
                     weekly
                     entries={entries}
                     day={selected}

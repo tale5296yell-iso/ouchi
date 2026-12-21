@@ -83,6 +83,7 @@ export function App() {
         {tab.id === 'schedule' &&
           (me.member ? (
             <SchedulePage
+              canEditPrep={me.member.role !== 'child'}
               key={me.member.id}
               userId={me.user.id}
               memberId={me.member.id}

@@ -112,14 +112,19 @@ function WeekHeader({
         <div className="wd-year">
           {a.y}年{current && '　今週'}
         </div>
-        <h2 aria-live="polite">
+        <h2 className={a.m !== b.m ? 'wd-cross' : undefined} aria-live="polite">
           {a.m}月{a.d}日〜{a.m !== b.m && `${b.m}月`}
           {b.d}日
         </h2>
       </div>
       {!current && (
-        <button type="button" className="wd-reset" onClick={() => onSelect(today)}>
-          今週に戻る
+        <button
+          type="button"
+          className="wd-reset"
+          aria-label="今週に戻る"
+          onClick={() => onSelect(today)}
+        >
+          今週
         </button>
       )}
       <button type="button" aria-label="次の週" onClick={() => onMove(1)}>

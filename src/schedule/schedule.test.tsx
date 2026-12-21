@@ -385,3 +385,38 @@ describe('車の対応の再確認', () => {
     expect(screen.queryByText('スイミング')).toBeNull()
   })
 })
+
+describe('週間予定の持ち物', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  it('共有予定を開いた時だけ準備を読み、同日でも非公開の予定には入口を付けない', async () => {
+    const user = userEvent.setup()
+    const calls = route({
+      'GET /api/events': () =>
+        calendarResponse([
+          full(),
+          full({ id: 'e2', title: '個人の予定', visibility: 'private', mine: true }),
+          { id: 'e3', visibility: 'busy', startAt: S, endAt: S + 3600, mine: false, allDay: false },
+        ]),
+      'GET /api/family': () => Response.json({ members: MEMBERS }),
+      'GET /api/prep/items': () => Response.json({ items: [] }),
+      'POST /api/prep/items': () => Response.json({ id: 'p1' }, { status: 201 }),
+    })
+    render(<SchedulePage userId="u1" today={TODAY} canEditPrep />)
+    await user.click(screen.getByRole('button', { name: '週' }))
+    await user.click(await screen.findByRole('button', { name: /^12月19日（土）、/ }))
+    const sheet = within(await screen.findByRole('dialog'))
+    const toggles = sheet.getAllByRole('button', { name: /持ち物を準備/ })
+    expect(toggles).toHaveLength(1)
+    expect(calls.some((c) => c.key.includes('/prep/'))).toBe(false)
+    await user.click(toggles[0])
+    await user.click(await sheet.findByRole('button', { name: /水筒/ }))
+    await user.click(sheet.getByRole('button', { name: '1点を家族の持ち物に追加' }))
+    expect(await sheet.findByRole('checkbox', { name: '水筒' })).not.toBeChecked()
+    expect(calls.filter((c) => c.key.startsWith('POST'))).toEqual([
+      {
+        key: 'POST /api/prep/items',
+        body: { date: '2026-12-19', title: '水筒', kind: 'item', memberId: null, suggested: true },
+      },
+    ])
+  })
+})
