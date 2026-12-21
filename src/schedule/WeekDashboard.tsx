@@ -93,7 +93,7 @@ export function WeekNotices(props: Sources & { day: Ymd }) {
   })
 }
 
-function WeekHeader({
+export function WeekHeader({
   from,
   today,
   onMove,

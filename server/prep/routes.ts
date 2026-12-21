@@ -30,16 +30,104 @@ const forbidden = (c: C) =>
 const KINDS = ['item', 'submit', 'lunch'] as const
 const MAX_ITEMS_PER_DAY = 50
 
-prep.get('/items', async (c) => {
-  const date = c.req.query('date')
-  if (!isYmd(date)) return bad(c, '日付を確かめてください')
-  const rows = await c.env.DB.prepare(
+// 別の画面でログインし直しても、元の予定から別の人・家族の持ち物を扱わない。
+// 従来の「明日の準備」からは照合用のヘッダーを付けずに利用できる。
+function sameViewer(c: C, required = false) {
+  const user = c.req.header('X-Prep-User')
+  const member = c.req.header('X-Prep-Member')
+  const family = c.req.header('X-Prep-Family')
+  if (!required && user === undefined && member === undefined && family === undefined) return true
+  return (
+    user === c.get('user').id && member === c.get('me').memberId && family === c.get('me').familyId
+  )
+}
+const changed = (c: C) =>
+  c.json({ error: { code: 'scope_changed', message: 'ログイン状態を確認してください。' } }, 403)
+
+const active =
+  'SELECT 1 FROM members WHERE family_id = ? AND id = ? AND user_id = ? AND deleted_at IS NULL'
+function scope(c: C) {
+  return [c.get('me').familyId, c.get('me').memberId, c.get('user').id]
+}
+
+function dayItems(c: C, date: string) {
+  return c.env.DB.prepare(
     `SELECT id, date, member_id AS memberId, kind, title, checked FROM prep_items
       WHERE family_id = ? AND date = ? ORDER BY created_at, rowid`,
+  ).bind(c.get('me').familyId, date)
+}
+function list(c: C, rows: Record<string, unknown>[]) {
+  return c.json({ items: rows.map((r) => ({ ...r, checked: r.checked === 1 })) })
+}
+
+prep.get('/items', async (c) => {
+  if (!sameViewer(c)) return changed(c)
+  const date = c.req.query('date')
+  if (!isYmd(date)) return bad(c, '日付を確かめてください')
+  const [member, rows] = await c.env.DB.batch<Record<string, unknown>>([
+    c.env.DB.prepare(active).bind(...scope(c)),
+    dayItems(c, date),
+  ])
+  if (!member.results.length) return changed(c)
+  return list(c, rows.results)
+})
+
+/** 選んだ持ち物を一度に登録。同日の重複を除いた後、残りが上限を超えたら1件も追加しない。 */
+prep.post('/packing', async (c) => {
+  if (!sameViewer(c, true)) return changed(c)
+  if (c.get('me').role === 'child') return forbidden(c)
+  const body = await c.req.json().catch(() => null)
+  if (!isYmd(body?.date)) return bad(c, '日付を確かめてください')
+  const { date, titles } = body
+  if (!Array.isArray(titles) || titles.length < 1 || titles.length > MAX_ITEMS_PER_DAY)
+    return bad(c, '持ち物は1〜50件選んでください')
+  const unique = new Set<string>()
+  for (const raw of titles) {
+    const title = text(raw, 60)
+    if (!title || title.includes('\0')) return bad(c, '持ち物の名前を確かめてください')
+    unique.add(title)
+  }
+  const db = c.env.DB
+  const now = nowSec()
+  const family = c.get('me').familyId
+  const adult = `${active} AND role IN ('admin', 'adult')`
+  const incoming = [...unique].map((title) => ({ id: crypto.randomUUID(), title }))
+  const [member, , rows] = await db.batch<Record<string, unknown>>([
+    db.prepare(adult).bind(...scope(c)),
+    db
+      .prepare(
+        `WITH today AS (SELECT member_id, kind, title FROM prep_items WHERE family_id = ? AND date = ?),
+       pending AS (
+         SELECT value ->> '$.id' AS id, value ->> '$.title' AS title FROM json_each(?)
+         WHERE NOT EXISTS (SELECT 1 FROM today WHERE member_id IS NULL AND kind <> 'submit'
+                           AND title = (value ->> '$.title'))
+       )
+       INSERT INTO prep_items (id, family_id, date, member_id, kind, title, checked, created_by_user_id, created_at, updated_at)
+       SELECT id, ?, ?, NULL, CASE title WHEN 'お弁当' THEN 'lunch' ELSE 'item' END, title, 0, ?, ?, ?
+       FROM pending WHERE (SELECT count(*) FROM today) + (SELECT count(*) FROM pending) <= ?
+         AND EXISTS (${adult})`,
+      )
+      .bind(
+        family,
+        date,
+        JSON.stringify(incoming),
+        family,
+        date,
+        c.get('user').id,
+        now,
+        now,
+        MAX_ITEMS_PER_DAY,
+        ...scope(c),
+      ),
+    dayItems(c, date),
+  ])
+  if (!member.results.length) return changed(c)
+  const common = new Set(
+    rows.results.filter((r) => r.memberId === null && r.kind !== 'submit').map((r) => r.title),
   )
-    .bind(c.get('me').familyId, date)
-    .all<{ checked: number }>()
-  return c.json({ items: rows.results.map((r) => ({ ...r, checked: r.checked === 1 })) })
+  if (incoming.some(({ title }) => !common.has(title)))
+    return bad(c, '1日に入れられるのは50件までです')
+  return list(c, rows.results)
 })
 
 prep.post('/items', async (c) => {
@@ -59,12 +147,6 @@ prep.post('/items', async (c) => {
       .first()
     if (!m) return bad(c, '家族を選び直してください')
   }
-  const n = await c.env.DB.prepare(
-    'SELECT count(*) AS n FROM prep_items WHERE family_id = ? AND date = ?',
-  )
-    .bind(me.familyId, date)
-    .first<{ n: number }>()
-  if ((n?.n ?? 0) >= MAX_ITEMS_PER_DAY) return bad(c, '1日に入れられるのは50件までです')
   const id = crypto.randomUUID()
   const now = nowSec()
   // 同じ提案を夫婦で同時に足しても1件。手入力やチェック済みの分も同じ文で確かめる。
@@ -72,7 +154,8 @@ prep.post('/items', async (c) => {
   const result = await c.env.DB.prepare(
     `INSERT INTO prep_items (id, family_id, date, member_id, kind, title, checked, created_by_user_id, created_at, updated_at)
      SELECT ?, ?, ?, ?, ?, ?, 0, ?, ?, ?
-      WHERE NOT EXISTS (
+      WHERE (SELECT count(*) FROM prep_items WHERE family_id = ? AND date = ?) < ?
+      AND NOT EXISTS (
         SELECT 1 FROM prep_items
          WHERE ? = 1 AND family_id = ? AND date = ? AND member_id IS ?
            AND kind <> 'submit' AND title = ?
@@ -88,6 +171,9 @@ prep.post('/items', async (c) => {
       c.get('user').id,
       now,
       now,
+      me.familyId,
+      date,
+      MAX_ITEMS_PER_DAY,
       suggested ? 1 : 0,
       me.familyId,
       date,
@@ -96,6 +182,13 @@ prep.post('/items', async (c) => {
     )
     .run()
   if (!result.meta.changes) {
+    const n = await c.env.DB.prepare(
+      'SELECT count(*) AS n FROM prep_items WHERE family_id = ? AND date = ?',
+    )
+      .bind(me.familyId, date)
+      .first<{ n: number }>()
+    if (!suggested || (n?.n ?? 0) >= MAX_ITEMS_PER_DAY)
+      return bad(c, '1日に入れられるのは50件までです')
     return c.json(
       { error: { code: 'duplicate', message: 'この持ち物はすでに追加されています。' } },
       409,
@@ -106,13 +199,16 @@ prep.post('/items', async (c) => {
 
 /** チェックは家族の全員ができる（子どもの持ち物を子ども自身がチェックする） */
 prep.patch('/items/:id', async (c) => {
+  if (!sameViewer(c)) return changed(c)
   const body = await c.req.json().catch(() => ({}))
   if (typeof body.checked !== 'boolean') return bad(c, 'チェックを確かめてください')
-  const r = await c.env.DB.prepare(
-    'UPDATE prep_items SET checked = ?, updated_at = ? WHERE id = ? AND family_id = ?',
-  )
-    .bind(body.checked ? 1 : 0, nowSec(), c.req.param('id'), c.get('me').familyId)
-    .run()
+  const [member, r] = await c.env.DB.batch([
+    c.env.DB.prepare(active).bind(...scope(c)),
+    c.env.DB.prepare(
+      `UPDATE prep_items SET checked = ?, updated_at = ? WHERE id = ? AND family_id = ? AND EXISTS (${active})`,
+    ).bind(body.checked ? 1 : 0, nowSec(), c.req.param('id'), c.get('me').familyId, ...scope(c)),
+  ])
+  if (!member.results.length) return changed(c)
   if (!r.meta.changes) return notFound(c)
   return c.json({ ok: true })
 })
