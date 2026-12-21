@@ -3,7 +3,7 @@
 import json
 import subprocess
 
-from scope_plan import FOCUS, plan, prompt
+from scope_plan import FOCUS, plan, prompt, review_sections
 
 
 def compact(obj):
@@ -98,7 +98,8 @@ class Review:
 
     def covered(self, checked):
         if self.scope == "overall":
-            return all(not paths or checked.intersection(paths) for paths in self.groups.values())
+            return all(checked.intersection(paths)
+                       for _, _, paths in review_sections(self.groups, self.files))
         return checked == self.paths
 
     def emit(self, output, checks, required):
