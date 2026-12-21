@@ -362,7 +362,7 @@ describe('主役を押す（HomeHero）', () => {
         Response.json({ error: { code: 'kondate_closed', message: 'x' } }, { status: 403 }),
     })
 
-  it('予約中は下の帯に次の予約者を表示し、今と次で別々の予約を開く', async () => {
+  it('利用中も左のカードに次の予約者を表示し、今と次で別々の予約を開く', async () => {
     vi.spyOn(Date, 'now').mockReturnValue((S + 12 * 3600) * 1000)
     const user = userEvent.setup()
     const midnight = S + 24 * 3600
@@ -385,17 +385,17 @@ describe('主役を押す（HomeHero）', () => {
     serve([next, current])
     const open = vi.fn()
     render(<HomeHero onOpenSheet={open} />)
-    const strip = await screen.findByRole('button', { name: /次の車の予約.*予約者.*はな/ })
-    const active = screen.getByRole('button', { name: /車の予約中.*予約者.*自分/ })
+    const card = await screen.findByRole('button', { name: /次の車の予約.*予約者.*はな/ })
+    const active = screen.getByRole('button', { name: /車を利用中.*予約者.*自分/ })
     expect(active).toHaveTextContent(/明日\s*0:00\s*まで/)
     expect(active.querySelector('svg text')).toHaveTextContent('い')
     expect(active).not.toHaveTextContent('はな')
-    expect(strip).toHaveClass('hero-reservation-strip')
-    expect(strip).toHaveTextContent(/明日\s*9:30\s*–\s*11:30/)
-    expect(strip.querySelector('svg text')).toHaveTextContent('は')
-    expect(strip).not.toHaveTextContent('自分')
+    expect(card).toHaveClass('hero-reservation-compact')
+    expect(card).toHaveTextContent(/明日\s*9:30\s*–\s*11:30/)
+    expect(card.querySelector('svg text')).toHaveTextContent('は')
+    expect(card).not.toHaveTextContent('自分')
     await user.click(active)
-    await user.click(strip)
+    await user.click(card)
     expect(open).toHaveBeenNthCalledWith(1, expect.objectContaining({ kind: 'car', car: current }))
     expect(open).toHaveBeenNthCalledWith(2, expect.objectContaining({ kind: 'car', car: next }))
   })

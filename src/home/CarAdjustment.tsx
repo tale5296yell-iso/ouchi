@@ -287,7 +287,7 @@ export function CarAdjustment({
           </h2>
           <div className="mt-2 flex flex-wrap items-center gap-3">
             <span className="rounded-full bg-home/10 px-3 py-1 text-sm font-semibold text-home-strong">
-              {ended ? '終了済み' : '● 予約中'}
+              {ended ? '終了済み' : '● 利用中'}
             </span>
             <strong className="text-[1.65rem]">
               {stamp(car.endAt, now)} <small className="text-base">まで</small>

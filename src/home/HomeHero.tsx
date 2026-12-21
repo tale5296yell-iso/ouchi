@@ -145,11 +145,11 @@ export function HomeHero({
   const state = hero.away ? 'away' : 'home'
   const picture = homeScene(scene, hour)
   const src = `/api/assets/home-image?state=${state}&scene=${picture}`
-  // 読み込み中や通信失敗で、空き・予約中を絵から誤認させない。
+  // 読み込み中や通信失敗で、空き・利用中を絵から誤認させない。
   const ready = schedule.status === 'ok' && weatherFresh.status !== 'checking'
   const fallback = broken[src]
   const imageSrc = fallback ? `/api/assets/home-image?state=${state}` : src
-  const alt = hero.away ? '家の絵（車の予約中）' : '家と車の絵'
+  const alt = hero.away ? '家の絵（車を利用中）' : '家と車の絵'
   const { date, time } = jstLabels(now * 1000)
   const sub = night ? 'text-white' : 'text-[#10293a]'
 
@@ -216,7 +216,7 @@ export function HomeHero({
           </div>
 
           <div
-            className={`hero-main flex flex-col items-start ${current || available ? 'hero-car' : eventWithCar ? 'hero-upcoming' : ''}`}
+            className={`hero-main flex flex-col items-start ${current || available ? 'hero-car' : eventWithCar ? 'hero-upcoming' : ''} ${current && nextCar ? 'hero-car-pair' : ''}`}
           >
             <HeroAction onClick={openHero} night={night} current={current} secondary={eventWithCar}>
               <span
@@ -233,7 +233,7 @@ export function HomeHero({
                 {current || available ? (
                   <span className="hero-car-label">
                     <CarFront aria-hidden className="size-[1.1em]" />
-                    <span className="sr-only">{current ? '車の予約中' : '車は空いています'}</span>
+                    <span className="sr-only">{current ? '車を利用中' : '車は空いています'}</span>
                     <span aria-hidden>{hero.lines[0]}</span>
                   </span>
                 ) : (
@@ -269,7 +269,7 @@ export function HomeHero({
               )}
               {hero.by && (
                 <span
-                  className={`mt-1 flex max-w-full items-center gap-1.5 font-semibold text-sm ${sub}`}
+                  className={`hero-by mt-1 flex max-w-full items-center gap-1.5 font-semibold text-sm ${sub}`}
                 >
                   {driverMember && (
                     <MemberAvatar member={driverMember} size={current ? 'medium' : 'small'} />
@@ -312,7 +312,6 @@ export function HomeHero({
           </div>
           {nextCar && (
             <HeroReservation
-              strip={hero.away}
               showCar={eventWithCar}
               time={nextCar.value}
               by={nextCar.by}
@@ -355,7 +354,7 @@ export function HomeHero({
   )
 }
 
-/** 予約中や補足に操作の矢印があるときは「詳しく」を重ねない。 */
+/** 利用中や補足に操作の矢印があるときは「詳しく」を重ねない。 */
 function HeroAction({
   current = false,
   secondary = false,
@@ -369,7 +368,8 @@ function HeroAction({
   night: boolean
   children: React.ReactNode
 }) {
-  if (!onClick) return <div className="max-w-full">{children}</div>
+  if (!onClick)
+    return <div className={`max-w-full ${current ? 'hero-current' : ''}`}>{children}</div>
   return (
     <button
       type="button"

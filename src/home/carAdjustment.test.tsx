@@ -48,6 +48,7 @@ function setup(
 }
 it('日をまたぐ予約を今日22時に返却し、変更後の版で元に戻せる', async () => {
   const { click, calls, saved, reload, view } = setup([mine])
+  expect(screen.getByText('● 利用中')).toBeVisible()
   await click('帰ってきた')
   await click('22:00')
   await click('返却を確定する')
