@@ -15,7 +15,7 @@ import { carMatcher, type HomeCar } from '../home/share'
 import { nowSec } from '../lib/crypto'
 import { isJstMidnight, MAX_LENGTH, MAX_RANGE, minuteAt } from '../lib/time'
 import { text } from '../lib/validate'
-import { type Exception, occurrences } from './occurrences'
+import { type Exception, occurrences, occurrenceTimes } from './occurrences'
 import { countBefore, isOccurrence, jstYmd, lastEnd, parseRule, withEnd } from './rrule'
 import { indexExceptions, scheduleQueries } from './schedule'
 import { type EventRecord, type EventView, projectEventFor, type Visibility } from './share'
@@ -36,6 +36,28 @@ events.use('*', async (c, next) => {
 })
 
 events.use('*', requireUser, requireMember)
+
+// 準備を一緒に登録するときは、別のタブでログインし直していたら予定の保存前に止める。
+events.use('*', async (c, next) => {
+  const user = c.req.header('X-Prep-User')
+  const member = c.req.header('X-Prep-Member')
+  const family = c.req.header('X-Prep-Family')
+  if (user !== undefined || member !== undefined || family !== undefined) {
+    const me = c.get('me')
+    if (
+      user !== c.get('user').id ||
+      member !== me.memberId ||
+      family !== me.familyId ||
+      me.role === 'child'
+    ) {
+      return c.json(
+        { error: { code: 'scope_changed', message: 'ログイン状態を確認してください。' } },
+        403,
+      )
+    }
+  }
+  await next()
+})
 
 type C = Context<AppEnv>
 const bad = (c: C, message: string) => c.json({ error: { code: 'bad_request', message } }, 400)
@@ -532,6 +554,28 @@ const ruleConflict = (c: C) =>
     409,
   )
 
+/** 今回保存した版だけを対象とする。初回（単回変更ではその回）を一意に示せないなら返さない。 */
+async function prepTarget(
+  c: C,
+  eventId: string,
+  version: number,
+  series: Fields,
+  key = series.startAt,
+  startAt = key,
+) {
+  if (!c.req.header('X-Prep-User') || series.visibility !== 'full') return undefined
+  if (series.rrule) {
+    // 保存済みなので、例外の読み取りに失敗しても予定の再登録を促さない。
+    const xs = await readExceptions(c.env.DB, eventId).catch(() => null)
+    if (!xs) return undefined
+    const matches = occurrenceTimes(series, xs, startAt, startAt + 1).filter(
+      (x) => x.startAt === startAt,
+    )
+    if (matches.length !== 1 || matches[0].occurrenceKey !== key) return undefined
+  }
+  return { eventId, startAt, token: await shoppingToken(c.env.SESSION_PEPPER, eventId, version) }
+}
+
 events.post('/', async (c) => {
   const body = await c.req.json().catch(() => null)
   if (!body || typeof body !== 'object') return bad(c, '入力を確かめてください')
@@ -622,6 +666,7 @@ events.post('/', async (c) => {
   return c.json(
     {
       event: rec && projectEventFor(c.get('user').id, rec),
+      prepTarget: rec?.version === 1 ? await prepTarget(c, id, 1, f) : undefined,
       carConflicts: margins ? await countConflicts(c, id) : 0,
     },
     201,
@@ -909,6 +954,7 @@ events.patch('/:id', async (c) => {
   const after = await findVisible(c, id)
   return c.json({
     event: after && projectEventFor(c.get('user').id, after),
+    prepTarget: after?.version === next ? await prepTarget(c, id, next, f) : undefined,
     carConflicts: f.rrule ? await countConflicts(c, id) : 0,
   })
 })
@@ -982,6 +1028,7 @@ events.put('/:id/occurrences/:key', async (c) => {
   const duration = rec.endAt - rec.startAt
 
   let row: (string | number | null)[]
+  let prepStart: number | undefined
   if (body.cancelled === true) {
     row = ['cancelled', null, null, null, null, null]
   } else {
@@ -1019,6 +1066,7 @@ events.put('/:id/occurrences/:key', async (c) => {
           ? null
           : (prev?.memo ?? rec.memo)
     if (memo === undefined) return bad(c, 'メモは1000文字までです')
+    prepStart = startAt
     const moved = startAt !== key || endAt !== key + duration
     row = [
       'modified',
@@ -1160,7 +1208,14 @@ events.put('/:id/occurrences/:key', async (c) => {
     const cur = await findVisible(c, id)
     return cur ? conflict(c, cur) : notFound(c)
   }
-  return c.json({ ok: true, version: rec.version + 1 })
+  return c.json({
+    ok: true,
+    version: rec.version + 1,
+    prepTarget:
+      prepStart === undefined
+        ? undefined
+        : await prepTarget(c, id, rec.version + 1, rec, key, prepStart),
+  })
 })
 
 type Remap = { x: Omit<Exception, 'eventId'>; to: number | null }
@@ -1435,5 +1490,11 @@ events.post('/:id/split', async (c) => {
     return cur ? conflict(c, cur) : notFound(c)
   }
   const made = await findVisible(c, newId)
-  return c.json({ event: made && projectEventFor(c.get('user').id, made) }, 201)
+  return c.json(
+    {
+      event: made && projectEventFor(c.get('user').id, made),
+      prepTarget: made?.version === 1 ? await prepTarget(c, newId, 1, nf) : undefined,
+    },
+    201,
+  )
 })
