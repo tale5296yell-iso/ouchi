@@ -420,3 +420,119 @@ describe('週間予定の持ち物', () => {
     ])
   })
 })
+
+describe('週表示で予定と買い物をつなぐ', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  })
+  const viewer = { userId: 'u1', memberId: 'm1', familyId: 'f1' }
+  const at = S + 14 * 3600
+  const link = {
+    eventId: 'e1',
+    startAt: at,
+    itemId: 's-egg',
+    name: 'たまご',
+    checked: false,
+    token: 'visible-v1',
+  }
+  function serveShopping(handlers: Parameters<typeof route>[0] = {}) {
+    return route({
+      'GET /api/events': () =>
+        Response.json({
+          viewer,
+          events: [full(), full({ id: 'e2', title: '家族旅行' })],
+          reservations: [],
+          pairs: [],
+          shoppingTokens: [
+            { eventId: 'e1', token: 'visible-v1' },
+            { eventId: 'e2', token: 'visible-v2' },
+          ],
+        }),
+      'GET /api/family': () => Response.json({ members: MEMBERS }),
+      'GET /api/prep/items': () => Response.json({ items: [] }),
+      ...handlers,
+    })
+  }
+  it('同じ品は1日1品。登録済みの品と購入済みの品を区別し、解除後は再取得する', async () => {
+    let removed = false
+    const calls = serveShopping({
+      'GET /api/kondate/event-shopping': () =>
+        Response.json({
+          viewer,
+          choices: [],
+          links: [
+            ...(removed ? [] : [link]),
+            { ...link, eventId: 'e2', token: 'visible-v2' },
+            { ...link, itemId: 's-orange', name: 'オレンジ', checked: true },
+            { ...link, itemId: 's-old', name: '別の版', token: 'stale' },
+            { ...link, itemId: 's-next', name: '別の回', startAt: at + DAY },
+          ],
+        }),
+      'POST /api/kondate/event-shopping': () => {
+        removed = true
+        return Response.json({ ok: true })
+      },
+    })
+    const user = userEvent.setup()
+    render(<SchedulePage {...viewer} today={TODAY} canEditPrep />)
+    await user.click(screen.getByRole('button', { name: '週' }))
+    await user.click(await screen.findByRole('button', { name: '12月19日（土）、未購入 1品' }))
+    const sheet = within(screen.getByRole('dialog'))
+    expect(sheet.queryByText(/別の版|別の回/)).toBeNull()
+    await user.click(sheet.getByRole('button', { name: /準備.*スイミング/ }))
+    expect(sheet.getByText('あと1品')).toBeVisible()
+    expect(sheet.getByText('オレンジ')).toBeVisible()
+    await user.click(sheet.getByRole('button', { name: 'たまごを予定から外す' }))
+    expect(await sheet.findByText('すべて購入済み')).toBeVisible()
+    expect(calls.filter((r) => r.key.startsWith('POST'))).toEqual([
+      {
+        key: 'POST /api/kondate/event-shopping',
+        body: {
+          memberId: 'm1',
+          familyId: 'f1',
+          eventId: 'e1',
+          startAt: at,
+          token: link.token,
+          action: 'unlink',
+          itemId: link.itemId,
+        },
+      },
+    ])
+    expect(JSON.stringify(localStorage)).not.toMatch(/visible-v1|たまご|オレンジ/)
+  })
+  it('他の端末と更新が重なっても、再読み込み後に保存できなかったことが分かる', async () => {
+    serveShopping({
+      'GET /api/kondate/event-shopping': () =>
+        Response.json({ viewer, choices: [], links: [link] }),
+      'POST /api/kondate/event-shopping': () =>
+        Response.json({ error: { code: 'conflict', message: '変更あり' } }, { status: 409 }),
+    })
+    const user = userEvent.setup()
+    render(<SchedulePage {...viewer} today={TODAY} canEditPrep />)
+    await user.click(screen.getByRole('button', { name: '週' }))
+    await user.click(await screen.findByRole('button', { name: '12月19日（土）、未購入 1品' }))
+    const sheet = within(screen.getByRole('dialog'))
+    await user.click(sheet.getByRole('button', { name: /準備.*スイミング/ }))
+    await user.click(sheet.getByRole('button', { name: 'たまごを予定から外す' }))
+    expect(await sheet.findByText(/最新の内容をご確認ください/)).toBeVisible()
+  })
+  it('買い物の所属が変わった場合は表示せず確認をやり直す', async () => {
+    const mismatch = vi.fn()
+    serveShopping({
+      'GET /api/kondate/event-shopping': () =>
+        Response.json({ viewer: { ...viewer, familyId: 'f2' }, choices: [], links: [link] }),
+    })
+    render(<SchedulePage {...viewer} today={TODAY} canEditPrep onMismatch={mismatch} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: '週' }))
+    await waitFor(() => expect(mismatch).toHaveBeenCalled())
+    expect(screen.queryByText(/未購入|たまご/)).toBeNull()
+  })
+  it('子どもは予定と持ち物だけを読み、買い物の関連を取得しない', async () => {
+    const calls = serveShopping()
+    render(<SchedulePage {...viewer} today={TODAY} canEditPrep={false} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: '週' }))
+    await screen.findByText('家族の予定')
+    expect(calls.some((c) => /event-shopping|preparation=1/.test(c.key))).toBe(false)
+  })
+})

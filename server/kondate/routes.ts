@@ -9,6 +9,7 @@ import { requireMember, requireUser } from '../auth/require'
 import type { AppEnv } from '../env'
 import { nowSec } from '../lib/crypto'
 import { ai } from './ai'
+import { eventShopping } from './eventShopping'
 import { household } from './household'
 import { items } from './items'
 import { plan } from './plan'
@@ -60,6 +61,7 @@ kondate.use('*', requireOpen)
 kondate.route('/', plan)
 kondate.route('/', household)
 kondate.route('/', shopping)
+kondate.route('/', eventShopping)
 kondate.route('/', items)
 kondate.route('/', ai)
 

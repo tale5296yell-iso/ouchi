@@ -60,6 +60,7 @@ describe('移行', () => {
       'event_exceptions',
       'event_members',
       'event_reminders',
+      'event_shopping',
       'events',
       'families',
       'garbage_exceptions',

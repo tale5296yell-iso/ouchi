@@ -5,6 +5,7 @@ import { TitleActions } from '@/app/Layout'
 import { cameFromHome, useSearch } from '@/app/usePath'
 import { ApiError, api } from '@/lib/api'
 import { EventPreparation } from '@/prep/EventPreparation'
+import { useEventShopping } from '@/prep/useEventShopping'
 import type { Todo } from '@/todo/types'
 import { Sheet } from '@/ui/Sheet'
 import { CarConflicts } from './CarConflicts'
@@ -50,6 +51,7 @@ type Data =
       events: EventView[]
       members: Map<string, Member>
       cars: CarView[]
+      tokens?: ReadonlyMap<string, string>
       links?: ReadonlyMap<EventView, CarView>
       /** 読んだ範囲と、読んだときの再読み込みの番号（ホームからの編集の確かめに使う） */
       from: number
@@ -172,6 +174,7 @@ export function SchedulePage({
   const [mode, setMode] = useState<Mode>('month')
   const [view, setView] = useState<View>({ kind: 'month' })
   // 新規入力中も元の表示・選択日を保つ。週で別の日の「＋」を押しても一覧を並べ替えない。
+  const [shoppingChanged, setShoppingChanged] = useState(false)
   const [weekOpen, setWeekOpen] = useState(false)
   const [creation, setCreation] = useState<{ day: Ymd; fromHome: boolean } | null>(null)
   const [selected, setSelected] = useState<Ymd>(today)
@@ -185,7 +188,9 @@ export function SchedulePage({
       clearLinks()
     }
     const clearLinks = () =>
-      setData((prev) => (prev.status === 'ok' ? { ...prev, links: undefined } : prev))
+      setData((prev) =>
+        prev.status === 'ok' ? { ...prev, links: undefined, tokens: undefined } : prev,
+      )
     const resume = () => {
       if (document.hidden) {
         clearLinks()
@@ -227,7 +232,9 @@ export function SchedulePage({
   const grid = monthGrid(month.y, month.m)
   const range = rangeOf(mode, grid, selected)
   // 月・週を動かした瞬間に、前の期間の結果で空き時間を示さない。
-  const current = offline && result.status === 'ok' ? { ...result, links: undefined } : result
+  const wantShopping = mode === 'week' && canEditPrep && !!memberId && !!familyId
+  const current =
+    offline && result.status === 'ok' ? { ...result, links: undefined, tokens: undefined } : result
   const data: Data =
     result.status === 'ok' &&
     (result.from !== range.from || result.to !== range.to || result.reload !== reload)
@@ -238,7 +245,10 @@ export function SchedulePage({
     void reload
     let alive = true
     setData({ status: 'loading' })
-    Promise.all([readCalendar(range.from, range.to), api<{ members: Member[] }>('/family')])
+    Promise.all([
+      readCalendar(range.from, range.to, wantShopping),
+      api<{ members: Member[] }>('/family'),
+    ])
       .then(([ev, fam]) => {
         if (!alive) return
         const { viewer } = ev
@@ -258,6 +268,7 @@ export function SchedulePage({
           status: 'ok',
           events: ev.events,
           cars: ev.cars,
+          tokens: document.hidden ? undefined : ev.tokens,
           links: document.hidden ? undefined : ev.links,
           members: new Map(fam.members.map((m) => [m.id, m])),
           from: range.from,
@@ -291,7 +302,7 @@ export function SchedulePage({
     return () => {
       alive = false
     }
-  }, [range.from, range.to, reload, userId, memberId, familyId, onMismatch])
+  }, [range.from, range.to, reload, userId, memberId, familyId, onMismatch, wantShopping])
 
   // ホームからの入口（?d=…&e=… / &new=1）
   const search = useSearch()
@@ -379,6 +390,28 @@ export function SchedulePage({
   const members = data.status === 'ok' ? data.members : new Map<string, Member>()
   const cars = data.status === 'ok' ? data.cars : []
   const entries = dayTimeline(selected, events, cars, data.status === 'ok' ? data.links : undefined)
+  const shopping = useEventShopping({
+    tokens: data.status === 'ok' ? data.tokens : undefined,
+    onStale: () => {
+      setShoppingChanged(true)
+      setReload((n) => n + 1)
+    },
+    userId,
+    memberId,
+    familyId,
+    from: range.from,
+    to: range.to,
+    onMismatch,
+    events:
+      mode === 'week' &&
+      view.kind === 'month' &&
+      canEditPrep &&
+      data.status === 'ok' &&
+      data.savedAt === undefined &&
+      !offline
+        ? events
+        : undefined,
+  })
   const preparation =
     data.status === 'ok' && !offline && data.savedAt === undefined
       ? (event: DetailedEvent) => (
@@ -386,6 +419,7 @@ export function SchedulePage({
             key={`${event.id}:${event.startAt}`}
             event={event}
             canEdit={canEditPrep}
+            shopping={shopping.forEvent(event)}
           />
         )
       : undefined
@@ -532,6 +566,7 @@ export function SchedulePage({
   const closeCreation = () => {
     setCreation(null)
     setWeekOpen(false)
+    setShoppingChanged(false)
   }
   const addButton = (
     <button
@@ -624,6 +659,7 @@ export function SchedulePage({
       {mode === 'list' && <div className="flex justify-end">{addButton}</div>}
       {mode === 'week' && data.status === 'ok' && (
         <WeekDashboard
+          shopping={shopping.missing}
           from={range.from}
           today={today}
           selected={selected}
@@ -793,7 +829,13 @@ export function SchedulePage({
                 {data.savedAt !== undefined && (
                   <p role="status">通信がありません。保存済みの予定です。</p>
                 )}
+                {shoppingChanged && (
+                  <p role="status" className="rounded-xl bg-muted p-3 text-sm">
+                    予定か買い物リストが変わったため、保存できませんでした。最新の内容をご確認ください。
+                  </p>
+                )}
                 <WeekNotices
+                  shopping={shopping.missing}
                   day={selected}
                   todos={todos}
                   events={events}
