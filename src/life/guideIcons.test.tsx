@@ -1,14 +1,9 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-
 import Guide from './Guide'
-import guide from './guide.json'
+import chapters from './guide.json'
 
-/* 使い方ガイドの内容別アイコン：全項目に装飾のアイコンがあり、検索しても変わらない */
-
-type Topic = { q: string; steps: (string | { screen: string; text: string })[] }
-type Chapter = { id: string; title: string; topics: Topic[] }
-const chapters = guide as Chapter[]
+type Topic = (typeof chapters)[number]['topics'][number]
 const hasScreen = (t: Topic) => t.steps.some((s) => typeof s !== 'string')
 
 function checkButton(button: HTMLElement, topic: Topic) {
@@ -27,7 +22,7 @@ it('8分類の全項目に、装飾のアイコンが1つずつある', async ()
   const icons = new Map<string, string>()
   for (const chapter of chapters) {
     await user.click(screen.getByRole('button', { name: chapter.title }))
-    const list = document.querySelector('.guide-topics') as HTMLElement
+    const list = screen.getByRole('region', { name: chapter.title })
     const buttons = within(list).getAllByRole('button')
     expect(buttons).toHaveLength(chapter.topics.length)
     chapter.topics.forEach((topic, i) => {
@@ -38,13 +33,16 @@ it('8分類の全項目に、装飾のアイコンが1つずつある', async ()
   }
   expect(icons.size).toBe(chapters.reduce((n, c) => n + c.topics.length, 0))
 
+  expect(new Set(icons.values()).size).toBe(icons.size)
+
   // 検索の結果でも、同じアイコンと印を保つ
   const field = screen.getByRole('searchbox')
   for (const topic of chapters.flatMap((c) => c.topics)) {
     fireEvent.change(field, { target: { value: topic.q } })
-    const button = screen.getAllByRole('button').find((b) => b.textContent?.trim() === topic.q)
-    expect(button, topic.q).toBeDefined()
-    checkButton(button as HTMLElement, topic)
-    expect(button?.querySelector('.guide-topic-icon svg')?.outerHTML, topic.q).toBe(icons.get(topic.q))
+    const button = screen.getByRole('button', { name: topic.q })
+    checkButton(button, topic)
+    expect(button.querySelector('.guide-topic-icon svg')?.outerHTML, topic.q).toBe(
+      icons.get(topic.q),
+    )
   }
 })
