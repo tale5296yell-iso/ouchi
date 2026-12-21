@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { tabFromPath, titleOfPath } from '@/app/tabs'
@@ -125,7 +125,9 @@ it('ガイドで予定と車の例を開き、画面をまたいで検索し、�
   const user = userEvent.setup()
   render(<Guide />)
   await user.click(screen.getByText(/青と緑の横線/))
-  expect(screen.getByText(/車　　13:30/, { normalizer: (s) => s })).toBeVisible()
+  expect(screen.getByText(/車は13:30〜15:30/)).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '閉じる' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   await user.click(screen.getByRole('button', { name: '設定' }))
   expect(screen.getByRole('heading', { name: '設定' })).toBeVisible()
   const field = screen.getByRole('searchbox')
@@ -136,4 +138,18 @@ it('ガイドで予定と車の例を開き、画面をまたいで検索し、�
   expect(screen.getByRole('status')).toHaveTextContent('見つかりません')
   await user.click(screen.getByRole('button', { name: '検索を消す' }))
   expect(screen.getByRole('button', { name: '設定' })).toHaveAttribute('aria-pressed', 'true')
+})
+
+it('画像のある手順を別の読み方で探し、拡大して元に戻せる', async () => {
+  const user = userEvent.setup()
+  render(<Guide />)
+  await user.type(screen.getByRole('searchbox'), 'よてい かいもの')
+  await user.click(screen.getByText('予定に買い物リストの品を追加する'))
+  expect(screen.getByRole('dialog')).toHaveAccessibleName('予定に買い物リストの品を追加する')
+  await user.click(screen.getByRole('button', { name: '手順1の画面例を拡大する' }))
+  await user.click(screen.getByRole('button', { name: '手順1の画面例を元の大きさに戻す' }))
+  expect(screen.getByRole('button', { name: '手順1の画面例を拡大する' })).toBeVisible()
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.getByRole('searchbox')).toHaveValue('よてい かいもの')
 })

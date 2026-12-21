@@ -1,0 +1,114 @@
+.guide-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.guide-grid button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2rem;
+  font-family: var(--font-heading);
+  font-size: 0.875rem;
+  font-weight: bold;
+  min-height: 4.9rem;
+  padding: 0.35rem 0.1rem;
+  border: 1px solid var(--outline-card);
+  border-radius: 1rem;
+  background: linear-gradient(
+    150deg,
+    var(--card),
+    color-mix(in srgb, var(--color-life) 5%, var(--card))
+  );
+  box-shadow: 0 3px 8px #33284406;
+}
+.guide-grid [aria-pressed="true"] {
+  color: var(--color-life-strong);
+  border-color: currentColor;
+  box-shadow: inset 0 0 0 1px currentColor;
+  background: color-mix(in srgb, var(--color-life) 17%, var(--card));
+}
+.guide-topics {
+  border: 1px solid var(--outline-card);
+  border-radius: 1.25rem;
+  background: var(--card);
+}
+.guide-row,
+.guide-cover {
+  width: 100%;
+  display: block;
+  padding: 1rem;
+  text-align: left;
+}
+.guide-cover {
+  border-radius: 1.25rem 1.25rem 0 0;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--color-life) 17%, var(--card)),
+    color-mix(in srgb, var(--color-life) 7%, var(--card))
+  );
+}
+.guide-cover img {
+  max-height: 13rem;
+  object-fit: contain;
+  background: #fcfaf5;
+  box-shadow: 0 3px 14px #3922480c;
+}
+.guide-row + .guide-row {
+  border-top: 1px solid var(--divider);
+}
+.guide-num {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--color-life-strong);
+  color: var(--color-on-strong);
+  width: 1.65rem;
+  height: 1.65rem;
+  flex-shrink: 0;
+  font-weight: bold;
+}
+.guide-grid button:active,
+.guide-topics button:active {
+  background-color: var(--muted);
+}
+.guide-zoom:focus-visible {
+  outline-offset: -3px;
+}
+@media (max-width: 21rem) {
+  .guide-grid {
+    gap: 0.3rem;
+  }
+  .guide-grid button {
+    font-size: 0.8rem;
+    padding-inline: 0;
+  }
+}
+.guide-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.guide-search input:focus-visible {
+  outline: none;
+}
+.guide-grid {
+  min-width: 0;
+}
+.guide-body {
+  container-type: inline-size;
+}
+@container (width < 16rem) {
+  .guide-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .guide-grid button {
+    flex-direction: row;
+    min-height: 2.8rem;
+    gap: 0.25rem;
+  }
+  .guide-grid svg {
+    width: 1.35rem;
+    height: auto;
+    flex-shrink: 0;
+  }
+}
