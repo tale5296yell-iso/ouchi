@@ -57,20 +57,52 @@ export function cleanReceipt(comments, bot, head, requestedAt) {
 export function claudeResult(raw, head) {
   // 呼び出し元は、失敗・出力なしのときだけ空オブジェクトを渡す。
   if (!raw || raw.trim() === '{}') return { failed: true }
-  const data = JSON.parse(raw)
-  if (
-    data.head !== head ||
-    !Array.isArray(data.required) ||
-    typeof data.complete !== 'boolean' ||
-    data.required.some((x) => typeof x !== 'string' || !x.trim())
-  )
+  const invalid = () => {
     throw Error('Claude の結果を確認できない')
-  if (!data.complete) return { failed: true }
+  }
+  let data
+  try {
+    data = JSON.parse(raw)
+  } catch {
+    // 構文エラーのメッセージに回答本文の一部が含まれることがある。
+    invalid()
+  }
+  const valid = (part) =>
+    part?.head === head &&
+    typeof part.complete === 'boolean' &&
+    Array.isArray(part.required) &&
+    part.required.every((x) => typeof x === 'string' && x.trim())
+  let texts
+  if (Array.isArray(data)) {
+    // 初回4分野・再確認・全体確認の順。欠けた分野だけを再確認で補える。
+    const scopes = ['storage', 'api', 'ui', 'regression', 'retry', 'overall']
+    if (data.length !== scopes.length || !/^[0-9a-f]{40}$/.test(head)) invalid()
+    const missing = scopes.slice(0, 4).filter((_, i) => data[i] === null)
+    if ((data[4] === null) !== (missing.length === 0)) invalid()
+    for (const [i, part] of data.entries()) {
+      if (part === null && i < 5) continue
+      if (!valid(part) || !part.complete || part.scope !== scopes[i]) invalid()
+      if (part.scope === 'retry') {
+        if (
+          !Array.isArray(part.covers) ||
+          part.covers.length !== missing.length ||
+          !missing.every((scope) => part.covers.includes(scope))
+        )
+          invalid()
+      } else if (Object.hasOwn(part, 'covers')) invalid()
+    }
+    texts = data.flatMap((part) => part?.required ?? [])
+  } else {
+    // 分野別の結果が単体で届いても、従来の一括確認として処理しない。
+    if (!valid(data) || Object.hasOwn(data, 'scope') || Object.hasOwn(data, 'covers')) invalid()
+    if (!data.complete) return { failed: true }
+    texts = data.required
+  }
   return {
     head,
     complete: true,
-    required: data.required.map((_, i) => i + 1),
-    texts: data.required,
+    required: texts.map((_, i) => i + 1),
+    texts,
   }
 }
 

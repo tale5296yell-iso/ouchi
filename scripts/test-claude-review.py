@@ -23,7 +23,7 @@ args = sys.argv[1:]
 if args == ["api", path]:
     print(os.environ["PULL"])
 elif args == ["api", path + "/files?per_page=100", "--paginate", "--slurp"]:
-    print('[[{"filename":"src/test.ts","status":"modified"}]]')
+    print(os.environ.get('FILES','[[{"filename":"src/test.ts","status":"modified"}]]'))
 elif any(args == ["api", path + "/" + part + "?per_page=100", "--paginate", "--slurp"]
          for part in ("reviews", "comments")):
     print(os.environ.get("COMMENTS", "[[]]"))
@@ -60,7 +60,7 @@ class ClaudeReview(unittest.TestCase):
         summary.write_text("")
         env = dict(PATH=str(self.root), GH_TOKEN="dummy", REPO="owner/repo", PR="125",
                    HEAD_SHA=HEAD, BASE_SHA=BASE, MODE=inputs.pop("MODE", "claude"), PULL=json.dumps(self.pull),
-                   GITHUB_JOB="claude-retry" if retry else "claude-first",
+                   GITHUB_JOB=inputs.pop("JOB", "claude-retry" if retry else "claude-first"),
                    GITHUB_STEP_SUMMARY=str(summary), GITHUB_OUTPUT=str(out), **inputs)
         if name == "receipt":
             response = self.root / "claude-execution-output.json"
@@ -97,6 +97,56 @@ class ClaudeReview(unittest.TestCase):
         if status in ("clean", "findings"):
             self.assertEqual(json.loads(out["result"]),
                              {key: data[key] for key in ("head", "complete", "required")})
+
+    def test_分担の照合から不足分野だけの再確認と全体判定まで(self):
+        import shutil
+        rules = self.root / "review-rules"
+        rules.mkdir()
+        for script in ("scope_review.py", "scope_plan.py"):
+            shutil.copyfile(WORKFLOW.parents[1] / "scripts" / script, rules / script)
+        groups = {"storage":["db/save.sql"], "api":["server/a.ts", "server/b.ts"],
+                  "ui":["src/Page.tsx"], "regression":["src/Page.test.tsx"]}
+        files = [dict(filename=name, status="modified", patch="") for paths in groups.values()
+                 for name in paths]
+        self.pull["changed_files"] = len(files)
+        env = dict(SPLIT="yes", RUNNER_TEMP=str(self.root), GITHUB_RUN_ID="17", GITHUB_RUN_ATTEMPT="1",
+                   FILES=json.dumps([files]))
+        clean = self.example()
+
+        def stage(job, paths, complete=True, **extra):
+            self.assertEqual(self.jobs[job]["steps"], self.jobs["claude-first"]["steps"])
+            opts = dict(env, JOB=job, **extra)
+            ready = self.step("current", **opts)
+            self.assertEqual(ready.get("go"), "yes", self.log)
+            if job == "scope-retry":
+                self.assertIn("server/a.ts", ready["prompt"])
+                self.assertNotIn("src/Page.tsx", ready["prompt"])
+            checks = [dict(clean["checks"][0], file=name) for name in paths]
+            data = dict(clean, checks=checks, complete=complete, reason="完了" if complete else "関連コード未確認")
+            msgs = [dict(type="result", subtype="success", is_error=False, structured_output=data)]
+            result = self.step("receipt", SCHEMA=ready["schema"], messages=msgs, **opts)
+            if job.startswith("scope-") and "proof" in result:
+                key = job[6:].upper()
+                env["PROOF_" + key] = result["proof"]
+                env["HAS_" + key] = "true" if "result" in result else "false"
+            return result
+
+        for key, paths in groups.items():
+            done = stage("scope-" + key, paths, key != "api")
+            self.assertEqual(done["status"], "retry" if key == "api" else "clean")
+        self.assertNotIn("go", self.step("current", JOB="claude-first", **env))
+        self.assertNotIn("go", self.step("current", JOB="scope-retry",
+                          COMMENTS=json.dumps([[dict(commit_id=HEAD)]]), **env))
+        done = stage("scope-retry", groups["api"])
+        self.assertEqual(json.loads(done["result"])["covers"], ["api"])
+        self.assertEqual(stage("claude-first", groups["api"])["status"], "stop")
+        paths = [paths[0] for paths in groups.values()]
+        self.assertEqual(stage("claude-first", paths, False)["status"], "stop")
+        final = stage("claude-first", paths)
+        self.assertEqual(final["status"], "clean")
+        self.assertIn("5 / 5", (self.root / "summary").read_text())
+        self.assertNotIn("go", self.step("current", JOB="claude-first",
+                         **dict(env, GITHUB_RUN_ID="18")))
 
     def test_統合判定の証跡を維持(self):
         jobs = [j for j in self.jobs.values() if j.get("name") == "Claude のレビュー"]
