@@ -96,3 +96,50 @@ li.agenda-car {
     padding-inline: 0.32rem;
   }
 }
+
+/* 予定と車は同じ操作。準備の入口だけをボタンの外に置く。 */
+.agenda-group > .agenda-row {
+  box-shadow: none;
+}
+.agenda-group > button + * {
+  border-top: 1px solid var(--divider);
+}
+.agenda-detail {
+  width: 100%;
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.75rem 0.9rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+  border-radius: inherit;
+}
+.agenda-detail:enabled:active {
+  background: var(--tab-selected);
+}
+.agenda-faces {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  max-width: 45%;
+  padding-inline-start: 0.3rem;
+}
+.agenda-face {
+  margin-inline-start: -0.3rem;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--card);
+}
+.agenda-list[data-weekly] .agenda-car {
+  padding: 0.5rem 0.6rem;
+  border-radius: 0.75rem;
+  overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--color-home-strong) 9%, var(--card));
+}
+@container (width < 19rem) {
+  .agenda-detail {
+    padding: 0.65rem;
+  }
+  .agenda-list[data-weekly] .agenda-car {
+    padding-inline: 0.4rem;
+  }
+}

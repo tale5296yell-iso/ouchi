@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 import { Layout } from '@/app/Layout'
@@ -145,7 +145,7 @@ describe('予定のタブ', () => {
   })
 
   it('長い件名も行に収め、全文は読み上げられる', async () => {
-    const title = '運動会'.repeat(13) + '🏃'
+    const title = `${'運動会'.repeat(13)}🏃`
     serve([full({ title })])
     render(<SchedulePage userId="u1" today={TODAY} />)
     expect(await screen.findByText(title)).toHaveClass('line-clamp-2')
@@ -182,13 +182,45 @@ describe('週・リストの表示（3-5）', () => {
     expect(screen.getByRole('region', { name: '12月19日（土）' })).toHaveTextContent('スイミング')
     const from = startOfDay({ y: 2026, m: 12, d: 13 })
     expect(
-      calls.some((c) => c.key === `GET /api/events?from=${from}&to=${from + 7 * 86400}&calendar=1`),
+      calls.some(
+        (c) => c.key === `GET /api/events?from=${from - 60}&to=${from + 7 * 86400}&calendar=1`,
+      ),
     ).toBe(true)
     // 次の週へ（月をまたぐ）
     await user.click(screen.getByRole('button', { name: '次の週' }))
     expect(await screen.findByRole('heading', { name: '12月20日〜26日' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '次の週' }))
     expect(await screen.findByRole('heading', { name: '12月27日〜1月2日' })).toBeInTheDocument()
+  })
+
+  it('週を移動して読み込みに失敗しても直前の週に戻れる', async () => {
+    const user = userEvent.setup()
+    let fail = false
+    serve(() =>
+      fail
+        ? Response.json({ error: { message: '取得失敗' } }, { status: 500 })
+        : calendarResponse([full()]),
+    )
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(screen.getByRole('button', { name: '週' }))
+    const next = await screen.findByRole('button', { name: '次の週' })
+    fail = true
+    await user.click(next)
+    expect(await screen.findByText(/取得失敗/)).toBeVisible()
+    fail = false
+    await user.click(screen.getByRole('button', { name: '前の週' }))
+    expect(await screen.findByText('スイミング')).toBeVisible()
+  })
+
+  it('週の日別画面で新しい予定の入力をやめると元の日に戻る', async () => {
+    const user = userEvent.setup()
+    serve([full()])
+    render(<SchedulePage userId="u1" today={TODAY} />)
+    await user.click(screen.getByRole('button', { name: '週' }))
+    await user.click(await screen.findByRole('button', { name: /^12月19日（土）、/ }))
+    await user.click(await screen.findByRole('button', { name: '12月19日（土）に予定を追加' }))
+    await user.click(await screen.findByRole('button', { name: 'やめる' }))
+    expect(within(screen.getByRole('dialog')).getByText('スイミング')).toBeVisible()
   })
 
   it('リスト：選んだ日から30日間の、予定のある日だけを日付ごとに出す', async () => {
@@ -250,10 +282,15 @@ describe('予定と車のタイムライン', () => {
       render(<SchedulePage userId="u1" today={TODAY} />)
       await screen.findByText('スイミング')
       if (mode !== '月') await user.click(screen.getByRole('button', { name: mode }))
-      const day = await screen.findByRole('region', { name: '12月19日（土）' })
+      if (mode === '週')
+        await user.click(await screen.findByRole('button', { name: /^12月19日（土）、/ }))
+      const day =
+        mode === '週'
+          ? await screen.findByRole('dialog')
+          : await screen.findByRole('region', { name: '12月19日（土）' })
       const row = await within(day).findByRole('listitem')
       expect(row).toHaveTextContent('スイミング')
-      expect(row).toHaveTextContent('13:30 – 15:30')
+      expect(row).toHaveTextContent(mode === '週' ? '13:30 〜 15:30' : '13:30 – 15:30')
       expect(calls.some((c) => /^GET \/api\/car(?:\?|$)/.test(c.key))).toBe(false)
       await user.click(within(row).getByText('13:30'))
       expect(await screen.findByRole('heading', { name: 'スイミング' })).toBeVisible()
@@ -269,7 +306,7 @@ describe('予定と車のタイムライン', () => {
     },
   )
 
-  it('月・週・リストで終日、車、予定の順。日を選び直すとその日の明細が先頭になる', async () => {
+  it('月・週・リストで終日、車、予定の順。週では日別シートを開き直せる', async () => {
     const user = userEvent.setup()
     const car = {
       id: 'c',
@@ -290,31 +327,39 @@ describe('予定と車のタイムライン', () => {
     render(<SchedulePage userId="u1" today={TODAY} />)
     for (const mode of ['月', '週', 'リスト']) {
       await user.click(screen.getByRole('button', { name: mode }))
-      const day = await screen.findByRole('region', { name: '12月19日（土）' })
+      if (mode === '週')
+        await user.click(await screen.findByRole('button', { name: /^12月19日（土）、/ }))
+      const day =
+        mode === '週'
+          ? await screen.findByRole('dialog')
+          : await screen.findByRole('region', { name: '12月19日（土）' })
       const entries = await within(day).findAllByRole('listitem')
       expect(entries).toHaveLength(3)
       expect(entries[0]).toHaveTextContent('記念日')
       expect(entries[1]).toHaveTextContent('車の予約')
       expect(entries[2]).toHaveTextContent('スイミング')
+      if (mode === '週') {
+        await user.click(within(day).getByRole('button', { name: '閉じる' }))
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      }
     }
     await user.click(screen.getByRole('button', { name: '週' }))
+    await user.click(await screen.findByRole('button', { name: /^12月19日（土）、/ }))
     await screen.findByText('15:30〜24:00')
     fireEvent(window, new Event('offline'))
     expect(screen.queryByText('15:30〜24:00')).toBeNull()
     expect(screen.getByText(/車の空きは確認できません/)).toBeVisible()
     fireEvent(window, new Event('online'))
     await screen.findByText('15:30〜24:00')
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '閉じる' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     await user.click(
-      await screen.findByRole('button', { name: '12月18日（金）、予定0件、車の予約あり' }),
+      await screen.findByRole('button', { name: /^12月18日（金）、予定0件、車の予約あり/ }),
     )
-    const other = screen.getByRole('region', { name: '12月18日（金）' })
+    const other = await screen.findByRole('dialog', { name: '12月18日（金）' })
     expect(other).toHaveTextContent('車の予約')
     expect(other).toHaveTextContent('24:00')
     expect(other).not.toHaveTextContent('予定なし')
-    expect(
-      other.compareDocumentPosition(screen.getByText('今週のほかの日')) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
   })
 })
 
@@ -370,5 +415,54 @@ describe('車の対応の再確認', () => {
     await user.click(screen.getByRole('button', { name: 'もどる' }))
     expect(screen.getByRole('heading', { name: '車の予約' })).toBeVisible()
     expect(screen.queryByText('スイミング')).toBeNull()
+  })
+})
+
+describe('週間予定の持ち物', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  it('共有予定を開いた時だけ準備を読み、同日でも非公開の予定には入口を付けない', async () => {
+    const user = userEvent.setup()
+    const calls = route({
+      'GET /api/events': () =>
+        calendarResponse([
+          full(),
+          full({ id: 'e2', title: '個人の予定', visibility: 'private', mine: true }),
+          { id: 'e3', visibility: 'busy', startAt: S, endAt: S + 3600, mine: false, allDay: false },
+        ]),
+      'GET /api/family': () => Response.json({ members: MEMBERS }),
+      'GET /api/prep/items': () => Response.json({ items: [] }),
+      'POST /api/prep/packing': (init) => {
+        expect(new Headers(init?.headers).get('X-Prep-Family')).toBe('f1')
+        return Response.json({
+          items: [
+            {
+              id: 'p1',
+              date: '2026-12-19',
+              title: '水筒',
+              memberId: null,
+              kind: 'item',
+              checked: false,
+            },
+          ],
+        })
+      },
+    })
+    render(<SchedulePage userId="u1" memberId="m1" familyId="f1" today={TODAY} canEditPrep />)
+    await user.click(screen.getByRole('button', { name: '週' }))
+    await user.click(await screen.findByRole('button', { name: /^12月19日（土）、/ }))
+    const sheet = within(await screen.findByRole('dialog'))
+    const toggles = sheet.getAllByRole('button', { name: /持ち物を準備/ })
+    expect(toggles).toHaveLength(1)
+    expect(calls.some((c) => c.key.includes('/prep/'))).toBe(false)
+    await user.click(toggles[0])
+    await user.click(await sheet.findByRole('button', { name: /水筒/ }))
+    await user.click(sheet.getByRole('button', { name: '1点を家族の持ち物に追加' }))
+    expect(await sheet.findByRole('checkbox', { name: '水筒' })).not.toBeChecked()
+    expect(calls.filter((c) => c.key.startsWith('POST'))).toEqual([
+      {
+        key: 'POST /api/prep/packing',
+        body: { date: '2026-12-19', titles: ['水筒'] },
+      },
+    ])
   })
 })

@@ -1,9 +1,11 @@
 import { Check, ChevronLeft, ChevronRight, Plus } from 'lucide-react'
-import { Fragment, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { TitleActions } from '@/app/Layout'
 import { cameFromHome, useSearch } from '@/app/usePath'
 import { ApiError, api } from '@/lib/api'
+import { EventPreparation } from '@/prep/EventPreparation'
+import { PackingScope } from '@/prep/PackingScope'
 import type { Todo } from '@/todo/types'
 import { Sheet } from '@/ui/Sheet'
 import { CarConflicts } from './CarConflicts'
@@ -28,6 +30,7 @@ import { EventForm } from './EventForm'
 import { MonthCalendar } from './MonthCalendar'
 import { dayTimeline } from './timeline'
 import { type CarView, type DetailedEvent, type EventView, isDetailed, type Member } from './types'
+import { WeekDashboard, WeekHeader, WeekNotices } from './WeekDashboard'
 import { WeekOverview } from './WeekOverview'
 
 /*
@@ -84,16 +87,7 @@ function rangeOf(mode: Mode, grid: { from: number; to: number }, selected: Ymd) 
   return { from: day, to: day + LIST_DAYS * DAY }
 }
 
-function weekLabel(from: number) {
-  const a = ymdOf(from)
-  const b = ymdOf(from + 6 * DAY)
-  return a.m === b.m ? `${a.m}月${a.d}日〜${b.d}日` : `${a.m}月${a.d}日〜${b.m}月${b.d}日`
-}
-
-/**
- * 週・リストの表示（PR 3-5）：日ごとに予定を時刻順に並べる。
- * 週は7日すべて（予定の無い日も）、リストは予定のある日だけ
- */
+/** 予定・予約のある日だけを日付順にまとめるリスト。 */
 function DaysView({
   from,
   days,
@@ -104,9 +98,6 @@ function DaysView({
   status,
   onRetry,
   openEvent,
-  onAdd,
-  compact,
-  selected,
 }: {
   from: number
   days: number
@@ -117,9 +108,6 @@ function DaysView({
   status: Data
   onRetry: () => void
   openEvent: (e: EventView) => (() => void) | undefined
-  onAdd: (day: Ymd) => void
-  selected: Ymd
-  compact: boolean
 }) {
   if (status.status === 'loading') return <p className="text-ink/70">読み込んでいます…</p>
   if (status.status === 'error') {
@@ -141,10 +129,7 @@ function DaysView({
       day,
       items: dayTimeline(day, events, cars, status.links),
     }))
-    .filter((d) => !compact || d.items.length > 0)
-  // 早見表で選んだ日の明細と追加ボタンをすぐ下に置く。ほかの日は日曜始まり。
-  if (!compact)
-    list.sort((a, b) => Number(sameYmd(b.day, selected)) - Number(sameYmd(a.day, selected)))
+    .filter((d) => d.items.length > 0)
   if (list.length === 0) {
     return (
       <p className="rounded-2xl bg-card p-4 text-ink/70 shadow-sm">この期間の予定はありません。</p>
@@ -152,35 +137,16 @@ function DaysView({
   }
   return (
     <div className="flex flex-col gap-4">
-      {list.map(({ day, items }, index) => (
-        <Fragment key={startOfDay(day)}>
-          {!compact && index === 1 && (
-            <h2 className="mt-2 border-t border-border pt-4 text-lg">今週のほかの日</h2>
-          )}
-          <section aria-label={dayLabel(day)} className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className={`font-bold ${sameYmd(day, today) ? 'text-schedule-strong' : ''}`}>
-                {dayLabel(day)}
-                {sameYmd(day, today) ? '・今日' : ''}
-              </h3>
-              {!compact && status.savedAt === undefined && (
-                <button
-                  type="button"
-                  onClick={() => onAdd(day)}
-                  aria-label={`${dayLabel(day)}に予定を追加`}
-                  className="grid size-11 place-items-center text-schedule-strong"
-                >
-                  <Plus aria-hidden className="size-5" />
-                </button>
-              )}
-            </div>
-            {items.length === 0 ? (
-              <p className="px-1 text-muted-foreground text-sm">予定なし</p>
-            ) : (
-              <DayTimeline entries={items} day={day} members={members} openEvent={openEvent} />
-            )}
-          </section>
-        </Fragment>
+      {list.map(({ day, items }) => (
+        <section key={startOfDay(day)} aria-label={dayLabel(day)} className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className={`font-bold ${sameYmd(day, today) ? 'text-schedule-strong' : ''}`}>
+              {dayLabel(day)}
+              {sameYmd(day, today) ? '・今日' : ''}
+            </h3>
+          </div>
+          <DayTimeline entries={items} day={day} members={members} openEvent={openEvent} />
+        </section>
       ))}
     </div>
   )
@@ -188,12 +154,14 @@ function DaysView({
 
 export function SchedulePage({
   userId,
+  canEditPrep = false,
   memberId,
   familyId,
   onMismatch,
   today: fixedToday,
 }: {
   userId: string
+  canEditPrep?: boolean
   memberId?: string
   familyId?: string
   onMismatch?: () => void
@@ -205,6 +173,7 @@ export function SchedulePage({
   const [mode, setMode] = useState<Mode>('month')
   const [view, setView] = useState<View>({ kind: 'month' })
   // 新規入力中も元の表示・選択日を保つ。週で別の日の「＋」を押しても一覧を並べ替えない。
+  const [weekOpen, setWeekOpen] = useState(false)
   const [creation, setCreation] = useState<{ day: Ymd; fromHome: boolean } | null>(null)
   const [selected, setSelected] = useState<Ymd>(today)
   const [result, setData] = useState<Data>({ status: 'loading' })
@@ -258,6 +227,8 @@ export function SchedulePage({
   }, [reload])
   const grid = monthGrid(month.y, month.m)
   const range = rangeOf(mode, grid, selected)
+  // 日曜0時に返却する前週の車も受け渡しの判定に含める。日別の表示範囲は変えない。
+  const calendarFrom = mode === 'week' ? range.from - 60 : range.from
   // 月・週を動かした瞬間に、前の期間の結果で空き時間を示さない。
   const current = offline && result.status === 'ok' ? { ...result, links: undefined } : result
   const data: Data =
@@ -270,7 +241,7 @@ export function SchedulePage({
     void reload
     let alive = true
     setData({ status: 'loading' })
-    Promise.all([readCalendar(range.from, range.to), api<{ members: Member[] }>('/family')])
+    Promise.all([readCalendar(calendarFrom, range.to), api<{ members: Member[] }>('/family')])
       .then(([ev, fam]) => {
         if (!alive) return
         const { viewer } = ev
@@ -285,10 +256,18 @@ export function SchedulePage({
           return
         }
         // 予定と予約の対応は画面だけで使い、月別の控えには加えない。
-        saveMonth(userId, range.from, range.to, ev.events, fam.members, ev.cars)
+        const inRange = ev.events.filter((e) => e.endAt > range.from)
+        saveMonth(
+          userId,
+          range.from,
+          range.to,
+          inRange,
+          fam.members,
+          ev.cars.filter((c) => c.endAt > range.from),
+        )
         setData({
           status: 'ok',
-          events: ev.events,
+          events: inRange,
           cars: ev.cars,
           links: document.hidden ? undefined : ev.links,
           members: new Map(fam.members.map((m) => [m.id, m])),
@@ -323,7 +302,7 @@ export function SchedulePage({
     return () => {
       alive = false
     }
-  }, [range.from, range.to, reload, userId, memberId, familyId, onMismatch])
+  }, [calendarFrom, range.from, range.to, reload, userId, memberId, familyId, onMismatch])
 
   // ホームからの入口（?d=…&e=… / &new=1）
   const search = useSearch()
@@ -411,6 +390,16 @@ export function SchedulePage({
   const members = data.status === 'ok' ? data.members : new Map<string, Member>()
   const cars = data.status === 'ok' ? data.cars : []
   const entries = dayTimeline(selected, events, cars, data.status === 'ok' ? data.links : undefined)
+  const preparation =
+    data.status === 'ok' && !offline && data.savedAt === undefined
+      ? (event: DetailedEvent) => (
+          <EventPreparation
+            key={`${event.id}:${event.startAt}`}
+            event={event}
+            canEdit={canEditPrep}
+          />
+        )
+      : undefined
   const dayEventIds = new Set(
     entries.flatMap((entry) => (entry.kind === 'event' ? [entry.item.id] : [])),
   )
@@ -551,12 +540,16 @@ export function SchedulePage({
   }
 
   const openCreation = (day: Ymd) => setCreation({ day, fromHome: false })
-  const closeCreation = () => setCreation(null)
+  const closeCreation = () => {
+    setCreation(null)
+    setWeekOpen(false)
+  }
   const addButton = (
     <button
       type="button"
       onClick={() => openCreation(selected)}
-      disabled={data.status !== 'ok' || data.savedAt !== undefined}
+      aria-label={weekOpen ? `${dayLabel(selected)}に予定を追加` : undefined}
+      disabled={data.status !== 'ok' || data.savedAt !== undefined || offline}
       className="inline-flex min-h-11 items-center gap-1 rounded-xl bg-(--tab-selected) px-3 font-bold text-schedule-strong text-sm disabled:opacity-40"
     >
       <Plus aria-hidden className="size-5" />
@@ -613,7 +606,7 @@ export function SchedulePage({
           ))}
         </fieldset>
       </TitleActions>
-      {mode !== 'month' && (
+      {mode === 'list' && (
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
@@ -627,7 +620,7 @@ export function SchedulePage({
             className="text-balance text-center text-[min(1.25rem,5.5vw)] text-schedule-strong"
             aria-live="polite"
           >
-            {mode === 'week' ? weekLabel(range.from) : `${dayLabel(selected)}から${LIST_DAYS}日間`}
+            {`${dayLabel(selected)}から${LIST_DAYS}日間`}
           </h2>
           <button
             type="button"
@@ -640,22 +633,32 @@ export function SchedulePage({
         </div>
       )}
       {mode === 'list' && <div className="flex justify-end">{addButton}</div>}
+      {mode === 'week' && data.status === 'error' && !weekOpen && (
+        <WeekHeader from={range.from} today={today} onMove={move} onSelect={select} />
+      )}
       {mode === 'week' && data.status === 'ok' && (
-        <WeekOverview
+        <WeekDashboard
           from={range.from}
-          selected={selected}
           today={today}
+          selected={selected}
           events={events}
           members={members}
           cars={cars}
           offline={offline || data.savedAt !== undefined}
+          links={data.links}
+          todos={todos}
           onSelect={select}
+          onMove={move}
+          onDay={(day) => {
+            select(day)
+            setWeekOpen(true)
+          }}
         />
       )}
-      {mode !== 'month' && (
+      {(mode === 'list' || (mode === 'week' && data.status !== 'ok' && !weekOpen)) && (
         <DaysView
           from={range.from}
-          days={mode === 'week' ? 7 : LIST_DAYS}
+          days={LIST_DAYS}
           today={today}
           events={events}
           cars={cars}
@@ -663,9 +666,6 @@ export function SchedulePage({
           status={data}
           onRetry={() => setReload((n) => n + 1)}
           openEvent={openEvent}
-          onAdd={openCreation}
-          selected={selected}
-          compact={mode === 'list'}
         />
       )}
       {mode === 'month' && (
@@ -757,25 +757,94 @@ export function SchedulePage({
         </>
       )}
       <Sheet
-        open={creation !== null}
-        stickyActions
+        open={creation !== null || weekOpen}
+        stickyActions={creation !== null}
         onClose={closeCreation}
         reuseHistoryEntry={creation?.fromHome}
-        labelledBy="event-form-title"
+        labelledBy={creation ? 'event-form-title' : 'week-day-title'}
         tone="sheet-tone-schedule"
       >
-        <EventForm
-          day={creation?.day ?? selected}
-          fromHome={creation?.fromHome}
-          members={[...members.values()]}
-          onSaved={(e) => {
-            closeCreation()
-            // ホームからならシートが履歴を1つ戻す。予定タブでは保存した日を表示する。
-            if (!creation?.fromHome) backToMonth(ymdOf(e.startAt))
-          }}
-          onDeleted={closeCreation}
-          onCancel={closeCreation}
-        />
+        {creation ? (
+          <EventForm
+            day={creation.day}
+            fromHome={creation.fromHome}
+            members={[...members.values()]}
+            onSaved={(e) => {
+              closeCreation()
+              // ホームからならシートが履歴を1つ戻す。予定タブでは保存した日を表示する。
+              if (!creation?.fromHome) backToMonth(ymdOf(e.startAt))
+            }}
+            onDeleted={closeCreation}
+            onCancel={weekOpen ? () => setCreation(null) : closeCreation}
+          />
+        ) : (
+          <section
+            data-tab="schedule"
+            className="flex flex-col gap-3"
+            aria-labelledby="week-day-title"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <h2 id="week-day-title" className="text-lg">
+                {dayLabel(selected)}
+              </h2>
+              {data.status === 'ok' && !offline && data.savedAt === undefined && addButton}
+            </div>
+            {data.status === 'loading' ? (
+              <p role="status">読み込んでいます…</p>
+            ) : data.status === 'error' ? (
+              <div role="alert">
+                <p>{data.message}</p>
+                <button
+                  type="button"
+                  className="min-h-11 text-schedule-strong"
+                  onClick={() => setReload((n) => n + 1)}
+                >
+                  もう一度
+                </button>
+              </div>
+            ) : (
+              <>
+                {data.savedAt !== undefined && (
+                  <p role="status">通信がありません。保存済みの予定です。</p>
+                )}
+                <WeekNotices
+                  day={selected}
+                  todos={todos}
+                  events={events}
+                  cars={cars}
+                  offline={offline || data.savedAt !== undefined}
+                />
+                <WeekOverview
+                  hideDays
+                  from={range.from}
+                  selected={selected}
+                  today={today}
+                  events={events}
+                  members={members}
+                  cars={cars}
+                  offline={offline || data.savedAt !== undefined}
+                  onSelect={select}
+                />
+                {entries.length ? (
+                  <PackingScope.Provider
+                    value={memberId && familyId ? { userId, memberId, familyId, onMismatch } : null}
+                  >
+                    <DayTimeline
+                      preparation={preparation}
+                      weekly
+                      entries={entries}
+                      day={selected}
+                      members={members}
+                      openEvent={offline ? () => undefined : openEvent}
+                    />
+                  </PackingScope.Provider>
+                ) : (
+                  <p className="ui-card p-4">この日の予定はありません。</p>
+                )}
+              </>
+            )}
+          </section>
+        )}
       </Sheet>
     </>
   )

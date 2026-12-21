@@ -139,6 +139,9 @@ describe('予定の入力とホームからの入口', () => {
     await screen.findByText('この日の予定はありません。')
     const tab = screen.getByRole('button', { name: mode })
     await user.click(tab)
+    const opener =
+      mode === '週' ? await screen.findByRole('button', { name: /^12月13日（日）、/ }) : null
+    if (opener) await user.click(opener)
     const add = await screen.findByRole('button', { name: button })
     await user.click(add)
     expect(await screen.findByRole('dialog', { name: '予定を追加' })).toBeInTheDocument()
@@ -151,7 +154,7 @@ describe('予定の入力とホームからの入口', () => {
     expect(back).toHaveBeenCalledTimes(1)
     expect(window.location.pathname).toBe('/schedule')
     // シートが消えた後の後処理で、追加ボタンにフォーカスが戻る。
-    await waitFor(() => expect(add).toHaveFocus())
+    await waitFor(() => expect(opener ?? add).toHaveFocus())
   })
 
   it('予定タブで保存するとシートの履歴だけを戻し、保存した日を読み直す', async () => {

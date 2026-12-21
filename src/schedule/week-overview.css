@@ -106,3 +106,12 @@
     padding-inline: 0;
   }
 }
+
+.week-summary:first-child {
+  padding-top: 0.625rem;
+}
+@media (max-width: 360px) {
+  .week-overview:has(.week-summary:first-child) {
+    margin-inline: 0;
+  }
+}
