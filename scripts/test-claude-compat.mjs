@@ -233,3 +233,67 @@ test('ジョブの実行 id・実行回・版のどれかが違えば採用し�
 test('実行が1つも無ければ未確認', () => {
   assert.equal(evidenceOf([]), 'missing')
 })
+
+// ---- 従来の単独回答の形式に対する claudeResult の互換回帰 ----
+
+const other = '2'.repeat(40)
+const raw = (patch = {}) => JSON.stringify({ head, required: ['指摘A'], complete: true, ...patch })
+
+test('単独回答：必須指摘が複数行でも、順番と本文を保つ', () => {
+  const required = ['1つ目の指摘', '2つ目の指摘\n続きの行', '3つ目の指摘']
+  const r = claudeResult(raw({ required }), head)
+  assert.deepEqual(r, { head, complete: true, required: [1, 2, 3], texts: required })
+})
+
+test('単独回答：必須なしで完了なら、空の一覧で完了を返す', () => {
+  assert.deepEqual(claudeResult(raw({ required: [] }), head), {
+    head,
+    complete: true,
+    required: [],
+    texts: [],
+  })
+})
+
+test('単独回答：別の版の結果は採用せず例外で止める', () => {
+  assert.throws(() => claudeResult(raw({ head: other }), head))
+  assert.throws(() => claudeResult(raw({ head: undefined }), head))
+})
+
+test('単独回答：未完了は failed。必須指摘があっても採用しない', () => {
+  assert.deepEqual(claudeResult(raw({ complete: false }), head), { failed: true })
+  assert.deepEqual(claudeResult(raw({ complete: false, required: [] }), head), {
+    failed: true,
+  })
+})
+
+test('単独回答：空白だけ・空文字の必須指摘が1つでもあれば例外', () => {
+  for (const bad of ['', '   ', '\n\t ']) {
+    assert.throws(() => claudeResult(raw({ required: ['有効な指摘', bad] }), head))
+  }
+})
+
+test('単独回答：必須が配列でない、要素が文字列でない場合は例外', () => {
+  for (const required of ['文字列', null, undefined, { 0: 'x' }, 1]) {
+    assert.throws(() => claudeResult(raw({ required }), head))
+  }
+  for (const bad of [1, null, {}, ['x'], true]) {
+    assert.throws(() => claudeResult(raw({ required: ['有効', bad] }), head))
+  }
+})
+
+test('単独回答：complete が真偽値でなければ例外（文字列の "true" も不可）', () => {
+  for (const complete of ['true', 1, null, undefined]) {
+    assert.throws(() => claudeResult(raw({ complete }), head))
+  }
+})
+
+test('単独回答：出力なし・空・空オブジェクトは failed。空白だけは例外', () => {
+  for (const v of ['', '{}', ' {} \n', undefined, null]) {
+    assert.deepEqual(claudeResult(v, head), { failed: true })
+  }
+  assert.throws(() => claudeResult('  ', head))
+})
+
+test('単独回答：JSON として読めない出力は例外', () => {
+  assert.throws(() => claudeResult('not json', head))
+})

@@ -43,6 +43,7 @@ jobs:
       issues: write
     outputs:
       level: ${{ steps.decide.outputs.level }}
+      split: ${{ steps.decide.outputs.split }}
       mode: ${{ steps.decide.outputs.mode }}
       workflow: ${{ steps.decide.outputs.workflow }}
       follow: ${{ steps.decide.outputs.follow }}
@@ -140,6 +141,12 @@ jobs:
             gh api "repos/$REPO/issues/$PR/labels" -f "labels[]=$label" |
               jq -e --arg expected "$label" 'any(.[]; .name==$expected)' >/dev/null
           fi
+          # 大きな変更のみ分担。コマンドに安全に列挙できない名前は全体差分のまま扱う。
+          if [[ "$mode" == full || "$mode" == claude ]] &&
+             (( count >= 8 || lines >= 800 )) &&
+             ! grep -q '[^A-Za-z0-9_./-]' <<<"$files"; then
+            echo "split=yes" >>"$GITHUB_OUTPUT"
+          fi
           echo "変更行数 $lines、重要度 $level、依頼先 $mode"
           echo "level=$level" >>"$GITHUB_OUTPUT"
           echo "mode=$mode" >>"$GITHUB_OUTPUT"
@@ -201,8 +208,25 @@ jobs:
   # 初回と再確認を別のランナーで実行する。認証情報・実行ファイル・投稿を使い回さない。
   claude-first:
     name: Claude の初回確認
-    needs: gate
-    if: needs.gate.outputs.mode == 'claude' || needs.gate.outputs.mode == 'full'
+    needs: [gate, scope-storage, scope-api, scope-ui, scope-regression, scope-retry]
+    if: >-
+      !cancelled() && needs.gate.result == 'success' &&
+      (needs.gate.outputs.mode == 'claude' || needs.gate.outputs.mode == 'full') &&
+      (needs.gate.outputs.split != 'yes' ||
+       (needs.scope-storage.result == 'success' && needs.scope-api.result == 'success' &&
+        needs.scope-ui.result == 'success' && needs.scope-regression.result == 'success' &&
+        (needs.scope-retry.result == 'skipped' || needs.scope-retry.result == 'success')))
+    env: &scope_records
+      PROOF_STORAGE: ${{ needs.scope-storage.outputs.proof }}
+      HAS_STORAGE: ${{ needs.scope-storage.outputs.result != '' }}
+      PROOF_API: ${{ needs.scope-api.outputs.proof }}
+      HAS_API: ${{ needs.scope-api.outputs.result != '' }}
+      PROOF_UI: ${{ needs.scope-ui.outputs.proof }}
+      HAS_UI: ${{ needs.scope-ui.outputs.result != '' }}
+      PROOF_REGRESSION: ${{ needs.scope-regression.outputs.proof }}
+      HAS_REGRESSION: ${{ needs.scope-regression.outputs.result != '' }}
+      PROOF_RETRY: ${{ needs.scope-retry.outputs.proof }}
+      HAS_RETRY: ${{ needs.scope-retry.outputs.result != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions: &claude_permissions
@@ -211,18 +235,31 @@ jobs:
       issues: read
       id-token: write
     outputs: &claude_outputs
-      result: ${{ steps.receipt.outputs.result }}
-      status: ${{ steps.receipt.outputs.status }}
+      result: ${{ steps.receipt.outputs.result || steps.current.outputs.result }}
+      status: ${{ steps.receipt.outputs.status || steps.current.outputs.status }}
+      proof: ${{ steps.receipt.outputs.proof || steps.current.outputs.proof }}
     steps: &claude_steps
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
           persist-credentials: false
 
+      # PR 側のスクリプトは実行しない。固定した取り込み先から取り出す。
+      - name: 分担の判定を用意
+        if: needs.gate.outputs.split == 'yes'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/review-rules"
+          for file in scope_plan.py scope_review.py; do
+            git show "$BASE_SHA:.github/scripts/$file" > "$RUNNER_TEMP/review-rules/$file"
+          done
       - id: current
         name: 対象の照合と確認項目の指定
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          SPLIT: ${{ needs.gate.outputs.split }}
           MODE: ${{ needs.gate.outputs.mode }}
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
@@ -233,7 +270,7 @@ jobs:
           import json, os, re, subprocess
           env = os.environ
           base, head, repo, pr = (env[k] for k in ('BASE_SHA','HEAD_SHA','REPO','PR'))
-          retry = env['GITHUB_JOB'] == 'claude-retry'
+          retry = env['GITHUB_JOB'] in ('claude-retry', 'scope-retry')
           if not all(re.fullmatch('[0-9a-f]{40}', x) for x in (base, head)):
               raise SystemExit('版が不明です')
           url = f'repos/{repo}/pulls/{pr}'
@@ -290,6 +327,27 @@ jobs:
           if retry:
               prompt += '再確認です。前の回答は引き継がず全ファイルを再点検。'
           prompt += '必須の指摘だけ該当行に投稿。指摘なしでも構造化した結果を返す。'
+          if env.get('SPLIT') == 'yes':
+              import sys
+              sys.path.insert(0, os.path.join(env['RUNNER_TEMP'], 'review-rules'))
+              from scope_review import Review, changed_files
+              if env['GITHUB_RUN_ATTEMPT'] != '1':
+                  stop('分野別確認は新しい依頼から開始してください。')
+              files = changed_files(url, info['changed_files'])
+              part = Review(env, files, schema, stop)
+              with open(env['GITHUB_STEP_SUMMARY'], 'a') as summary:
+                  print(f"### {part.title}　対象 {len(part.paths)} 件", file=summary)
+              if not part.paths:
+                  with open(env['GITHUB_OUTPUT'], 'a') as f:
+                      part.emit(f, [], [])
+                  raise SystemExit(0)
+              try:
+                  prompt, tools = part.request()
+              except ValueError:
+                  stop('対象の版またはファイル名を安全に指定できません。')
+              # 回答の版・パスは選択式にし、照合時にも独立に再検査する。
+              schema['properties']['head']['enum'] = [head]
+              check['properties']['file']['enum'] = sorted(part.paths)
           with open(env['GITHUB_OUTPUT'], 'a') as f:
               print('schema=' + json.dumps(schema, ensure_ascii=False, separators=(',',':')), file=f)
               print('tools=' + tools, 'prompt=' + prompt, 'go=yes', sep='\n', file=f)
@@ -306,7 +364,7 @@ jobs:
             差分から影響する呼出元をたどり、旧版で動いた操作が壊れないかを確認。
             日付を扱う変更は日・週・年の境界、同期は圏外と複数端末での更新順、共有は権限の異なる二人、保存は旧データ、外部連携は失敗と課金上限を検討。
             関係する観点は別々の行で記録。テストの期待値が実際に不具合を検出できるかも確認。
-            checks は確認した各ファイルにつき最低1件。file はリポジトリ相対パス（改名後、削除は旧名）、line は根拠の行番号（バイナリだけ0）、focus は観点、basis は実際に照合した根拠、verdict は結論。
+            checks は担当の各変更ファイルにつき最低1件。分野別の全体整合性の確認だけは各分野から最低1件。file はリポジトリ相対パス（改名後、削除は旧名）、line は根拠の行番号（バイナリだけ0）、focus は観点、basis は実際に照合した根拠、verdict は結論。
             未実施を確認済みにしない。差分の途切れを含め一部でも未確認なら complete=false で reason に理由を記載。完了時のみ complete=true と reason=完了。
             required は必須の指摘だけをファイル名・行・再現条件とともに記載し、該当なしなら空配列。注意は含めない。個人情報や秘密を出力しない。"
             --json-schema '${{ steps.current.outputs.schema }}'
@@ -358,6 +416,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SPLIT: ${{ needs.gate.outputs.split }}
           SCHEMA: ${{ steps.current.outputs.schema }}
           EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
           HAS_RESULT: ${{ steps.review.outputs.structured_output != '' }}
@@ -366,7 +425,7 @@ jobs:
           import json, os, re, subprocess
           env = os.environ
           head, base = env['HEAD_SHA'], env['BASE_SHA']
-          first = env['GITHUB_JOB'] == 'claude-first'
+          first = env['GITHUB_JOB'] not in ('claude-retry', 'scope-retry')
           url = 'repos/' + env['REPO'] + '/pulls/' + env['PR']
           schema = json.loads(env['SCHEMA'])['properties']
           summary = open(env['GITHUB_STEP_SUMMARY'], 'a')
@@ -411,6 +470,15 @@ jobs:
                   or any(l['name'] in ('人の確認待ち','review:skip') for l in info['labels'])):
               stop('PR の状態または対象が変わりました。')
 
+          part = None
+          if env.get('SPLIT') == 'yes':
+              import sys
+              sys.path.insert(0, os.path.join(env['RUNNER_TEMP'], 'review-rules'))
+              from scope_review import Review
+              part = Review(env, files, {'properties':schema}, stop)
+              files = {name:files[name] for name in part.paths}
+              if part.recheck or any(r[-1] != '問題なし' for r in part.prior):
+                  first = False
           fields = schema['checks']['items']['properties']
           checked = set()
           rows = []
@@ -428,6 +496,8 @@ jobs:
           findings = len(data['required'])
           reason = data['reason']
           print(f"確認記録 {len(checked)} / {len(files)} ファイル　必須 {findings} 件\n", file=summary)
+          if part:
+              print(f'分野別確認 {part.title}　根拠 {len(checked)} 件 / 対象 {len(files)} 件')
           if rows:
               print('| ファイルと行 | 観点 | 判断の根拠 | 結論 |\n|---|---|---|---|', file=summary)
               print(*rows[:100], sep='\n', file=summary)
@@ -442,6 +512,8 @@ jobs:
                       and all(i['verdict'] == '問題なし' for i in data['checks'])):
                   print('**未完了**　' + reason + '。同じ版で再確認の条件を照合します。', file=summary)
                   print('::notice::Claude の確認未完了。' + reason + '。再確認の条件を照合します。')
+                  if part and part.scope != 'overall':
+                      part.emit(output, None, [])
                   print('status=retry', file=output)
                   raise SystemExit(0)
               if blocked:
@@ -451,10 +523,19 @@ jobs:
               stop('再確認しません。' + reason)
           if reason != '完了':
               stop('完了報告と理由が一致しません。')
-          if checked != files.keys():
+          if part and not part.covered(checked):
+              stop(f'担当分野の記録不足。根拠あり {len(checked)} / {len(files)} 件。')
+          if not part and checked != files.keys():
               stop(f'全ファイルの確認記録が揃いません。確認済み {len(checked)} / {len(files)} 件。')
           if bool(findings) != any(i['verdict'] == '必須' for i in data['checks']):
               stop('必須の指摘と確認記録が一致しません。')
+
+          if part:
+              part.emit(output, data['checks'], data['required'])
+              print('**確認完了**　' + part.title, file=summary)
+              if part.scope == 'overall':
+                  print(f'全分野の担当記録 {len(files)} / {len(files)} 件を照合済み。', file=summary)
+              raise SystemExit(0)
 
           # 自動修正には従来の3項目だけを渡す。任意の注意は判定に含めない。
           payload = {k:data[k] for k in ('head','complete','required')}
@@ -464,8 +545,72 @@ jobs:
 
   claude-retry:
     name: Claude の再確認（1回まで）
-    needs: [gate, claude-first]
-    if: github.run_attempt == 1 && needs.claude-first.result == 'success' && needs.claude-first.outputs.status == 'retry'
+    needs: [gate, scope-storage, scope-api, scope-ui, scope-regression, scope-retry, claude-first]
+    if: >-
+      !cancelled() && github.run_attempt == 1 && needs.claude-first.result == 'success' && needs.claude-first.outputs.status == 'retry'
+    env: *scope_records
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: *claude_permissions
+    outputs: *claude_outputs
+    steps: *claude_steps
+
+  scope-storage:
+    name: Claude の分担（保存・互換性）
+    needs: gate
+    if: needs.gate.outputs.split == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: *claude_permissions
+    outputs: *claude_outputs
+    steps: *claude_steps
+
+  scope-api:
+    name: Claude の分担（API・権限）
+    needs: gate
+    if: needs.gate.outputs.split == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: *claude_permissions
+    outputs: *claude_outputs
+    steps: *claude_steps
+
+  scope-ui:
+    name: Claude の分担（画面・操作）
+    needs: gate
+    if: needs.gate.outputs.split == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: *claude_permissions
+    outputs: *claude_outputs
+    steps: *claude_steps
+
+  scope-regression:
+    name: Claude の分担（既存機能・テスト）
+    needs: gate
+    if: needs.gate.outputs.split == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: *claude_permissions
+    outputs: *claude_outputs
+    steps: *claude_steps
+
+  scope-retry:
+    name: Claude の不足分野の再確認（1回まで）
+    needs: [gate, scope-storage, scope-api, scope-ui, scope-regression]
+    if: >-
+      github.run_attempt == 1 && needs.gate.outputs.split == 'yes' &&
+      (needs.scope-storage.outputs.status == 'retry' || needs.scope-api.outputs.status == 'retry' ||
+       needs.scope-ui.outputs.status == 'retry' || needs.scope-regression.outputs.status == 'retry')
+    env:
+      PROOF_STORAGE: ${{ needs.scope-storage.outputs.proof }}
+      HAS_STORAGE: ${{ needs.scope-storage.outputs.result != '' }}
+      PROOF_API: ${{ needs.scope-api.outputs.proof }}
+      HAS_API: ${{ needs.scope-api.outputs.result != '' }}
+      PROOF_UI: ${{ needs.scope-ui.outputs.proof }}
+      HAS_UI: ${{ needs.scope-ui.outputs.result != '' }}
+      PROOF_REGRESSION: ${{ needs.scope-regression.outputs.proof }}
+      HAS_REGRESSION: ${{ needs.scope-regression.outputs.result != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions: *claude_permissions
@@ -475,14 +620,34 @@ jobs:
   # 統合前検査が読むジョブ名と完了ステップ名を維持し、同じ結果だけを自動修正へ渡す。
   claude:
     name: Claude のレビュー
-    needs: [gate, claude-first, claude-retry]
+    needs:
+      [
+        gate,
+        scope-storage,
+        scope-api,
+        scope-ui,
+        scope-regression,
+        scope-retry,
+        claude-first,
+        claude-retry,
+      ]
     if: >-
       !cancelled() && needs.gate.result == 'success' &&
       (needs.gate.outputs.mode == 'claude' || needs.gate.outputs.mode == 'full')
     runs-on: ubuntu-latest
     permissions: {}
     outputs:
-      result: ${{ steps.receipt.outputs.status && (needs.claude-retry.outputs.result || needs.claude-first.outputs.result) || '' }}
+      # 分野順を固定。未確認分の席は再確認の covers と照合する。
+      result: >-
+        ${{ steps.receipt.outputs.status &&
+            (needs.gate.outputs.split == 'yes' &&
+              format('[{0},{1},{2},{3},{4},{5}]',
+                needs.scope-storage.outputs.result || 'null', needs.scope-api.outputs.result || 'null',
+                needs.scope-ui.outputs.result || 'null', needs.scope-regression.outputs.result || 'null',
+                needs.scope-retry.outputs.result || 'null',
+                needs.claude-retry.outputs.result || needs.claude-first.outputs.result)
+             || needs.claude-retry.outputs.result || needs.claude-first.outputs.result)
+            || '' }}
     steps:
       - id: receipt
         env:
