@@ -99,7 +99,7 @@ export function ShoppingRow({
               {item.name}
             </span>
             {(ngMatches.length > 0 || item.forRecipes.length > 0 || inStock || manualLabel) &&
-              !item.checked && (
+              (!item.checked || manualLabel) && (
                 <span className="flex flex-wrap items-center gap-1.5 pt-1">
                   {ngMatches.map((m) => (
                     <AllergenBadge key={m.ngFoodId} match={m} />
@@ -111,13 +111,18 @@ export function ShoppingRow({
                     </span>
                   )}
                   {manualLabel && (
-                    <span className="inline-flex items-center gap-1 text-sm text-muted-foreground">
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1 text-xs',
+                        manualLabel === 'weekly' ? 'text-schedule-strong' : 'text-todo-strong',
+                      )}
+                    >
                       {manualLabel === 'weekly' ? (
                         <Repeat aria-hidden className="size-3.5" />
                       ) : (
                         <PenLine aria-hidden className="size-3.5" />
                       )}
-                      {manualLabel === 'weekly' ? '毎週' : '手動追加'}
+                      {manualLabel === 'weekly' ? '毎週・週ごとにチェック' : '手動追加・両週で共通'}
                     </span>
                   )}
                   {item.forRecipes.length > 0 && (

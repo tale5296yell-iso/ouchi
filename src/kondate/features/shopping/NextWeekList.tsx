@@ -1,11 +1,11 @@
-import { CalendarDays, CloudOff, PartyPopper, Plus, Trash2 } from 'lucide-react'
+import { CloudOff, CookingPot, PartyPopper, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Link } from 'react-router'
 
 import { type Member, useHousehold, useWeekPlan } from '@/kondate/api'
 import { EmptyState } from '@/kondate/components/EmptyState'
 import { Button } from '@/kondate/components/ui/button'
-import { Progress } from '@/kondate/components/ui/progress'
 import { Skeleton } from '@/kondate/components/ui/skeleton'
 import { showUndoToast } from '@/kondate/components/ui/sonner'
 import type { ShoppingItem } from '@/kondate/db'
@@ -24,41 +24,60 @@ import {
   useWeeklyItems,
 } from '@/kondate/db/nextWeek'
 import { useIsOffline } from '@/kondate/db/sync'
-import { addDays, dayParts } from '@/kondate/lib/date'
+import { startOfWeek } from '@/kondate/lib/date'
 import {
   buildNextList,
-  type NextIngredient,
   type NextListItem,
   nextIngredients,
   nextWeekStart,
 } from '@/kondate/lib/nextWeekList'
 import { useOperatorId } from '@/kondate/lib/operator'
 import { sections } from '@/kondate/lib/sections'
-import { useToday } from '@/kondate/lib/useToday'
-import { AddFab } from './AddFab'
 import { CategorySection } from './CategorySection'
 import { ItemSheet } from './ItemSheet'
+import { ShoppingWeekHeader } from './ShoppingWeekHeader'
 import { useSettling } from './useSettling'
 
-/*
- * 「来週用」の買い物リスト。来週（今日から見た次の月〜日）の献立に入っているレシピの材料が、自動で並ぶ。
- * 献立を変えればすぐ追従し、月曜になると新しい来週の分に入れ替わる（計算は src/lib/nextWeekList.ts）。
- * 献立の材料はチェックだけ（献立から決まるので、手では編集・削除しない）。
- * ほかに来週のために買うものは手で足せる（手動追加）。手で足した品目だけ編集・削除でき、「手動追加」と出す。
- * 手で足した品目は、まだ買っていなければ週が変わっても残る（2026-11-29）。
- * 「毎週入れる」にした品目は「毎週」と出し、買っても次の週にまた並ぶ。削除すると毎週の登録ごと消える（2026-12-13）。
- */
-
-function weekLabel(week: string): string {
-  const a = dayParts(week)
-  const b = dayParts(addDays(week, 6))
-  return `${a.month}/${a.day}（${a.weekday}）〜${b.month}/${b.day}（${b.weekday}）`
+// 同じ材料でも購入の印は週ごと。週途中の今週分は、過ぎた日の材料を合計する前に除く。
+function useIngredients(week: string, from: string) {
+  const plan = useWeekPlan(week)
+  const ingredients = useMemo(() => {
+    if (!plan.data) return null
+    const dishes = plan.data.days
+      .flatMap((d) => [d.lunch, d.dinner])
+      .filter((s) => s.date >= from)
+      .flatMap((s) => s.dishes.map((x) => ({ date: s.date, slot: s.slot, recipe: x.recipe })))
+    return nextIngredients(dishes, week)
+  }, [plan.data, week, from])
+  useEffect(() => {
+    if (ingredients) saveNextSnapshot(week, ingredients, from)
+  }, [week, from, ingredients])
+  const pending = plan.isPending && plan.fetchStatus !== 'paused'
+  const fallback = ingredients === null && !pending
+  return {
+    ingredients: fallback ? loadNextSnapshot(week, from) : ingredients,
+    pending,
+    fallback,
+    retry: plan.refetch,
+  }
 }
 
-export function NextWeekList({ pantryKeys }: { pantryKeys: ReadonlySet<string> }) {
-  const week = nextWeekStart(useToday())
-  const plan = useWeekPlan(week)
-  const marks = useNextMarks(week)
+type Props = {
+  today: string
+  current: boolean
+  onCurrent: (current: boolean) => void
+  pantryKeys: ReadonlySet<string>
+  addSlot: HTMLDivElement | null
+}
+
+export function NextWeekList({ today, current, onCurrent, pantryKeys, addSlot }: Props) {
+  const monday = startOfWeek(today)
+  const next = nextWeekStart(today)
+  const week = current ? monday : next
+  const nowPlan = useIngredients(monday, today)
+  const nextPlan = useIngredients(next, next)
+  const nowMarks = useNextMarks(monday)
+  const nextMarks = useNextMarks(next)
   const manual = useManualNextItems()
   const weekly = useWeeklyItems()
   const household = useHousehold()
@@ -75,41 +94,24 @@ export function NextWeekList({ pantryKeys }: { pantryKeys: ReadonlySet<string> }
   const operator = useOperatorId(household.data?.members ?? [])
   const ngFoods = household.data?.ngFoods ?? []
 
-  // 献立が読めたら材料を計算して写しを置く。読めないとき（オフラインの店など）は写しを使う
-  const ingredients: NextIngredient[] | null = useMemo(() => {
-    if (plan.data) {
-      // 1つの枠に最大4品。どの料理の材料も集める
-      const dishes = plan.data.days
-        .flatMap((d) => [d.lunch, d.dinner])
-        .flatMap((s) => s.dishes.map((x) => ({ date: s.date, slot: s.slot, recipe: x.recipe })))
-      return nextIngredients(dishes, week)
-    }
-    return plan.isError ? loadNextSnapshot(week) : null
-  }, [plan.data, plan.isError, week])
-
+  // 表示中の週には左右されない。月曜に切り替わっても今週分の印を残す。
   useEffect(() => {
-    if (plan.data && ingredients) saveNextSnapshot(week, ingredients)
-  }, [plan.data, ingredients, week])
+    void pruneOldNextMarks(next)
+  }, [next])
 
-  // 週が変わったら、前の週の印を片付ける
-  useEffect(() => {
-    void pruneOldNextMarks(week)
-  }, [week])
-
-  if (!marks || !manual || !weekly || (!ingredients && !plan.isError)) {
-    return (
-      <div aria-busy="true" className="flex flex-col gap-3">
-        <span className="sr-only">読み込み中</span>
-        <Skeleton className="h-24" />
-        <Skeleton className="h-40" />
-      </div>
-    )
+  if (!nowMarks || !nextMarks || !manual || !weekly) {
+    return <Skeleton className="h-40" aria-label="読み込み中" />
   }
-
-  const items = buildNextList(week, ingredients ?? [], marks, manual, weekly)
+  const plan = current ? nowPlan : nextPlan
+  const nowItems = buildNextList(monday, nowPlan.ingredients ?? [], nowMarks, manual, weekly)
+  const items = current
+    ? nowItems
+    : buildNextList(next, nextPlan.ingredients ?? [], nextMarks, manual, weekly)
   const total = items.length
   const checked = items.filter((i) => i.checked).length
-  const allDone = total > 0 && checked === total
+  const allDone = plan.ingredients !== null && total > 0 && checked === total
+  const remaining = nowPlan.ingredients === null ? null : nowItems.filter((i) => !i.checked).length
+  const name = current ? '今週' : '来週'
   const byId = new Map(items.map((i) => [i.id, i]))
   const manualChecked = items.filter((i) => i.manual && i.checked).length
   const openAdd = () => setSheet({ open: true, item: null })
@@ -141,112 +143,120 @@ export function NextWeekList({ pantryKeys }: { pantryKeys: ReadonlySet<string> }
     })
   }
 
+  const rowProps = {
+    settling,
+    members,
+    ngFoods,
+    pantryKeys,
+    onToggle: toggle,
+  }
+  const manualRows = items.filter((i) => i.manual)
+  const fromMeals = items.filter((i) => !i.manual)
+
   return (
-    <div className="flex flex-col gap-4">
-      {offline && (
-        <p
-          role="status"
-          className="flex items-start gap-2 rounded-md bg-muted p-3 text-muted-foreground"
-        >
-          <CloudOff aria-hidden className="mt-0.5 size-5 shrink-0" />
-          オフラインです。最後に読めた献立の材料を出しています。チェックはこの端末に保存し、つながったら送ります。
-        </p>
-      )}
-
-      <div className="flex flex-col gap-3 rounded-lg border bg-card p-4 shadow-sm dark:shadow-none">
-        <p className="flex items-center gap-2 font-bold">
-          <CalendarDays aria-hidden className="size-5 shrink-0" />
-          来週 {weekLabel(week)} の献立の材料
-        </p>
-        <p className="text-sm text-muted-foreground">
-          献立のレシピの材料が自動で並び、月曜に新しい来週の分へ入れ替わります。ほかに買うものは手で追加できます。毎週買うものは、追加のときに「毎週入れる」をオンにします。
-        </p>
-        {total > 0 && (
-          <>
-            <div className="flex items-baseline justify-between">
-              <p className="font-bold">{allDone ? '全部そろいました' : 'チェック済み'}</p>
-              <p className="tabular-nums">
-                <span className="text-2xl font-bold">{checked}</span>
-                <span className="text-muted-foreground"> / {total} 品</span>
-              </p>
-            </div>
-            <Progress
-              value={Math.round((checked / total) * 100)}
-              aria-label={`来週用の買い物の進み具合 ${checked} / ${total} 品`}
-            />
-            {manualChecked > 0 && (
-              <Button variant="outline" className="self-start" onClick={() => void clearChecked()}>
-                <Trash2 aria-hidden />
-                手動追加の購入済みを消す（{manualChecked}品）
-              </Button>
-            )}
-          </>
+    <div className="flex flex-col gap-3">
+      {addSlot &&
+        createPortal(
+          <Button className="rounded-full px-4 text-sm" onClick={openAdd}>
+            <Plus aria-hidden />
+            品目を追加
+          </Button>,
+          addSlot,
         )}
-      </div>
-
-      {total === 0 ? (
-        <EmptyState
-          emoji="🗓️"
-          title="来週の献立に、レシピがまだ入っていません"
-          description="来週の献立にレシピを入れると、その材料がここに並びます。ほかに買うものは手で追加できます。"
-          action={
-            <div className="flex flex-wrap justify-center gap-2">
-              <Button asChild>
-                <Link to={`/plan?week=${week}`}>来週の献立を決める</Link>
-              </Button>
-              <Button variant="outline" onClick={openAdd}>
-                <Plus aria-hidden />
-                品目を追加
-              </Button>
-            </div>
-          }
-        />
+      <ShoppingWeekHeader
+        current={current}
+        monday={monday}
+        onCurrent={onCurrent}
+        remaining={remaining}
+        total={plan.pending ? 0 : total}
+        checked={checked}
+        complete={allDone}
+      />
+      {plan.pending ? (
+        <Skeleton className="h-32" aria-label="献立を読み込み中" />
       ) : (
         <>
-          {allDone && (
-            <div className="flex items-center gap-3 rounded-lg border-2 border-success bg-success-soft p-4 text-success">
-              <PartyPopper aria-hidden className="size-6 shrink-0" />
-              <p className="font-bold">お疲れさまでした。来週の材料は全部そろいました。</p>
+          {(offline || plan.fallback) && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center gap-2 rounded-xl bg-muted p-3 text-sm"
+            >
+              <CloudOff aria-hidden className="size-5" />
+              {plan.ingredients === null ? (
+                <>
+                  {name}
+                  の献立を読み込めません。材料がすべて表示されているか、通信が戻ったら確認してください。
+                  <Button variant="outline" onClick={() => void plan.retry()}>
+                    もう一度読み込む
+                  </Button>
+                </>
+              ) : (
+                '最後に読めた献立の材料です。チェックは端末に保存し、つながったら送ります。'
+              )}
             </div>
           )}
+          {total === 0 && plan.ingredients !== null && (
+            <EmptyState
+              emoji="🗓️"
+              title={
+                current
+                  ? '今日から日曜の献立にレシピがありません'
+                  : '来週の献立に、レシピがまだ入っていません'
+              }
+              description="献立にレシピを入れると、その材料がここに並びます。ほかに買うものは手で追加できます。"
+              action={
+                <Button asChild>
+                  <Link to={`/plan?week=${week}`}>{name}の献立を決める</Link>
+                </Button>
+              }
+            />
+          )}
+          {allDone && (
+            <div className="flex items-center gap-3 rounded-xl bg-success-soft p-4 font-bold text-success">
+              <PartyPopper aria-hidden className="size-6 shrink-0" />
+              {name}の買い物は完了です。
+            </div>
+          )}
+          {manualRows.length > 0 && (
+            <CategorySection
+              key="manual"
+              {...rowProps}
+              items={manualRows}
+              onEdit={(item) => setSheet({ open: true, item: byId.get(item.id) ?? null })}
+              onDelete={(item) => void remove(item)}
+              showManual
+            />
+          )}
+          {fromMeals.length > 0 && (
+            <h3 className="mt-1 flex items-center gap-2">
+              <CookingPot aria-hidden className="size-5 text-kondate-strong" />
+              {current ? '今日から日曜の献立' : '来週の献立'}
+            </h3>
+          )}
           {sections.map((s) => {
-            const rows = items.filter((i) => i.section === s.id)
-            if (rows.length === 0) return null
-            return (
-              <CategorySection
-                key={s.id}
-                sectionId={s.id}
-                items={rows}
-                settling={settling}
-                members={members}
-                ngFoods={ngFoods}
-                pantryKeys={pantryKeys}
-                onToggle={toggle}
-                onEdit={(item) => setSheet({ open: true, item: byId.get(item.id) ?? null })}
-                onDelete={(item) => void remove(item)}
-                canEdit={(item) => item.manual}
-                showManual
-              />
-            )
+            const rows = fromMeals.filter((i) => i.section === s.id)
+            if (!rows.length) return null
+            return <CategorySection key={week + s.id} {...rowProps} sectionId={s.id} items={rows} />
           })}
-
-          {/* 右下の追加ボタンで最後の行が隠れないように */}
-          <div aria-hidden className="h-16" />
-          <AddFab label="品目を追加" onClick={openAdd} />
+          {manualChecked > 0 && (
+            <Button variant="outline" className="self-start" onClick={() => void clearChecked()}>
+              <Trash2 aria-hidden />
+              手動追加・毎週の購入済みを消す（{manualChecked}品）
+            </Button>
+          )}
         </>
       )}
-
       <ItemSheet
         open={sheet.open}
         item={sheet.item}
         onOpenChange={(open) => setSheet((s) => ({ ...s, open }))}
         onSave={(input, weeklyOn) => {
           if (sheet.item) void updateNextItem(sheet.item.id, week, input, weeklyOn)
-          else void addNextItem(input, weeklyOn)
+          else void addNextItem(input, weeklyOn, week)
         }}
         onDelete={sheet.item ? () => void remove(sheet.item as ShoppingItem) : undefined}
         weeklyOption
-        addHint="来週の献立の材料のほかに、来週のために買うものを追加します。"
+        addHint="手動で追加した品は今週分と来週用の両方に表示されます。"
       />
     </div>
   )
