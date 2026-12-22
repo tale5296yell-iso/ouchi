@@ -36,7 +36,7 @@ jobs:
     env:
       REPO: ${{ github.repository }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      COLLECT: 'true'
+      COLLECT: "true"
       REVIEW_MODE: ${{ inputs.review_mode }}
       CODEX_BOT: ${{ vars.CODEX_BOT || 'chatgpt-codex-connector[bot]' }}
       MAX_ROUNDS: ${{ vars.AI_FIX_MAX_ROUNDS || '2' }}

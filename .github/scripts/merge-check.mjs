@@ -346,8 +346,8 @@ function checkReviews({ get, repo, number, pull, labels, files, threshold, risk,
         break
       }
     }
-    const byCodex = (item) => item.user?.type === 'Bot' &&
-      item.user.login === (bot || 'chatgpt-codex-connector[bot]')
+    const byCodex = (item) =>
+      item.user?.type === 'Bot' && item.user.login === (bot || 'chatgpt-codex-connector[bot]')
     if (
       !policy.required.includes('codex') &&
       evidence('codex', head) !== 'clean' &&

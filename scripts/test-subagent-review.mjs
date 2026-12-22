@@ -109,7 +109,12 @@ function check(
         event: 'pull_request',
       })
       data.set(root + '/actions/runs/' + id + '/jobs?per_page=100', [
-        { ...info, name: name === 'ai-review' ? 'Claude のレビュー' : name, run_id: id, steps: steps.map((step) => ({ ...info, name: step })) },
+        {
+          ...info,
+          name: name === 'ai-review' ? 'Claude のレビュー' : name,
+          run_id: id,
+          steps: steps.map((step) => ({ ...info, name: step })),
+        },
       ])
     }
   }
@@ -167,7 +172,7 @@ test('標準の記録は対象版・担当・所見と必須指摘ゼロを照�
   assert.throws(() => check(), /絶対パス/)
   writeFileSync(file, JSON.stringify(report).replace('{', '{"required":1,'))
   assert.throws(() => check(file), /安全に/)
-  writeFileSync(file, JSON.stringify({...report, summary: '確認 "A:B" : 問題なし'}))
+  writeFileSync(file, JSON.stringify({ ...report, summary: '確認 "A:B" : 問題なし' }))
   assert.deepEqual(check(file), [])
   for (const mismatch of [
     { repo: 'else/demo' },
