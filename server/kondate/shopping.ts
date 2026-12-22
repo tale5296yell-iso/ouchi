@@ -215,9 +215,20 @@ async function write(
  */
 export async function syncOps(db: D1Database, familyId: string, sorted: ShoppingOp[]) {
   const ids = [...new Set(sorted.map((o) => o.itemId))]
+  // 「毎週入れる」の切り替えは同時刻・同じ末尾の登録の削除と追加が対になる。
+  // 操作の並びや競合で再試行する行にかかわらず、切り替え元の売り場を使う。
+  const movedFrom = new Map<string, string>()
+  for (const op of sorted) {
+    if (op.kind !== 'delete') continue
+    const match = /^next\|([mw])\|([^|]+)$/.exec(op.itemId)
+    if (match) {
+      const target = `next|${match[1] === 'm' ? 'w' : 'm'}|${match[2]}`
+      movedFrom.set(`${op.createdAt}:${target}`, op.itemId)
+    }
+  }
   let pending = ids
   for (let attempt = 0; attempt < MAX_RETRY && pending.length > 0; attempt++) {
-    const current = await loadRows(db, familyId, pending)
+    const current = await loadRows(db, familyId, movedFrom.size ? ids : pending)
     const now = Date.now()
     const changed = new Map<string, SyncedShoppingItem>()
     for (const op of sorted.filter((o) => pending.includes(o.itemId))) {
@@ -226,12 +237,17 @@ export async function syncOps(db: D1Database, familyId: string, sorted: Shopping
       if (next && next !== prev) {
         // 旧版での数量変更や削除の取り消しは、アプリ更新後に届くこともある。
         // 旧版に渡した粗い分類がそのまま戻ってきたら、元の売り場を残す。
+        const sourceId =
+          op.kind === 'add' && next.list === 'next' && (!prev || prev.deletedAt !== null)
+            ? movedFrom.get(`${op.createdAt}:${op.itemId}`)
+            : undefined
+        const original = sourceId ? (changed.get(sourceId) ?? current.get(sourceId)) : prev
         if (
-          prev &&
-          Object.hasOwn(legacy, prev.section) &&
-          next.section === legacy[prev.section as AisleId]
+          original &&
+          Object.hasOwn(legacy, original.section) &&
+          next.section === legacy[original.section as AisleId]
         ) {
-          next.section = prev.section
+          next.section = original.section
         }
         // 在庫は従来の分類のみを扱う。新しい買い物の値を受け取っても在庫一覧から消さない。
         if (next.list === 'home' && Object.hasOwn(legacy, next.section)) {

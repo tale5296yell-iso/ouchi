@@ -172,6 +172,24 @@ describe('買い物の今週分と来週用', () => {
     expect(produce.queryByRole('checkbox', { name: /いちご/ })).not.toBeInTheDocument()
   })
 
+  it('旧版の控えで数量だけ直すとき、画面が推測した売り場を手選択として送らない', async () => {
+    setScope(person)
+    openKondateDb(person)
+    await addNextItem({ name: '牛乳', quantity: 1, unit: '本', section: 'pantry' })
+    const user = userEvent.setup()
+    openPage()
+    await user.click(await button('牛乳のメニュー'))
+    await user.click(await screen.findByRole('menuitem', { name: '編集' }))
+    expect(screen.getByRole('combobox', { name: '売り場' })).toHaveValue('chilled')
+    const quantity = screen.getByLabelText('数量（任意）')
+    await user.clear(quantity)
+    await user.type(quantity, '3')
+    await user.click(await button('保存'))
+    await screen.findByText('3 本')
+    const update = (await db.outbox.toArray()).find((op) => op.kind === 'update')
+    expect(update?.payload).toMatchObject({ quantity: 3, section: 'pantry' })
+  })
+
   it('今週分の購入済みは売り場ごとに畳み、来週用には手動追加のチェックだけを引き継ぐ', async () => {
     setScope(person)
     openKondateDb(person)

@@ -102,6 +102,29 @@ describe('買い物の同期', () => {
     expect(changed.section).toBe('snacks')
   })
 
+  it('旧版で毎週入れるを切り替えると、登録のIDが変わっても直近の売り場を引き継ぐ', async () => {
+    const f = await family()
+    const time = 1_700_000_000_000
+    const registration = { ...milk, list: 'next', manual: true }
+    const once = 'next|m|milk'
+    const weekly = 'next|w|milk'
+    await f.push(f.admin, [
+      f.op(f.adminScope, 'add', once, { ...registration, section: 'drinks' }, time),
+    ])
+    async function move(from: string, to: string, t: number) {
+      await f.push(f.spouse, [
+        f.op(f.spouseScope, 'add', to, { ...registration, section: 'pantry' }, t),
+        f.op(f.spouseScope, 'delete', from, {}, t),
+      ])
+      const res = await api(f.env, f.admin, '/kondate/shopping/changes?since=0&aisles=11')
+      const { items } = (await res.json()) as { items: ShoppingRow[] }
+      return items.find((i) => i.id === to)
+    }
+    expect(await move(once, weekly, time + 1)).toMatchObject({ section: 'drinks', deletedAt: null })
+    await f.push(f.admin, [f.op(f.adminScope, 'update', weekly, { section: 'snacks' }, time + 2)])
+    expect(await move(weekly, once, time + 3)).toMatchObject({ section: 'snacks', deletedAt: null })
+  })
+
   it('足した品目が家族の別の人に届き、チェックした人は認証済みの本人になる', async () => {
     const f = await family()
     const T = 1_700_000_000_000

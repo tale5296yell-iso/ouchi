@@ -115,7 +115,7 @@ export function ItemSheet({
 
   function changeName(value: string, sectionHint?: ShoppingSectionId) {
     setName(value)
-    if (!sectionTouched) setSection(sectionFor(value, sectionHint))
+    if (!item && !sectionTouched) setSection(sectionFor(value, sectionHint))
   }
 
   useEffect(() => {
@@ -128,7 +128,7 @@ export function ItemSheet({
         ? aisleFor(item?.name ?? '', item?.section)
         : (item?.section ?? 'produce'),
     )
-    setSectionTouched(Boolean(item))
+    setSectionTouched(false)
     setWeekly(item?.weekly ?? false)
   }, [open, item, kind])
 
@@ -151,7 +151,12 @@ export function ItemSheet({
           onSubmit={(e) => {
             e.preventDefault()
             if (!canSave) return
-            onSave({ name: name.trim(), quantity: parsedQty, unit: unit.trim(), section }, weekly)
+            // 旧端末の控えを編集中は、推測した表示だけで家族が選んだ売り場を上書きしない。
+            const savedSection = item && !sectionTouched ? item.section : section
+            onSave(
+              { name: name.trim(), quantity: parsedQty, unit: unit.trim(), section: savedSection },
+              weekly,
+            )
             onOpenChange(false)
           }}
         >
