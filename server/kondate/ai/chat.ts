@@ -17,7 +17,7 @@ import {
   type Recipe,
   type RecipeWithNg,
 } from '@/kondate/api/schema'
-import { aisleFor, recipeSections } from '@/kondate/lib/aisles'
+import { aisleFor, ingredientAisle, recipeSections } from '@/kondate/lib/aisles'
 import { findNgMatches, hasAllergy } from '@/kondate/lib/allergen'
 import { makeItemChange, recipeChangeSummary, ruleEdits } from '@/kondate/lib/chatEdits'
 import { type RuleReason, ruleReply } from '@/kondate/lib/chatRules'
@@ -142,7 +142,7 @@ const INSTRUCTIONS = `あなたは家族の献立・買い物アプリ「こん�
   - check（買った）・uncheck（まだ買っていない）: 買い物リストだけ
 - recipes: レシピ
   - action が add: 新しいレシピを足す（id は空文字。一度に${MAX_RECIPES}件まで）
-  - update・delete: 登録済みのレシピを書き換える・消す（id は登録済みの id）。材料や作り方を書き換えられるのは「詳しいレシピ」にあるものだけ。ingredients と steps は、書き直した全部を渡す
+  - update・delete: 登録済みのレシピを書き換える・消す（id は登録済みの id）。材料や作り方を書き換えられるのは「詳しいレシピ」にあるものだけ。ingredients と steps は、書き直した全部を渡す。同名の材料もまとめず、元の順番と売り場を保つ
 - meals: 献立（1つの枠に料理は${MAX_DISHES}品まで）
   - action が add: その枠に料理を足す（入っている料理はそのまま）。ふつうはこれ
   - remove: その枠から料理を外す（「入っている献立」にある料理だけ）。「ハンバーグをカレーに変えて」は、ハンバーグの remove とカレーの add。「夜をカレーだけにして」は、その夜の料理すべての remove とカレーの add。入れ替え・外すは、はっきり頼まれたときだけ
@@ -215,7 +215,9 @@ export function mentionedRecipes(req: ChatRequest, recipes: Recipe[]): Recipe[] 
 }
 
 function detailLine(r: Recipe): string {
-  const ings = r.ingredients.map((i) => `${i.name} ${i.quantity ?? ''}${i.unit}`.trim()).join('、')
+  const ings = r.ingredients
+    .map((i) => `${i.name} ${i.quantity ?? ''}${i.unit} (${ingredientAisle(i)})`)
+    .join('、')
   const steps = (r.steps ?? []).map((st, i) => `${i + 1}. ${st}`).join(' ')
   return `### ${r.id} ${r.name}（${servingsLabel(r.servings)}）\n材料: ${ings}\n作り方: ${steps || '（なし）'}`
 }
@@ -265,7 +267,10 @@ function cleanTags(tags: string[]): string[] {
   return [...new Set(tags.filter((t) => tagSet.has(t)))]
 }
 
-function cleanItems(items: Array<z.infer<typeof IngredientSchema>>): ChatItem[] {
+function cleanItems(
+  items: Array<z.infer<typeof IngredientSchema>>,
+  kind: 'list' | 'recipe' = 'list',
+): ChatItem[] {
   const seen = new Set<string>()
   return items
     .map((i) => ({
@@ -274,8 +279,8 @@ function cleanItems(items: Array<z.infer<typeof IngredientSchema>>): ChatItem[] 
       unit: i.unit.trim().slice(0, 10),
       ...recipeSections(i.name, toSection(i.section, i.name)),
     }))
-    .filter((i) => i.name && !seen.has(i.name) && seen.add(i.name))
-    .slice(0, MAX_ITEMS)
+    .filter((i) => i.name && (kind === 'recipe' || (!seen.has(i.name) && seen.add(i.name))))
+    .slice(0, kind === 'recipe' ? 100 : MAX_ITEMS)
 }
 
 /** AI の案を、サーバーの決まりで確かめ直して、画面に出す形にする */
@@ -393,7 +398,7 @@ export function toReply(ai: AiChat, req: ChatRequest, ctx: ChatContext): ChatRep
       servings: clampServings(r.servings) ?? familyServings(ctx.household.members),
       tags: cleanTags(r.tags),
       rating: null,
-      ingredients: cleanItems(r.ingredients),
+      ingredients: cleanItems(r.ingredients, 'recipe'),
       steps: r.steps.map((s) => s.trim()).filter(Boolean),
       kidsNote: r.kidsNote.trim() || null,
       imported: false,
@@ -476,10 +481,21 @@ export function toReply(ai: AiChat, req: ChatRequest, ctx: ChatContext): ChatRep
     // fields に並んだ項目だけを変える
     const has = (f: (typeof recipeFields)[number]) => c.fields.includes(f)
     // 人数や分量を直すだけの依頼で、選んでおいた売り場を変えない。
+    const original = [...before.ingredients]
     const ingredients = has('ingredients')
-      ? cleanItems(c.ingredients).map((i) => {
-          const saved = before.ingredients.find((b) => b.name === i.name)
-          return saved ? { ...i, section: saved.section, aisle: saved.aisle } : i
+      ? cleanItems(c.ingredients, 'recipe').map((i, _, items) => {
+          // 同名行の数が同じなら元の順番を守る。削除・追加時は売り場も照合する。
+          const sameCount =
+            before.ingredients.filter((b) => b.name === i.name).length ===
+            items.filter((b) => b.name === i.name).length
+          const sameAisle = original.findIndex(
+            (b) => b.name === i.name && ingredientAisle(b) === i.aisle,
+          )
+          const index =
+            sameCount || sameAisle < 0 ? original.findIndex((b) => b.name === i.name) : sameAisle
+          if (index < 0) return i
+          const [saved] = original.splice(index, 1)
+          return { ...i, section: saved.section, aisle: saved.aisle }
         })
       : before.ingredients
     const steps = has('steps') ? c.steps.map((st) => st.trim()).filter(Boolean) : []

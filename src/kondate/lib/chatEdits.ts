@@ -91,17 +91,26 @@ export function recipeChangeSummary(before: Recipe, after: Recipe): string[] {
   if (before.tags.join('・') !== after.tags.join('・')) {
     lines.push(`タグ: ${after.tags.join('・') || 'なし'}`)
   }
-  const bNames = before.ingredients.map((i) => i.name)
-  const aNames = after.ingredients.map((i) => i.name)
-  const removed = bNames.filter((n) => !aNames.includes(n))
-  const added = aNames.filter((n) => !bNames.includes(n))
-  const changedQty = after.ingredients.filter((i) => {
-    const b = before.ingredients.find((x) => x.name === i.name)
-    return b && (b.quantity !== i.quantity || b.unit !== i.unit)
-  })
+  // 同名の材料も別々に比べ、片方だけを消す変更も確認に出す。
+  const remaining = [...before.ingredients]
+  const added: string[] = []
+  const changedQty: string[] = []
+  for (const i of after.ingredients) {
+    const sameAisle = remaining.findIndex(
+      (b) => b.name === i.name && b.aisle === i.aisle && b.section === i.section,
+    )
+    const index = sameAisle < 0 ? remaining.findIndex((b) => b.name === i.name) : sameAisle
+    if (index < 0) {
+      added.push(i.name)
+      continue
+    }
+    const [b] = remaining.splice(index, 1)
+    if (b.quantity !== i.quantity || b.unit !== i.unit) changedQty.push(i.name)
+  }
+  const removed = remaining.map((i) => i.name)
   if (removed.length) lines.push(`材料から外す: ${removed.join('、')}`)
   if (added.length) lines.push(`材料に足す: ${added.join('、')}`)
-  if (changedQty.length) lines.push(`分量を変える: ${changedQty.map((i) => i.name).join('、')}`)
+  if (changedQty.length) lines.push(`分量を変える: ${changedQty.join('、')}`)
   if ((before.steps ?? []).join('\n') !== (after.steps ?? []).join('\n')) {
     lines.push(`作り方を書き直す（${(after.steps ?? []).length}手順）`)
   }

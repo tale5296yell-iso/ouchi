@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 
 import {
   type AisleId,
+  ApiError,
   type Ingredient,
   MAX_SERVINGS,
   type Recipe,
@@ -158,6 +159,8 @@ function EditForm({ recipe }: { recipe: RecipeWithNg }) {
   const [servings, setServings] = useState(recipe.servings == null ? '' : String(recipe.servings))
   const [rating, setRating] = useState<Recipe['rating']>(recipe.rating)
   const [tags, setTags] = useState<string[]>(recipe.tags)
+  // 再取得で props が変わっても、編集中の行と同じ時点の材料を照合する。
+  const [baseIngredients] = useState(recipe.ingredients)
   const [rows, setRows] = useState<Row[]>(() => (isNew ? [toRow()] : recipe.ingredients.map(toRow)))
   const [steps, setSteps] = useState((recipe.steps ?? []).join('\n'))
   const [kidsNote, setKidsNote] = useState(recipe.kidsNote ?? '')
@@ -202,11 +205,13 @@ function EditForm({ recipe }: { recipe: RecipeWithNg }) {
       }
       const saved = isNew
         ? await create.mutateAsync(input)
-        : await update.mutateAsync({ id: recipe.id, recipe: input })
+        : await update.mutateAsync({ id: recipe.id, recipe: input, baseIngredients })
       navigate(`/recipes/${saved.id}`)
       toast(`「${saved.name}」を保存しました`)
-    } catch {
-      toast('保存できませんでした。もう一度お試しください')
+    } catch (error) {
+      toast(
+        error instanceof ApiError ? error.message : '保存できませんでした。もう一度お試しください',
+      )
     }
   }
 

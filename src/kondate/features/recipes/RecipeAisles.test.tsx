@@ -73,6 +73,7 @@ describe('レシピの材料の売り場', () => {
     await user.type(screen.getAllByLabelText('数量')[1], '2')
     await user.click(screen.getByRole('button', { name: '保存' }))
     expect(calls.find((c) => c.key === 'PUT /api/kondate/recipes/noodles')?.body).toMatchObject({
+      baseIngredients: [noodle, { ...chilled, name: 'そば' }],
       ingredients: [
         { ...noodle, aisle: 'staples' },
         { ...chilled, name: 'そば', quantity: 12 },

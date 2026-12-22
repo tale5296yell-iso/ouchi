@@ -189,6 +189,80 @@ describe('AI を呼ぶ所', () => {
     })
   })
 
+  it.each([false, true])(
+    'チャットが同名材料の分量を変えても行ごとの売り場を守り、削除時も確認できる（先頭を削除 %s）',
+    async (remove) => {
+      const f = await family()
+      const recipe = {
+        name: '二種の麺',
+        minutes: 10,
+        servings: 2,
+        emoji: '🍜',
+        tags: [],
+        steps: [],
+        kidsNote: '',
+        rating: null,
+        ingredients: [
+          { name: 'うどん', unit: '玉', quantity: 1, section: 'dairy', aisle: 'chilled' },
+          { name: 'うどん', unit: '玉', quantity: 2, section: 'frozen', aisle: 'freezer' },
+        ],
+      }
+      const saved = (await (
+        await api(f.env, f.cookie, '/kondate/recipes', 'POST', recipe)
+      ).json()) as { id: string }
+      const expected = recipe.ingredients
+        .slice(remove ? 1 : 0)
+        .map((i) => ({ ...i, quantity: i.quantity * 2 }))
+      setClaudeCallerForTest(async (_, req) => {
+        const value = req.schema.parse({
+          reply: '提案',
+          items: [],
+          meals: [],
+          shoppingFromPlan: { from: '', to: '' },
+          recipes: [
+            {
+              action: 'update',
+              id: saved.id,
+              fields: ['ingredients'],
+              name: recipe.name,
+              emoji: '🍜',
+              minutes: 10,
+              servings: 2,
+              tags: [],
+              steps: [],
+              kidsNote: '',
+              ingredients: expected.map(({ aisle, ...i }) => ({
+                ...i,
+                section: remove ? aisle : 'freezer',
+              })),
+            },
+          ],
+        })
+        return { ok: true, model: '見本', inputTokens: 500, outputTokens: 500, value }
+      })
+      const res = await api(f.env, f.cookie, '/kondate/chat', 'POST', {
+        messages: [{ role: 'user', text: '分量を変えて' }],
+        today: '2026-12-21',
+        pantryNames: [],
+        shoppingNames: [],
+      })
+      expect(await res.json()).toMatchObject({
+        source: 'ai',
+        actions: [
+          {
+            kind: 'recipeChanges',
+            changes: [
+              {
+                after: { ingredients: expected },
+                ...(remove ? { summary: expect.arrayContaining(['材料から外す: うどん']) } : {}),
+              },
+            ],
+          },
+        ],
+      })
+    },
+  )
+
   it('鍵が無ければ、本番でも AI を呼ばない', async () => {
     const f = await family('')
     const fake = vi.fn()

@@ -9,6 +9,7 @@ import type {
   ChatReply,
   ChatRequest,
   HomeData,
+  Ingredient,
   MealChange,
   Member,
   NgFood,
@@ -194,8 +195,12 @@ export function useSaveRecipe() {
 export function useUpdateRecipe() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (v: { id: string; recipe: RecipeInput }) =>
-      request<RecipeWithNg>('PUT', `/recipes/${encodeURIComponent(v.id)}`, v.recipe),
+    mutationFn: (v: { id: string; recipe: RecipeInput; baseIngredients: Ingredient[] }) =>
+      request<RecipeWithNg>('PUT', `/recipes/${encodeURIComponent(v.id)}`, {
+        ...v.recipe,
+        baseIngredients: v.baseIngredients,
+      }),
+    onError: () => qc.invalidateQueries({ queryKey: queryKeys.recipes }),
     // 料理名や材料が変わると、献立の表示・NG の警告も変わる
     onSuccess: () => qc.invalidateQueries({ queryKey: ['kondate'] }),
   })
