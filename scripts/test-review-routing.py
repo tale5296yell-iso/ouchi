@@ -1,0 +1,107 @@
+"""Actions 本体の振り分けを架空の PR で実行する。要 PyYAML、Bash、jq。"""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import yaml
+
+
+WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
+HEAD, BEFORE = "a" * 40, "b" * 40
+FAKE_GH = """
+import json, os, sys
+pr = "repos/owner/demo/pulls/4"
+issue = pr.replace("pulls", "issues")
+args = sys.argv[1:]
+if args == ["api", pr]:
+    print(os.environ["PULL"])
+elif args == ["api", pr+"/files?per_page=100", "--paginate", "--slurp"]:
+    print(os.environ["FILES"])
+elif args[:4] == ["api", issue+"/comments?per_page=100", "--paginate", "--jq"]:
+    print("<!-- ai-fix:v2 1 "+os.environ["BEFORE"]+" "+os.environ["HEAD_SHA"]+" -->")
+elif args == ["api", issue+"/labels", "-f", "labels[]=ai-review:full"]:
+    with open("posted", "a") as f:
+        f.write("full")
+    print(json.dumps([{"name":"ai-review:full"}]))
+else:
+    sys.exit("未定義の呼び出し "+str(args))
+"""
+
+
+class ReviewRouting(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.jobs = yaml.safe_load((WORKFLOWS / "ai-review.yml").read_text())["jobs"]
+        cls.script = next(s["run"] for s in cls.jobs["gate"]["steps"] if s.get("id") == "decide")
+
+    def verify(self, expected, path="src/home.ts", *, branch="codex/demo", changes=30,
+               labels=(), previous=None, count=1):
+        with tempfile.TemporaryDirectory() as root:
+            work = Path(root)
+            gh = work / "gh"
+            gh.write_text(f"#!{sys.executable} -I\n" + FAKE_GH)
+            gh.chmod(0o700)
+            (work / ".github").mkdir()
+            (work / ".github/ai-review-paths.txt").write_text("src/save/*\n.github/*\n")
+            files = [{"filename": path}] + [{"filename": f"src/{i}.ts"} for i in range(1, count)]
+            if previous:
+                files[0].update(previous_filename=previous, status="renamed")
+            pull = dict(state="open", draft=False, changed_files=len(files), additions=changes, deletions=0,
+                        head=dict(ref=branch, sha=HEAD), labels=[dict(name=l) for l in labels])
+            out, summary = work/"out", work/"summary"
+            out.touch()
+            env = dict(PATH=root+os.pathsep+os.defpath, REPO="owner/demo", PR="4",
+                       BEFORE=BEFORE, HEAD_SHA=HEAD, SMALL="30", ACTION="synchronize",
+                       PULL=json.dumps(pull), FILES=json.dumps([files]),
+                       GITHUB_OUTPUT=str(out), GITHUB_STEP_SUMMARY=str(summary))
+            run = subprocess.run(["bash", "-c", self.script], cwd=work, env=env,
+                                 capture_output=True, text=True, timeout=15)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            result = dict(line.split("=", 1) for line in out.read_text().splitlines())
+            self.assertEqual(result.get("mode"), expected)
+            self.assertEqual((work/"posted").exists(), expected in ("full", "codex"))
+            self.assertEqual(summary.exists(), expected == "subagent")
+            if expected != "full":
+                self.assertNotIn("split", result)
+
+    def test_標準は作者やファイル数を問わず外部へ依頼しない(self):
+        for branch in ("codex/edit", "claude/edit", "feature"):
+            self.verify("subagent", branch=branch, count=8)
+        self.verify("subagent", changes=900)
+        self.verify("subagent", labels=["ai-review:claude"])
+        self.verify("subagent", labels=["AIの直し-v2-1", "ai-review:codex"])
+
+    def test_軽量と保留は従来どおり(self):
+        self.verify("skip", changes=29)
+        self.verify("skip", path="docs/guide.md", changes=999)
+        for label in ("review:skip", "人の確認待ち"):
+            self.verify(None, labels=[label])
+
+    def test_重要箇所と明示ラベル及び重要な自動修正直後は両者を維持(self):
+        self.verify("full", "src/save/db.ts", changes=1)
+        self.verify("full", previous="src/save/old.ts")
+        self.verify("full", ".github/scripts/merge-check.mjs")
+        self.verify("full", "docs/guide.md", labels=["review:full"])
+        self.verify("full", labels=["ai-review:full", "AIの直し-v2-1"])
+        self.verify("skip", labels=["ai-review:full"])
+        self.verify("codex", ".github/workflows/check.yml")
+
+    def test_標準から外部確認や自動修正が始まらない(self):
+        self.assertEqual(self.jobs["codex"]["if"],
+                         "needs.gate.outputs.mode == 'codex' || needs.gate.outputs.mode == 'full'")
+        for job in ("claude-first", "claude", "claude-fix"):
+            self.assertIn("needs.gate.outputs.mode == 'full'", self.jobs[job]["if"])
+        for job in ("scope-ui", "scope-api", "scope-regression", "scope-storage"):
+            self.assertIn("needs.gate.outputs.split == 'yes'", self.jobs[job]["if"])
+        fix = yaml.load((WORKFLOWS / "ai-fix.yml").read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual(list(fix["on"]), ["workflow_call"])
+        self.assertIn("inputs.review_mode == 'full'", fix["jobs"]["fix"]["if"])
+
+
+if __name__ == "__main__":
+    unittest.main()

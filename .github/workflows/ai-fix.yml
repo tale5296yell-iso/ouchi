@@ -1,9 +1,7 @@
-# Codex 単独はレビュー投稿、Claude 単独と両者確認は ai-review からの集約だけを通す。
+# 両者の結果を集約する ai-review からのみ呼び出す。通常実装の直しは進行担当が行う。
 # .github/scripts/ai-fix*.mjs と ai-review.yml を同じ版で導入する。
 name: AI の直し
 on:
-  pull_request_review:
-    types: [submitted]
   workflow_call:
     inputs:
       review_mode:
@@ -27,10 +25,7 @@ jobs:
       !github.event.pull_request.draft &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.base.ref == github.event.repository.default_branch &&
-      (github.event_name == 'pull_request' ||
-       (github.event_name == 'pull_request_review' &&
-        github.event.review.user.login == (vars.CODEX_BOT || 'chatgpt-codex-connector[bot]') &&
-        github.event.review.commit_id == github.event.pull_request.head.sha))
+      github.event_name == 'pull_request' && inputs.review_mode == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -41,8 +36,8 @@ jobs:
     env:
       REPO: ${{ github.repository }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      COLLECT: ${{ github.event_name == 'pull_request' }}
-      REVIEW_MODE: ${{ github.event_name == 'pull_request_review' && 'codex' || inputs.review_mode }}
+      COLLECT: "true"
+      REVIEW_MODE: ${{ inputs.review_mode }}
       CODEX_BOT: ${{ vars.CODEX_BOT || 'chatgpt-codex-connector[bot]' }}
       MAX_ROUNDS: ${{ vars.AI_FIX_MAX_ROUNDS || '2' }}
     steps:

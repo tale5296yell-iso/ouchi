@@ -1,13 +1,9 @@
 # AI レビューの入口（dev-kit のひな形）
 #
 # PR が「レビュー待ち」になったときと、その後のプッシュのたびに、PR 全体の変更の大きさを見て、レビューを回すかを決める。
-# 重要度（level）と依頼先（mode）を分ける。ai-review:claude と ai-review:codex は同じ標準の印。
-# ai-review:full は重要箇所の印。どのラベルも確認完了の証明には使わない。
-#   skip  文書だけ・小さい変更は省略
-#   codex 標準。codex/* は Claude、ほかは Codex。初回の自動修正直後は Codex
-#   full  重要箇所は両者。ワークフロー変更時は Codex と本人が確認し、自動修正しない。
-#         同時に .github/ 内を変えても同様。他の重要箇所や強制確認を含めば両者が必要なため別 PR を推奨。
-# 一度依頼した後は重要度が上がったときと、初回の自動修正直後だけ再依頼する。
+# 通常実装は独立した Codex サブエージェントが確認。Actions は区分だけを示し、外部へ依頼しない。
+# skip は文書だけ・小変更。重要箇所と review:full は両者、ワークフローは Codex と本人が確認。
+# 過去の依頼ラベルは完了の証明にならない。自動修正は両者確認のときだけ。
 # 判定に AI は使わない。人はラベル「review:full」「review:skip」で上書きできる。
 # 下書き（draft）の PR では何も回らない。
 #
@@ -68,7 +64,7 @@ jobs:
           set -euo pipefail
           info=$(gh api "repos/$REPO/pulls/$PR")
           if ! jq -e --arg head "$HEAD_SHA" '.state=="open" and .draft==false and .head.sha==$head' <<<"$info" >/dev/null; then exit 0; fi
-          branch=$(jq -er '.head.ref | select(type=="string" and length>0)' <<<"$info")
+          jq -e '.head.ref | type=="string" and length>0' <<<"$info" >/dev/null
           labels=$(jq -r '.labels[].name' <<<"$info")
           if grep -Exq '人の確認待ち|review:skip' <<<"$labels"; then echo 'ラベルで skip'; exit 0; fi
 
@@ -80,11 +76,8 @@ jobs:
             if grep -Fxq -- "$marker" <<<"$notes"; then follow=yes; fi
           fi
           echo "follow=$follow" >>"$GITHUB_OUTPUT"
-          rank() { case "$1" in full) echo 2 ;; codex) echo 1 ;; *) echo 0 ;; esac; }
-          prev=skip
-          if grep -qx 'ai-review:full' <<<"$labels"; then prev=full
-          elif grep -Exq 'ai-review:(codex|claude)' <<<"$labels"; then prev=codex
-          fi
+          previous_full=no
+          if grep -qx 'ai-review:full' <<<"$labels"; then previous_full=yes; fi
           # 全ページを確認し、移動元も含める。一部しか取得できなければ依頼先を決めない。
           count=$(jq -er '.changed_files' <<<"$info")
           files=$(gh api "repos/$REPO/pulls/$PR/files?per_page=100" --paginate --slurp |
@@ -112,28 +105,25 @@ jobs:
           done <<<"$files"
           echo "workflow=$workflow" >>"$GITHUB_OUTPUT"
           if grep -qx 'review:full' <<<"$labels"; then risky=yes; fi
-          if [ "$risky" = yes ] || [ "$github_risky" = yes ] || [ "$workflow" = yes ]; then level=full
-          elif [ "$docs_only" = yes ]; then level=skip
-          elif [ "$lines" -lt "$SMALL" ]; then level=skip
-          else level=codex
-          fi
-          if [ "$follow" = yes ]; then
-            if [ "$prev" = full ] || [ "$level" = full ]; then level=full; else level=codex; fi
-          elif [ "$(rank "$level")" -le "$(rank "$prev")" ]; then
+          if [ "$risky" = yes ] || [ "$github_risky" = yes ] || [ "$workflow" = yes ] || [ "$previous_full" = yes ]; then
+            level=full
+            if [ "$previous_full" = yes ] && [ "$follow" = no ]; then level=skip; fi
+          elif [ "$docs_only" = yes ] || { [ "$lines" -lt "$SMALL" ] && [ "$follow" = no ]; }; then
             level=skip
+          else
+            level=subagent
           fi
 
           mode=$level
           label="ai-review:$level"
-          if [ "$level" = codex ] && [ "$follow" = no ] && [[ "$branch" == codex/?* ]]; then
-            mode=claude
-            label=ai-review:claude
+          if [ "$level" = subagent ]; then
+            echo '標準レビュー。進行担当は独立した新しい Codex サブエージェントに確認を依頼し、統合前に結果を照合してください。' >>"$GITHUB_STEP_SUMMARY"
           elif [ "$level" = full ] && [ "$workflow" = yes ] && [ "$risky" = no ] &&
-              ! { [ "$prev" = full ] && [ "$follow" = yes ]; }; then
+              ! { [ "$previous_full" = yes ] && [ "$follow" = yes ]; }; then
             mode=codex
             echo '::notice::ワークフローの変更です。マージ前に本人の確認も必要です。'
           fi
-          if [ "$level" != skip ]; then
+          if [ "$level" = full ]; then
             # 一覧の取得中に対象が変わったら、新しい版の依頼を古いラベルで妨げない。
             latest=$(gh api "repos/$REPO/pulls/$PR")
             if ! jq -e --arg head "$HEAD_SHA" '.state=="open" and .draft==false and .head.sha==$head and
@@ -142,7 +132,7 @@ jobs:
               jq -e --arg expected "$label" 'any(.[]; .name==$expected)' >/dev/null
           fi
           # 大きな変更のみ分担。コマンドに安全に列挙できない名前は全体差分のまま扱う。
-          if [[ "$mode" == full || "$mode" == claude ]] &&
+          if [[ "$mode" == full ]] &&
              (( count >= 8 || lines >= 800 )) &&
              ! grep -q '[^A-Za-z0-9_./-]' <<<"$files"; then
             echo "split=yes" >>"$GITHUB_OUTPUT"
@@ -211,7 +201,7 @@ jobs:
     needs: [gate, scope-storage, scope-api, scope-ui, scope-regression, scope-retry]
     if: >-
       !cancelled() && needs.gate.result == 'success' &&
-      (needs.gate.outputs.mode == 'claude' || needs.gate.outputs.mode == 'full') &&
+      needs.gate.outputs.mode == 'full' &&
       (needs.gate.outputs.split != 'yes' ||
        (needs.scope-storage.result == 'success' && needs.scope-api.result == 'success' &&
         needs.scope-ui.result == 'success' && needs.scope-regression.result == 'success' &&
@@ -633,7 +623,7 @@ jobs:
       ]
     if: >-
       !cancelled() && needs.gate.result == 'success' &&
-      (needs.gate.outputs.mode == 'claude' || needs.gate.outputs.mode == 'full')
+      needs.gate.outputs.mode == 'full'
     runs-on: ubuntu-latest
     permissions: {}
     outputs:
@@ -678,13 +668,12 @@ jobs:
         run: echo "修正結果の確認が必要"
 
   claude-fix:
-    name: Claude 単独または両者の結果で1回だけ判定
+    name: 両者の結果で1回だけ判定
     needs: [gate, codex, claude]
     if: >-
       !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.workflow == 'no' &&
-      ((needs.gate.outputs.mode == 'claude' && needs.codex.result == 'skipped') ||
-       (needs.gate.outputs.mode == 'full' && needs.codex.result == 'success' &&
-        needs.codex.outputs.requested == 'yes'))
+      needs.gate.outputs.mode == 'full' && needs.codex.result == 'success' &&
+      needs.codex.outputs.requested == 'yes'
     permissions:
       contents: write
       pull-requests: write
