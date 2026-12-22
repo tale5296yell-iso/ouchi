@@ -4,12 +4,12 @@ import { useEffect, useRef, useState } from 'react'
 import type { Navigate } from '@/app/usePath'
 import { inFamilyOrder } from '@/family/memberOrder'
 
-import { api } from '@/lib/api'
+import { ApiError, api } from '@/lib/api'
 import { DAY, dateInput, hhmm, startOfDay, timeLabel, ymdOf } from '@/schedule/date'
 import { isDetailed, type Member } from '@/schedule/types'
 import { useDisplay } from '@/settings/display'
 import { dueLabel, END_OF_DAY, groupTodos } from '@/todo/group'
-import type { Todo } from '@/todo/types'
+import { REPEAT_LABELS, type Todo } from '@/todo/types'
 import { Card, Note, Row, Section, SectionAction } from '@/ui/ui'
 import { HomeKondate } from './HomeKondate'
 import type { SheetTarget } from './HomeSheets'
@@ -45,27 +45,33 @@ type Load<T> =
   | { status: 'error' }
   | { status: 'ok'; value: T; revision: number }
 
-function useLoad<T>(path: string, reload: number): Load<T> {
+function useLoad<T>(path: string, reload: number, viewer?: string): Load<T> {
   const [s, setS] = useState<Load<T>>({ status: 'loading' })
   const generation = useRef(0)
-  const shown = useRef<string | null>(null)
   useEffect(() => {
     const mine = ++generation.current
-    // 同じ道筋の取り直し（3分ごと・画面に戻ったとき）は、読めている中身を出したまま裏で取り直す。
-    // 道筋が変わったとき（日付が変わった）は読み込み中にする
-    if (shown.current !== path) setS({ status: 'loading' })
-    api<T>(path)
+    api<T>(path, { headers: viewer ? { 'X-Todo-Viewer': viewer } : undefined })
       .then((v) => {
         if (mine !== generation.current) return
-        shown.current = path
         setS({ status: 'ok', value: v, revision: reload })
       })
       .catch(() => {
         if (mine !== generation.current) return
-        shown.current = null
         setS({ status: 'error' })
       })
-  }, [path, reload])
+    if (!viewer) return
+    // 別タブでログインを切り替えた場合、再照合中の古い個人用Todoは見せない。
+    const clear = () => {
+      generation.current++
+      setS({ status: 'loading' })
+    }
+    document.addEventListener('visibilitychange', clear)
+    window.addEventListener('focus', clear)
+    return () => {
+      document.removeEventListener('visibilitychange', clear)
+      window.removeEventListener('focus', clear)
+    }
+  }, [path, reload, viewer])
   return s
 }
 
@@ -87,22 +93,38 @@ function Failed({ what, onRetry }: { what: string; onRetry: () => void }) {
   )
 }
 
-export function HomeToday({
-  onNavigate,
-  onOpenSheet,
-  onSettled,
-  feed,
-}: {
+type Props = {
   onNavigate?: Navigate
   onOpenSheet?: (t: SheetTarget) => void
   onSettled?: () => void
   feed: HomeFeed
-}) {
+}
+export function HomeToday(props: Props) {
+  // 別ウィンドウでログインが切り替わった場合も、古い表示・保存中の応答を持ち越さない。
+  const [session, setSession] = useState(0)
+  const reset = () => setSession((n) => n + 1)
+  return (
+    <ViewerToday key={JSON.stringify([props.feed.viewerScope, session])} reset={reset} {...props} />
+  )
+}
+function ViewerToday({
+  onNavigate,
+  onOpenSheet,
+  onSettled,
+  feed,
+  reset,
+}: Props & { reset: () => void }) {
   const { now, tick, schedule, expanded, setExpanded } = feed
   const { first, size } = useDisplay()
   const today = ymdOf(now)
   const from = startOfDay(today)
   const [reload, setReload] = useState(0)
+  // 同じ本人なら、操作中の応答を捨てず再読込と照合する。
+  useEffect(() => {
+    const focus = () => setReload((n) => n + 1)
+    window.addEventListener('focus', focus)
+    return () => window.removeEventListener('focus', focus)
+  }, [])
   const retry = () => setReload((n) => n + 1)
   // 画面に戻ったとき・通信が戻ったとき・日付が変わったとき・3分ごとに取り直す（U2-0）
   const events = schedule.events.filter((e) => e.startAt < from + DAY && e.endAt > from)
@@ -111,7 +133,7 @@ export function HomeToday({
   useEffect(() => {
     lastRequest.current = revision
   }, [revision])
-  const todos = useLoad<{ todos: Todo[] }>('/todos', revision)
+  const todos = useLoad<{ todos: Todo[] }>('/todos', revision, feed.viewerScope)
   const family = useLoad<{ members: Member[] }>('/family', reload)
   const members = family.status === 'ok' ? family.value.members : []
   const byId = (id: string | null) => members.find((m) => m.id === id)
@@ -143,7 +165,8 @@ export function HomeToday({
     setTodoError(null)
     try {
       // 保存の前に最新の回を確かめる（日付をまたいで、前日の回のキーで書き換えないため）
-      const latest = await api<{ todos: Todo[] }>('/todos')
+      const headers = { 'X-Todo-Viewer': feed.viewerScope }
+      const latest = await api<{ todos: Todo[] }>('/todos', { headers })
       const cur = latest.todos.find((x) => x.id === t.id)
       if (!cur || cur.occurrenceKey !== t.occurrenceKey || Boolean(cur.done) !== wasDone) {
         setReload((n) => n + 1)
@@ -152,6 +175,7 @@ export function HomeToday({
       }
       await api(`/todos/${t.id}/${next ? 'complete' : 'undo'}`, {
         method: 'POST',
+        headers,
         body: { key: t.occurrenceKey },
       })
       const confirmedAt = lastRequest.current
@@ -159,6 +183,11 @@ export function HomeToday({
       // 取消前に読み直した一覧では完了行が隠れるので、重なったときだけ取り直す。
       if (!next && todos.status === 'ok' && confirmedAt !== todos.revision) retry()
     } catch (e) {
+      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+        reset()
+        feed.onMismatch()
+        return
+      }
       setTodoError((e as Error).message)
     } finally {
       setPending((p) => ({ ...p, [k]: undefined }))
@@ -239,8 +268,10 @@ export function HomeToday({
   // 省略した行も含め、今日の一覧に載る物だけを数える。
   const groups = todos.status === 'ok' ? groupTodos(todos.value.todos, now) : null
   const list = groups
-    ? [...groups.overdue, ...groups.today, ...groups.repeating.filter((t) => t.repeat === 'daily')]
+    ? [...groups.overdue, ...groups.today, ...groups.repeating, ...groups.later, ...groups.noDue]
     : []
+  const isRequest = (t: Todo) =>
+    t.kind === 'assigned' && !t.mine && !!feed.viewerId && t.assigneeMemberId === feed.viewerId
   const saving = list.some((t) => pending[doneKey(t)] !== undefined)
   const left = list.filter((t) => !saved(t)).length
   const todoSection = (
@@ -274,23 +305,21 @@ export function HomeToday({
       {todos.status === 'error' && <Failed what="やること" onRetry={retry} />}
       {todos.status === 'ok' &&
         (() => {
-          // 緊急・期限切れは通常の2件とは別に残す。完了直後に隠すと取り消せなくなる。
+          // 自分への依頼は枠外でも残す。完了直後は取り消せるよう同じ場所に残す。
           let normal = 0
-          const visible =
-            size === 'normal'
-              ? list.slice(0, MAX_TODOS)
-              : expanded
-                ? list
-                : list.filter((t) => {
-                    if (t.priority === 3 || (t.dueAt !== null && t.dueAt < now)) return true
-                    normal += 1
-                    return normal <= 2 || saved(t) || pending[doneKey(t)] !== undefined
-                  })
-          const hidden = list.length - visible.length
+          const collapsed = list.filter((t, index) => {
+            const pinned = isRequest(t) || saved(t) || pending[doneKey(t)] !== undefined
+            if (size === 'normal') return index < MAX_TODOS || pinned
+            if (t.priority === 3 || (t.dueAt !== null && t.dueAt < now) || isRequest(t)) return true
+            normal++
+            return normal <= 2 || pinned
+          })
+          const visible = expanded ? list : collapsed
+          const hidden = list.length - collapsed.length
           if (list.length === 0)
             return (
               <Card padded>
-                <p className="text-ink/70">今日のやることはありません。</p>
+                <p className="text-ink/70">未完了のやることはありません。</p>
               </Card>
             )
           return (
@@ -300,19 +329,23 @@ export function HomeToday({
                   const requested = pending[doneKey(t)]
                   const checked = requested ?? saved(t)
                   const assignee = t.assigneeMemberId ? byId(t.assigneeMemberId) : undefined
+                  const request = isRequest(t) && !checked
+                  const owner = request ? byId(t.ownerMemberId) : undefined
                   const personal = t.kind === 'personal'
                   const overdue = t.dueAt !== null && t.dueAt < now
                   const When = t.repeat ? Repeat2 : Clock3
                   const when =
                     t.dueAt === null
-                      ? '毎日'
-                      : t.dueAt < from
+                      ? t.repeat
+                        ? REPEAT_LABELS[t.repeat]
+                        : '期限なし'
+                      : t.dueAt < from || t.dueAt >= from + DAY
                         ? dueLabel(t.dueAt)
                         : t.dueAt - from === END_OF_DAY
                           ? '今日まで'
                           : `${hhmm(t.dueAt)} まで`
                   return (
-                    <li key={t.id}>
+                    <li key={t.id} data-request={request}>
                       <label className="home-task" data-complete={checked}>
                         <input
                           type="checkbox"
@@ -322,6 +355,12 @@ export function HomeToday({
                           onChange={() => void complete(t)}
                         />
                         <span className="home-task-copy">
+                          {request && (
+                            <span className="home-request">
+                              {owner && <MemberAvatar member={owner} size="small" />}
+                              <span>{owner?.displayName ?? '家族'}からのお願い</span>
+                            </span>
+                          )}
                           <span className="home-task-title">
                             {t.priority === 3 && (
                               <span className="mr-1 rounded bg-todo-strong px-1.5 text-on-strong text-xs">
@@ -340,7 +379,9 @@ export function HomeToday({
                           {assignee ? (
                             <>
                               <MemberAvatar member={assignee} size="medium" />
-                              <span>{assignee.displayName}</span>
+                              <span>
+                                {assignee.id === feed.viewerId ? '自分' : assignee.displayName}
+                              </span>
                             </>
                           ) : personal ? (
                             <>
@@ -361,26 +402,16 @@ export function HomeToday({
                   )
                 })}
               </Card>
-              {hidden > 0 &&
-                (size === 'small' ? (
-                  <button
-                    type="button"
-                    className="min-h-11 self-start px-2 font-bold text-home-strong underline underline-offset-4"
-                    onClick={() => setExpanded(true)}
-                  >
-                    ほか {hidden} 件をすべて見る
-                  </button>
-                ) : onNavigate ? (
-                  <button
-                    type="button"
-                    className="min-h-11 self-start font-bold text-home-strong text-sm"
-                    onClick={() => onNavigate('/todo', { fromHome: true })}
-                  >
-                    ほか {hidden} 件をTodoで見る
-                  </button>
-                ) : (
-                  <Note>ほか {hidden} 件</Note>
-                ))}
+              {hidden > 0 ? (
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  className="min-h-11 self-center px-2 font-bold text-home-strong"
+                  onClick={() => setExpanded(!expanded)}
+                >
+                  {expanded ? '折りたたむ' : `ほか ${hidden} 件をすべて見る`}
+                </button>
+              ) : null}
             </>
           )
         })()}

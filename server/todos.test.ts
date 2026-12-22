@@ -1,4 +1,5 @@
-import { api, invite, join, setup, setupFamily, type TestEnv } from './test/login'
+import { app } from './index'
+import { APP, api, invite, join, setup, setupFamily, type TestEnv } from './test/login'
 import { periodKey } from './todos/share'
 
 /* Todo（PR 3-1。architecture.md の 3.5・4章） */
@@ -318,4 +319,29 @@ describe('予定への紐づけ（3-3）', () => {
     await api(env, admin, `/events/${ev.id}?version=1`, 'DELETE')
     expect((await list(env, admin))[0]).toMatchObject({ eventId: null, eventTitle: null })
   })
+})
+
+it('別タブでログインを変えた後のホームからは一覧も完了も扱えない', async () => {
+  const { env, admin, spouse, db } = await family()
+  const t = await create(env, admin, {})
+  const m = db.prepare("SELECT user_id,id,family_id FROM members WHERE role='admin'").get()
+  const call = (cookie: string, post = false) =>
+    app.request(
+      APP + '/api/todos' + (post ? '/' + t.id + '/complete' : ''),
+      {
+        method: post ? 'POST' : 'GET',
+        headers: {
+          cookie,
+          origin: APP,
+          'content-type': 'application/json',
+          'X-Todo-Viewer': JSON.stringify([m?.user_id, m?.id, m?.family_id]),
+        },
+        body: post ? JSON.stringify({ key: 'once' }) : undefined,
+      },
+      env,
+    )
+  expect((await call(admin)).status).toBe(200)
+  expect((await call(spouse)).status).toBe(403)
+  expect((await call(spouse, true)).status).toBe(403)
+  expect((await list(env, admin))[0].done).toBeNull()
 })

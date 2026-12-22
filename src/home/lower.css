@@ -289,3 +289,23 @@ html[data-theme="dark"] .meal-pot {
     gap: 0.36rem;
   }
 }
+
+.home-todo-list li[data-request="true"] {
+  margin-inline: -0.95rem;
+  padding-inline: 0.95rem;
+  background: linear-gradient(
+    110deg,
+    color-mix(in srgb, var(--color-todo) 15%, var(--card)),
+    var(--card)
+  );
+}
+.home-request {
+  display: flex;
+  align-items: center;
+  gap: 0.38rem;
+  margin-bottom: 0.18rem;
+  color: var(--color-todo-strong);
+  font-size: 0.875rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}

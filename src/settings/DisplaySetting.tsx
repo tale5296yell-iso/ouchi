@@ -10,11 +10,11 @@ const sections = [
 ] as const
 
 const sizes = [
-  { value: 'normal', label: 'いつもどおり', note: '先頭の5件を表示します。' },
+  { value: 'normal', label: 'いつもどおり', note: '先頭の5件と自分宛てのお願いを表示します。' },
   {
     value: 'small',
     label: '少なめ',
-    note: '通常のやることは2件まで。緊急・期限切れはすべて表示します。',
+    note: '通常のやることは2件まで。緊急・期限切れ・自分宛てのお願いはすべて表示します。',
   },
 ] as const
 

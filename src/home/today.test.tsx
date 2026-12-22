@@ -5,7 +5,10 @@ import userEvent from '@testing-library/user-event'
 import { dateInput, startOfDay, ymdOf } from '@/schedule/date'
 import { resetDisplay, setDisplay } from '@/settings/display'
 import { route } from '@/test/route'
-import { HomeToday, homeResponse, KONDATE_URL } from './homeFixture'
+import { dueLabel } from '@/todo/group'
+import { HomeToday as ScopedToday } from './HomeToday'
+import { HomeToday, homeMe, homeResponse, KONDATE_URL } from './homeFixture'
+import { useHomeFeed } from './useHomeFeed'
 
 /* ホームの「今日」（PR 3-4） */
 
@@ -111,17 +114,18 @@ describe('ホームの「今日」', () => {
     expect(items[1]).toContain('こたろう')
   })
 
-  it('今日のやること：期限切れ・今日まで・毎日の物だけ。来週の物と完了した物は出さない', async () => {
+  it('期限前の物も含めて未完了の全件を数え、未来の期限には日付を付ける', async () => {
     serve()
     render(<HomeToday />)
     const box = await screen.findByRole('region', { name: 'やること' })
     await within(box).findByText(/給食費/)
     expect(box).toHaveTextContent('緊急給食費')
-    expect(box).toHaveTextContent('あと3件')
+    expect(box).toHaveTextContent('あと4件')
     expect(box).toHaveTextContent('宿題')
     expect(box).toHaveTextContent('こたろう')
     expect(box).toHaveTextContent('歯みがき')
-    expect(box).not.toHaveTextContent('来週の物')
+    expect(box).toHaveTextContent('来週の物')
+    expect(box).toHaveTextContent(dueLabel(S + 7 * 86400))
     expect(box).not.toHaveTextContent('済んだ物')
   })
 
@@ -132,7 +136,7 @@ describe('ホームの「今日」', () => {
     })
     render(<HomeToday />)
     expect(await screen.findByText('今日の予定はありません。')).toBeInTheDocument()
-    expect(await screen.findByText('今日のやることはありません。')).toBeInTheDocument()
+    expect(await screen.findByText('未完了のやることはありません。')).toBeInTheDocument()
   })
 
   it('読めなかった欄だけ知らせ、「もう一度」で読み直す', async () => {
@@ -149,7 +153,7 @@ describe('ホームの「今日」', () => {
     expect(await screen.findByText('スイミング')).toBeInTheDocument()
     fail = false
     await user.click(screen.getByRole('button', { name: 'もう一度' }))
-    expect(await screen.findByText('今日のやることはありません。')).toBeInTheDocument()
+    expect(await screen.findByText('未完了のやることはありません。')).toBeInTheDocument()
   })
 
   it('こんだてへのリンクは別のタブで開く', async () => {
@@ -274,36 +278,39 @@ describe('ホームの「今日」', () => {
     expect(box).not.toBeChecked()
   })
 
-  it('完了を取り消す途中で再取得が重なっても未完了の行を復元する', async () => {
-    const user = userEvent.setup()
-    const item = todo({ title: '連絡帳', dueAt: S + 3600 })
-    let done = false
-    const read = () =>
-      Response.json({ todos: [{ ...item, done: done ? { by: 'm1', at: now } : null }] })
-    serve({
-      'GET /api/todos': read,
-      'POST /api/todos/t/complete': () => {
-        done = true
-        return Response.json({ ok: true })
-      },
-      'POST /api/todos/t/undo': () => {
-        done = false
-        return Response.json({ ok: true })
-      },
-    })
-    render(<HomeToday />)
-    const box = await screen.findByRole('checkbox', { name: /連絡帳/ })
-    await user.click(box)
-    const finish = holdRead()
-    await user.click(box)
-    expect(box).not.toBeChecked()
-    await act(async () => {
-      window.dispatchEvent(new Event('online'))
-    })
-    await act(async () => finish(read()))
-    expect(await screen.findByRole('checkbox', { name: /連絡帳/ })).not.toBeChecked()
-    expect(screen.getByText('あと1件')).toBeInTheDocument()
-  })
+  it.each(['online', 'focus'])(
+    '完了を取り消す途中で%sの再取得が重なっても未完了の行を復元する',
+    async (event) => {
+      const user = userEvent.setup()
+      const item = todo({ title: '連絡帳', dueAt: S + 3600 })
+      let done = false
+      const read = () =>
+        Response.json({ todos: [{ ...item, done: done ? { by: 'm1', at: now } : null }] })
+      serve({
+        'GET /api/todos': read,
+        'POST /api/todos/t/complete': () => {
+          done = true
+          return Response.json({ ok: true })
+        },
+        'POST /api/todos/t/undo': () => {
+          done = false
+          return Response.json({ ok: true })
+        },
+      })
+      render(<HomeToday />)
+      const box = await screen.findByRole('checkbox', { name: /連絡帳/ })
+      await user.click(box)
+      const finish = holdRead()
+      await user.click(box)
+      expect(box).not.toBeChecked()
+      await act(async () => {
+        window.dispatchEvent(new Event(event))
+      })
+      await act(async () => finish(read()))
+      expect(await screen.findByRole('checkbox', { name: /連絡帳/ })).not.toBeChecked()
+      expect(screen.getByText('あと1件')).toBeInTheDocument()
+    },
+  )
 
   it('日付をまたいで回が変わっていたら、前の回を完了にせず読み直す', async () => {
     const user = userEvent.setup()
@@ -365,19 +372,19 @@ describe('ホームで先に見る欄とやることの量', () => {
     })
     render(<HomeToday />)
     const more = await screen.findByRole('button', { name: 'ほか 1 件をすべて見る' })
-    expect(screen.getAllByRole('checkbox')).toHaveLength(3)
+    expect(screen.getAllByRole('checkbox')).toHaveLength(5)
     expect(screen.queryByText('洗濯')).not.toBeInTheDocument()
     await user.click(more)
-    expect(screen.getAllByRole('checkbox')).toHaveLength(4)
-    expect(screen.queryByText('明日締切')).not.toBeInTheDocument()
-    expect(screen.queryByText('期限なし')).not.toBeInTheDocument()
+    expect(screen.getAllByRole('checkbox')).toHaveLength(6)
+    expect(screen.getByText('明日締切')).toBeInTheDocument()
+    expect(screen.getAllByText('期限なし')).toHaveLength(2)
     const box = screen.getByRole('checkbox', { name: /洗濯/ })
     await user.click(box)
     expect(box).toBeChecked()
-    expect(screen.getByText('あと3件')).toBeInTheDocument()
+    expect(screen.getByText('あと5件')).toBeInTheDocument()
     await user.click(box)
     expect(box).not.toBeChecked()
-    expect(screen.getByText('あと4件')).toBeInTheDocument()
+    expect(screen.getByText('あと6件')).toBeInTheDocument()
     expect(calls.some((c) => c.key === 'POST /api/todos/洗濯/undo')).toBe(true)
   })
   it('いつもどおりでは先頭5件と残件の案内を保つ', async () => {
@@ -388,7 +395,130 @@ describe('ホームで先に見る欄とやることの量', () => {
         }),
     })
     render(<HomeToday />)
-    expect(await screen.findByText('ほか 2 件')).toBeInTheDocument()
+    expect(await screen.findByText('ほか 2 件をすべて見る')).toBeInTheDocument()
     expect(screen.getAllByRole('checkbox')).toHaveLength(5)
   })
+
+  it('自分宛てだけ作成者のお願いを枠外でも示し、完了・取り消しと展開に追従する', async () => {
+    const user = userEvent.setup()
+    let done = false
+    const ask = { kind: 'assigned', ownerMemberId: 'm3', mine: false, assigneeMemberId: 'm1' }
+    serve({
+      'GET /api/todos': () =>
+        Response.json({
+          todos: [
+            ...Array.from({ length: 6 }, (_, i) =>
+              todo({ id: String(i), title: '繰り返し' + i, repeat: 'weekly' }),
+            ),
+            todo({ ...ask, id: 'req', title: '依頼品', done: done ? { by: 'm1', at: now } : null }),
+            todo({ ...ask, id: 'self', mine: true, ownerMemberId: 'm1', title: '自分用' }),
+            todo({ ...ask, id: 'other', assigneeMemberId: 'm2', title: '他の人用' }),
+          ],
+        }),
+      'POST /api/todos/req/complete': () => {
+        done = true
+        return Response.json({})
+      },
+      'POST /api/todos/req/undo': () => {
+        done = false
+        return Response.json({})
+      },
+    })
+    render(<HomeToday />)
+    const request = await screen.findByRole('checkbox', { name: /こたろうからのお願い.*依頼品/ })
+    expect(screen.getAllByText('毎週')).toHaveLength(5)
+    expect(screen.getByText('あと9件')).toBeInTheDocument()
+    await user.click(request)
+    expect(screen.queryByText(/からのお願い/)).not.toBeInTheDocument()
+    await user.click(request)
+    await user.click(screen.getByText('ほか 3 件をすべて見る'))
+    expect(screen.getAllByText(/からのお願い/)).toHaveLength(1)
+    expect(screen.getAllByRole('checkbox')).toHaveLength(9)
+    await user.click(screen.getByText('折りたたむ'))
+    expect(screen.getAllByRole('checkbox')).toHaveLength(6)
+    const requests = vi
+      .mocked(fetch)
+      .mock.calls.filter(([url]) => String(url).startsWith('/api/todos'))
+    expect(requests).toHaveLength(5)
+    for (const [, init] of requests)
+      expect(new Headers(init?.headers).get('X-Todo-Viewer')).toBe(
+        JSON.stringify(['u1', 'm1', 'f1']),
+      )
+  })
 })
+
+it('ホーム復帰時に再取得が終わるまでは前の個人用を出さない', async () => {
+  serve({
+    'GET /api/todos': () =>
+      Response.json({ todos: [todo({ title: '個人用の準備', kind: 'personal' })] }),
+  })
+  render(<HomeToday />)
+  expect(await screen.findByText('個人用の準備')).toBeVisible()
+  vi.mocked(fetch).mockImplementation(() => new Promise<Response>(() => {}))
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  expect(screen.queryByText('個人用の準備')).not.toBeInTheDocument()
+  vi.unstubAllGlobals()
+})
+
+function feedView(member: string) {
+  if (!homeMe.member) throw new Error('所属のある利用者が必要です')
+  return { ...homeMe, member: { ...homeMe.member, id: member } }
+}
+function View({ id }: { id: string }) {
+  const feed = useHomeFeed(feedView(id), () => {})
+  return <ScopedToday feed={feed} />
+}
+
+it('少なめの枠外の依頼も、表示中の本人が変われば前の残数や個人用と一緒に失効する', async () => {
+  setDisplay('size', 'small')
+  serve({
+    'GET /api/todos': () =>
+      Response.json({
+        todos: [
+          todo({ id: 'private', title: '秘密の用事', kind: 'personal' }),
+          todo({ id: 't2' }),
+          todo({ id: 't3' }),
+          todo({
+            id: 'request',
+            kind: 'assigned',
+            mine: false,
+            ownerMemberId: 'm3',
+            assigneeMemberId: 'm1',
+            title: '荷物の受取',
+          }),
+        ],
+      }),
+  })
+  const { rerender } = render(<View id="m1" />)
+  expect(await screen.findByText('こたろうからのお願い')).toBeVisible()
+  expect(screen.getByText('秘密の用事')).toBeVisible()
+  expect(screen.getByText('あと4件')).toBeVisible()
+  vi.mocked(fetch).mockImplementation(() => new Promise<Response>(() => {}))
+  rerender(<View id="m2" />)
+  expect(screen.queryByText(/お願い|秘密の用事|あと4件/)).not.toBeInTheDocument()
+  resetDisplay()
+  vi.unstubAllGlobals()
+})
+
+it.each(['GET', 'POST'])(
+  '別の窓でログインが変わり%sで拒否された場合は古い個人用を破棄する',
+  async (method) => {
+    const user = userEvent.setup()
+    let reads = 0
+    const reject = () => Response.json({ error: { code: 'scope_changed' } }, { status: 403 })
+    serve({
+      'GET /api/todos': () =>
+        ++reads > (method === 'GET' ? 1 : 2)
+          ? reject()
+          : Response.json({ todos: [todo({ title: '個人用の予定', kind: 'personal' })] }),
+      'POST /api/todos/t/complete': reject,
+    })
+    render(<HomeToday />)
+    await user.click(await screen.findByRole('checkbox', { name: /個人用の予定/ }))
+    expect(await screen.findByText(/やることを読み込めません/)).toBeVisible()
+    expect(screen.queryByText(/個人用の予定|あと1件/)).not.toBeInTheDocument()
+    vi.unstubAllGlobals()
+  },
+)
