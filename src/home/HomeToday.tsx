@@ -11,6 +11,7 @@ import { useDisplay } from '@/settings/display'
 import { dueLabel, END_OF_DAY, groupTodos } from '@/todo/group'
 import { REPEAT_LABELS, type Todo } from '@/todo/types'
 import { Card, Note, Row, Section, SectionAction } from '@/ui/ui'
+import dayEndImage from './day-end.svg'
 import { HomeKondate } from './HomeKondate'
 import type { SheetTarget } from './HomeSheets'
 
@@ -128,6 +129,13 @@ function ViewerToday({
   const retry = () => setReload((n) => n + 1)
   // 画面に戻ったとき・通信が戻ったとき・日付が変わったとき・3分ごとに取り直す（U2-0）
   const events = schedule.events.filter((e) => e.startAt < from + DAY && e.endAt > from)
+  // 横線にならない予定や車だけの予約も含め、明日から始まるものは除く。
+  const dayFinished =
+    schedule.status === 'ok' &&
+    now >= from + 18 * 3600 &&
+    events.length > 0 &&
+    events.every((event) => event.endAt <= now) &&
+    !schedule.cars.some((car) => car.startAt < from + DAY && car.endAt > now)
   const revision = reload + tick
   const lastRequest = useRef(revision)
   useEffect(() => {
@@ -210,13 +218,31 @@ function ViewerToday({
         )
       }
     >
-      <HomeTimeline
-        pairs={schedule.pairs}
-        cars={schedule.cars}
-        members={members}
-        now={now}
-        onOpenSheet={onOpenSheet}
-      />
+      {dayFinished ? (
+        <div className="home-day-end" role="status">
+          <div>
+            <strong>
+              今日も
+              <wbr />
+              おつかれさまでした
+            </strong>
+            <span>
+              予定はすべて
+              <wbr />
+              終了しました
+            </span>
+          </div>
+          <img src={dayEndImage} width="132" height="78" alt="" />
+        </div>
+      ) : (
+        <HomeTimeline
+          pairs={schedule.pairs}
+          cars={schedule.cars}
+          members={members}
+          now={now}
+          onOpenSheet={onOpenSheet}
+        />
+      )}
       {schedule.status === 'checking' && <Note>読み込んでいます…</Note>}
       {schedule.status === 'error' && <Failed what="今日の予定" onRetry={schedule.retry} />}
       {schedule.status === 'ok' && events.length === 0 && (
