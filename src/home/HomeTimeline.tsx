@@ -30,7 +30,7 @@ function pick(pairs: Pair[], now: number, day: number) {
     const e = today(event) ? event : null
     const c = today(car) ? car : null
     const slots = [e, c].filter((x) => x !== null)
-    if (!slots.length) return []
+    if (!slots.some((x) => x.endAt > now)) return []
     // 日をまたぐ組で片方しか今日にかからないときは、その側だけを独立して残す。
     const active = slots.some((x) => x.startAt <= now && now < x.endAt)
     const next = Math.min(...slots.filter((x) => x.startAt > now).map((x) => x.startAt))
@@ -39,13 +39,13 @@ function pick(pairs: Pair[], now: number, day: number) {
       {
         event: e,
         car: c,
-        rank: active ? 0 : Number.isFinite(next) ? 1 : 2,
+        rank: active ? 0 : 1,
         time: Number.isFinite(next) ? next : -last,
         count: slots.length,
       },
     ]
   })
-  return choices.sort((a, b) => b.count - a.count || a.rank - b.rank || a.time - b.time)[0]
+  return choices.sort((a, b) => a.rank - b.rank || a.time - b.time || b.count - a.count)[0]
 }
 
 function scale(slots: Span[], day: number) {
@@ -98,7 +98,7 @@ export function HomeTimeline({ pairs, cars, members, now, onOpenSheet }: Props) 
     addCar(car, '車')
     // 続く予約から予定を推測せず、車の枠だけを同じ目盛りで表示する。
     const next = cars.find((c) => c.startAt === car.endAt && c.startAt < day + DAY)
-    if (next) addCar(next, '次の予約')
+    if (next && next.endAt > now) addCar(next, '次の予約')
   }
   return (
     <Timeline

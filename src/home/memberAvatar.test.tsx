@@ -72,7 +72,7 @@ describe('ホームの家族アバター', () => {
   })
   it('時間軸の本人の車はプロフィールが取れても「自分」と読める', () => {
     const car = { ...time, id: 'c', mine: true, label: '車の予約あり', reservedBy: member.id }
-    render(<HomeTimeline members={[member]} cars={[car]} pairs={[{ event, car }]} now={now} />)
+    render(<HomeTimeline members={[member]} cars={[car]} pairs={[{ event, car }]} now={startAt} />)
     expect(screen.getByRole('button', { name: /車.*自分/ })).not.toHaveTextContent(
       member.displayName,
     )

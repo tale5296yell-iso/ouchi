@@ -68,7 +68,7 @@ describe('今日の時間軸', () => {
       root.style.fontSize = before
     }
   })
-  it('進行中、次、直近に終了の順で同じIDの別の回を取り違えない', () => {
+  it('同じIDでも進行中、次の順に選び、終了した回には戻らない', () => {
     const make = (h: number, title: string) => ({
       event: { ...event, title, startAt: at(h), endAt: at(h + 1) },
       car: { ...car, startAt: at(h), endAt: at(h + 1) },
@@ -81,8 +81,28 @@ describe('今日の時間軸', () => {
     expect(screen.getByText('朝')).toBeInTheDocument()
     rerender(view(9))
     expect(screen.getByText('午後')).toBeInTheDocument()
-    rerender(view(20))
+    rerender(view(15))
     expect(screen.getByText('夕方')).toBeInTheDocument()
+    rerender(view(18))
+    expect(screen.queryByRole('region', { name: '今日の時間軸' })).not.toBeInTheDocument()
+  })
+  it('予定終了後も車の利用中は残し、延長・早期返却の終了時刻で表示を切り替える', () => {
+    const view = (endAt: number, time: number) => {
+      const updated = { ...car, endAt }
+      return (
+        <HomeTimeline {...props} pairs={[{ event, car: updated }]} cars={[updated]} now={time} />
+      )
+    }
+    const { rerender, container } = render(view(at(15, 30), at(15, 15)))
+    expect(screen.getByText('スイミング')).toBeVisible()
+    rerender(view(at(16), at(15, 45)))
+    expect(screen.getByText('スイミング')).toBeVisible()
+    rerender(view(at(15, 45), at(15, 45)))
+    expect(container).toBeEmptyDOMElement()
+    rerender(view(at(14, 30), at(14, 45)))
+    expect(screen.getByText('スイミング')).toBeVisible()
+    rerender(view(at(14, 30), at(15)))
+    expect(container).toBeEmptyDOMElement()
   })
   it('直後の車は枠だけ。各ボタンが選んだ応答の値をそのまま渡す', () => {
     const next = { ...car, id: 'n', reservedBy: 'm2', startAt: car.endAt, endAt: at(17) }
@@ -112,6 +132,21 @@ describe('今日の時間軸', () => {
     rerender(<HomeTimeline {...props} pairs={pairs} now={day + DAY} />)
     expect(screen.getByText('前日から続く')).toBeInTheDocument()
     expect(screen.getByText('予定の30分前から')).toBeInTheDocument()
+  })
+  it('前日の予定から続く車を、今日のこれからの組より先に表示する', () => {
+    const overnight = {
+      event: { ...event, id: 'last', startAt: at(-1), endAt: at(0) },
+      car: { ...car, id: 'ride', startAt: at(-1), endAt: at(1) },
+    }
+    const pairs = [overnight, ...props.pairs]
+    const view = (time: number) => (
+      <HomeTimeline {...props} pairs={pairs} cars={[overnight.car, car]} now={time} />
+    )
+    const { rerender } = render(view(at(0, 30)))
+    expect(screen.getByText('前日から続く')).toBeVisible()
+    expect(screen.queryByText('スイミング')).toBeNull()
+    rerender(view(at(1)))
+    expect(screen.getByText('スイミング')).toBeVisible()
   })
   it('0時ちょうどに終わった車を翌日には出さず、同日の短い予定の時刻は上下に分ける', () => {
     const pairs = [
