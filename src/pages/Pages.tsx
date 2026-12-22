@@ -18,6 +18,7 @@ import { useCarNotification } from '@/notify/useCarNotification'
 import { HomePrep } from '@/prep/HomePrep'
 import { tomorrowOf } from '@/prep/PrepPage'
 import { InstallHintCard, InstallSection } from '@/pwa/InstallSection'
+import { KeepAwakeSetting } from '@/pwa/KeepAwakeSetting'
 import { CarConflictNotice } from '@/schedule/CarConflicts'
 import { DisplaySetting } from '@/settings/DisplaySetting'
 import { TextSizeSetting } from '@/settings/TextSizeSetting'
@@ -266,6 +267,9 @@ export function LifePage({
           <NotifySettings />
         </Card>
       )}
+      <Card>
+        <KeepAwakeSetting />
+      </Card>
       <Card>
         <TextSizeSetting />
       </Card>

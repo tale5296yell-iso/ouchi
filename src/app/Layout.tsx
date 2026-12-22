@@ -2,6 +2,7 @@ import { House } from 'lucide-react'
 import { createContext, type ReactNode, useContext, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 
+import { KeepAwakeContext, useKeepAwake } from '@/pwa/keepAwake'
 import { TABS, type Tab } from './tabs'
 
 type Props = {
@@ -47,6 +48,7 @@ function useNow() {
  * - 下：5つのタブ。選択中は、背景の色・文字の太さ・上の短い線で示す（docs/design/README.md）
  */
 export function Layout({ tab, onNavigate, children, title }: Props) {
+  const awake = useKeepAwake()
   const { date } = jstLabels(useNow())
   const [slot, setSlot] = useState<HTMLDivElement | null>(null)
   const schedule = tab.id === 'schedule'
@@ -92,7 +94,9 @@ export function Layout({ tab, onNavigate, children, title }: Props) {
         key={tab.id}
         className="tab-content mx-auto flex w-full max-w-md flex-1 flex-col gap-5 overflow-x-clip px-5 pt-1 pb-[calc(6.5rem+env(safe-area-inset-bottom))]"
       >
-        <TitleSlot value={slot}>{children}</TitleSlot>
+        <KeepAwakeContext value={awake}>
+          <TitleSlot value={slot}>{children}</TitleSlot>
+        </KeepAwakeContext>
       </main>
 
       <nav
