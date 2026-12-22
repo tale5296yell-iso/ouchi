@@ -433,6 +433,14 @@ describe('ホームで先に見る欄とやることの量', () => {
     expect(screen.getAllByRole('checkbox')).toHaveLength(9)
     await user.click(screen.getByText('折りたたむ'))
     expect(screen.getAllByRole('checkbox')).toHaveLength(6)
+    const requests = vi
+      .mocked(fetch)
+      .mock.calls.filter(([url]) => String(url).startsWith('/api/todos'))
+    expect(requests).toHaveLength(5)
+    for (const [, init] of requests)
+      expect(new Headers(init?.headers).get('X-Todo-Viewer')).toBe(
+        JSON.stringify(['u1', 'm1', 'f1']),
+      )
   })
 })
 
@@ -451,7 +459,10 @@ it('ホーム復帰時に再取得が終わるまでは前の個人用を出さ�
   vi.unstubAllGlobals()
 })
 
-const feedView = (member: string) => ({ ...homeMe, member: { ...homeMe.member!, id: member } })
+function feedView(member: string) {
+  if (!homeMe.member) throw new Error('所属のある利用者が必要です')
+  return { ...homeMe, member: { ...homeMe.member, id: member } }
+}
 function View({ id }: { id: string }) {
   const feed = useHomeFeed(feedView(id), () => {})
   return <ScopedToday feed={feed} />
@@ -487,3 +498,24 @@ it('少なめの枠外の依頼も、表示中の本人が変われば前の残�
   resetDisplay()
   vi.unstubAllGlobals()
 })
+
+it.each(['GET', 'POST'])(
+  '別の窓でログインが変わり%sで拒否された場合は古い個人用を破棄する',
+  async (method) => {
+    const user = userEvent.setup()
+    let reads = 0
+    const reject = () => Response.json({ error: { code: 'scope_changed' } }, { status: 403 })
+    serve({
+      'GET /api/todos': () =>
+        ++reads > (method === 'GET' ? 1 : 2)
+          ? reject()
+          : Response.json({ todos: [todo({ title: '個人用の予定', kind: 'personal' })] }),
+      'POST /api/todos/t/complete': reject,
+    })
+    render(<HomeToday />)
+    await user.click(await screen.findByRole('checkbox', { name: /個人用の予定/ }))
+    expect(await screen.findByText(/やることを読み込めません/)).toBeVisible()
+    expect(screen.queryByText(/個人用の予定|あと1件/)).not.toBeInTheDocument()
+    vi.unstubAllGlobals()
+  },
+)

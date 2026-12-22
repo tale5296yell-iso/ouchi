@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Navigate } from '@/app/usePath'
 import { inFamilyOrder } from '@/family/memberOrder'
 
-import { api } from '@/lib/api'
+import { ApiError, api } from '@/lib/api'
 import { DAY, dateInput, hhmm, startOfDay, timeLabel, ymdOf } from '@/schedule/date'
 import { isDetailed, type Member } from '@/schedule/types'
 import { useDisplay } from '@/settings/display'
@@ -96,9 +96,25 @@ type Props = {
   feed: HomeFeed
 }
 export function HomeToday(props: Props) {
-  return <ViewerToday key={props.feed.viewerScope} {...props} />
+  // 別ウィンドウでログインが切り替わった場合も、古い表示・保存中の応答を持ち越さない。
+  const [session, setSession] = useState(0)
+  const reset = () => setSession((n) => n + 1)
+  useEffect(() => {
+    const focus = () => setSession((n) => n + 1)
+    window.addEventListener('focus', focus)
+    return () => window.removeEventListener('focus', focus)
+  }, [])
+  return (
+    <ViewerToday key={JSON.stringify([props.feed.viewerScope, session])} reset={reset} {...props} />
+  )
 }
-function ViewerToday({ onNavigate, onOpenSheet, onSettled, feed }: Props) {
+function ViewerToday({
+  onNavigate,
+  onOpenSheet,
+  onSettled,
+  feed,
+  reset,
+}: Props & { reset: () => void }) {
   const { now, tick, schedule, expanded, setExpanded } = feed
   const { first, size } = useDisplay()
   const today = ymdOf(now)
@@ -162,6 +178,11 @@ function ViewerToday({ onNavigate, onOpenSheet, onSettled, feed }: Props) {
       // 取消前に読み直した一覧では完了行が隠れるので、重なったときだけ取り直す。
       if (!next && todos.status === 'ok' && confirmedAt !== todos.revision) retry()
     } catch (e) {
+      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+        reset()
+        feed.onMismatch()
+        return
+      }
       setTodoError((e as Error).message)
     } finally {
       setPending((p) => ({ ...p, [k]: undefined }))
