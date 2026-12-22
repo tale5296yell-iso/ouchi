@@ -173,7 +173,7 @@ kondate.put('/recipes/:id', validJson(updateRecipeSchema), async (c) => {
     // 両方を同じスキーマで読み、キー順や余分な項目に左右されずに比較する。
     if (JSON.stringify(previous) !== JSON.stringify(baseIngredients)) return conflict()
   } else {
-    // 旧版は11分類を送り返せない。同名なら旧分類・単位・数量の一致を優先し、1行を二重に使わない。
+    // 旧版の編集画面は11分類を送り返せない。同名なら旧分類・単位・数量の一致を優先し、1行を二重に使わない。
     const pending = new Set(input.ingredients)
     for (const matches of [
       (a: Ingredient, b: Ingredient) =>
@@ -187,7 +187,10 @@ kondate.put('/recipes/:id', validJson(updateRecipeSchema), async (c) => {
         if (index < 0) continue
         pending.delete(item)
         const [stored] = previous.splice(index, 1)
-        if (!item.aisle && stored?.aisle) {
+        // 旧チャットでは古い提案・取り消しが11分類を含む場合もある。
+        // 旧版は11分類を指定できないため、食い違いは家族の変更として扱う。
+        if (item.aisle && stored?.aisle && item.aisle !== stored.aisle) return conflict()
+        if (stored?.aisle) {
           item.aisle = stored.aisle
           item.section = stored.section
         }
