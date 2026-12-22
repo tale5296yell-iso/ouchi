@@ -278,36 +278,39 @@ describe('ホームの「今日」', () => {
     expect(box).not.toBeChecked()
   })
 
-  it('完了を取り消す途中で再取得が重なっても未完了の行を復元する', async () => {
-    const user = userEvent.setup()
-    const item = todo({ title: '連絡帳', dueAt: S + 3600 })
-    let done = false
-    const read = () =>
-      Response.json({ todos: [{ ...item, done: done ? { by: 'm1', at: now } : null }] })
-    serve({
-      'GET /api/todos': read,
-      'POST /api/todos/t/complete': () => {
-        done = true
-        return Response.json({ ok: true })
-      },
-      'POST /api/todos/t/undo': () => {
-        done = false
-        return Response.json({ ok: true })
-      },
-    })
-    render(<HomeToday />)
-    const box = await screen.findByRole('checkbox', { name: /連絡帳/ })
-    await user.click(box)
-    const finish = holdRead()
-    await user.click(box)
-    expect(box).not.toBeChecked()
-    await act(async () => {
-      window.dispatchEvent(new Event('online'))
-    })
-    await act(async () => finish(read()))
-    expect(await screen.findByRole('checkbox', { name: /連絡帳/ })).not.toBeChecked()
-    expect(screen.getByText('あと1件')).toBeInTheDocument()
-  })
+  it.each(['online', 'focus'])(
+    '完了を取り消す途中で%sの再取得が重なっても未完了の行を復元する',
+    async (event) => {
+      const user = userEvent.setup()
+      const item = todo({ title: '連絡帳', dueAt: S + 3600 })
+      let done = false
+      const read = () =>
+        Response.json({ todos: [{ ...item, done: done ? { by: 'm1', at: now } : null }] })
+      serve({
+        'GET /api/todos': read,
+        'POST /api/todos/t/complete': () => {
+          done = true
+          return Response.json({ ok: true })
+        },
+        'POST /api/todos/t/undo': () => {
+          done = false
+          return Response.json({ ok: true })
+        },
+      })
+      render(<HomeToday />)
+      const box = await screen.findByRole('checkbox', { name: /連絡帳/ })
+      await user.click(box)
+      const finish = holdRead()
+      await user.click(box)
+      expect(box).not.toBeChecked()
+      await act(async () => {
+        window.dispatchEvent(new Event(event))
+      })
+      await act(async () => finish(read()))
+      expect(await screen.findByRole('checkbox', { name: /連絡帳/ })).not.toBeChecked()
+      expect(screen.getByText('あと1件')).toBeInTheDocument()
+    },
+  )
 
   it('日付をまたいで回が変わっていたら、前の回を完了にせず読み直す', async () => {
     const user = userEvent.setup()

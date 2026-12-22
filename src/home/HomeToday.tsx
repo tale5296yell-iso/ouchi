@@ -66,7 +66,11 @@ function useLoad<T>(path: string, reload: number, viewer?: string): Load<T> {
       setS({ status: 'loading' })
     }
     document.addEventListener('visibilitychange', clear)
-    return () => document.removeEventListener('visibilitychange', clear)
+    window.addEventListener('focus', clear)
+    return () => {
+      document.removeEventListener('visibilitychange', clear)
+      window.removeEventListener('focus', clear)
+    }
   }, [path, reload, viewer])
   return s
 }
@@ -99,11 +103,6 @@ export function HomeToday(props: Props) {
   // 別ウィンドウでログインが切り替わった場合も、古い表示・保存中の応答を持ち越さない。
   const [session, setSession] = useState(0)
   const reset = () => setSession((n) => n + 1)
-  useEffect(() => {
-    const focus = () => setSession((n) => n + 1)
-    window.addEventListener('focus', focus)
-    return () => window.removeEventListener('focus', focus)
-  }, [])
   return (
     <ViewerToday key={JSON.stringify([props.feed.viewerScope, session])} reset={reset} {...props} />
   )
@@ -120,6 +119,12 @@ function ViewerToday({
   const today = ymdOf(now)
   const from = startOfDay(today)
   const [reload, setReload] = useState(0)
+  // 同じ本人なら、操作中の応答を捨てず再読込と照合する。
+  useEffect(() => {
+    const focus = () => setReload((n) => n + 1)
+    window.addEventListener('focus', focus)
+    return () => window.removeEventListener('focus', focus)
+  }, [])
   const retry = () => setReload((n) => n + 1)
   // 画面に戻ったとき・通信が戻ったとき・日付が変わったとき・3分ごとに取り直す（U2-0）
   const events = schedule.events.filter((e) => e.startAt < from + DAY && e.endAt > from)
