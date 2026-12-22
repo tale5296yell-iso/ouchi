@@ -213,12 +213,7 @@ async function write(
  * 変更を品目ごとに当てて書く（端末の送信待ちと、サーバーの日用品の操作の両方が使う）。
  * ほかの書き込みと競合した品目だけ、読み直して当て直す。触った品目の今の行を返す
  */
-export async function syncOps(
-  db: D1Database,
-  familyId: string,
-  sorted: ShoppingOp[],
-  modern = true,
-) {
+export async function syncOps(db: D1Database, familyId: string, sorted: ShoppingOp[]) {
   const ids = [...new Set(sorted.map((o) => o.itemId))]
   let pending = ids
   for (let attempt = 0; attempt < MAX_RETRY && pending.length > 0; attempt++) {
@@ -227,19 +222,17 @@ export async function syncOps(
     const changed = new Map<string, SyncedShoppingItem>()
     for (const op of sorted.filter((o) => pending.includes(o.itemId))) {
       const prev = changed.get(op.itemId) ?? current.get(op.itemId) ?? null
-      // 旧端末が数量などと一緒に同じ売り場を送り返しても、本人が選んだ細かい分類を保つ。
-      const keep =
-        !modern &&
-        prev &&
-        op.kind === 'update' &&
-        Object.hasOwn(legacy, prev.section) &&
-        op.payload.section === legacy[prev.section as AisleId]
-      const next = applyShoppingOp(
-        prev,
-        keep ? { ...op, payload: { ...op.payload, section: prev.section } } : op,
-        now,
-      )
+      const next = applyShoppingOp(prev, op, now)
       if (next && next !== prev) {
+        // 旧版での数量変更や削除の取り消しは、アプリ更新後に届くこともある。
+        // 旧版に渡した粗い分類がそのまま戻ってきたら、元の売り場を残す。
+        if (
+          prev &&
+          Object.hasOwn(legacy, prev.section) &&
+          next.section === legacy[prev.section as AisleId]
+        ) {
+          next.section = prev.section
+        }
         // 在庫は従来の分類のみを扱う。新しい買い物の値を受け取っても在庫一覧から消さない。
         if (next.list === 'home' && Object.hasOwn(legacy, next.section)) {
           next.section = legacy[next.section as AisleId]
@@ -280,7 +273,7 @@ shopping.post(
         },
       }))
     const modern = c.req.query('aisles') === '11'
-    const after = await syncOps(db, me.familyId, sorted, modern)
+    const after = await syncOps(db, me.familyId, sorted)
     // 自動で足した日用品の行のチェックを、在庫に反映する・取り消す（5-2）
     const touched = await reconcilePurchases(db, me.familyId, [...after.keys()])
     // 個数を減らした日用品は、残り少なければ買い物リストへ（5-1）
