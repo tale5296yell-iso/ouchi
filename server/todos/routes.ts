@@ -26,8 +26,16 @@ import {
 export const todos = new Hono<AppEnv>()
 todos.use('*', requireUser, requireMember)
 todos.use('*', async (c, next) => {
-  await next()
   c.header('Cache-Control', 'no-store')
+  const viewer = c.req.header('X-Todo-Viewer')
+  const { memberId, familyId } = c.get('me')
+  if (viewer !== undefined && viewer !== JSON.stringify([c.get('user').id, memberId, familyId])) {
+    return c.json(
+      { error: { code: 'scope_changed', message: 'ログイン状態を確認してください。' } },
+      403,
+    )
+  }
+  await next()
 })
 
 type C = Context<AppEnv>

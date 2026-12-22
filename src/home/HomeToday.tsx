@@ -45,27 +45,29 @@ type Load<T> =
   | { status: 'error' }
   | { status: 'ok'; value: T; revision: number }
 
-function useLoad<T>(path: string, reload: number): Load<T> {
+function useLoad<T>(path: string, reload: number, viewer?: string): Load<T> {
   const [s, setS] = useState<Load<T>>({ status: 'loading' })
   const generation = useRef(0)
-  const shown = useRef<string | null>(null)
   useEffect(() => {
     const mine = ++generation.current
-    // 同じ道筋の取り直し（3分ごと・画面に戻ったとき）は、読めている中身を出したまま裏で取り直す。
-    // 道筋が変わったとき（日付が変わった）は読み込み中にする
-    if (shown.current !== path) setS({ status: 'loading' })
-    api<T>(path)
+    api<T>(path, { headers: viewer ? { 'X-Todo-Viewer': viewer } : undefined })
       .then((v) => {
         if (mine !== generation.current) return
-        shown.current = path
         setS({ status: 'ok', value: v, revision: reload })
       })
       .catch(() => {
         if (mine !== generation.current) return
-        shown.current = null
         setS({ status: 'error' })
       })
-  }, [path, reload])
+    if (!viewer) return
+    // 別タブでログインを切り替えた場合、再照合中の古い個人用Todoは見せない。
+    const clear = () => {
+      generation.current++
+      setS({ status: 'loading' })
+    }
+    document.addEventListener('visibilitychange', clear)
+    return () => document.removeEventListener('visibilitychange', clear)
+  }, [path, reload, viewer])
   return s
 }
 
@@ -87,17 +89,16 @@ function Failed({ what, onRetry }: { what: string; onRetry: () => void }) {
   )
 }
 
-export function HomeToday({
-  onNavigate,
-  onOpenSheet,
-  onSettled,
-  feed,
-}: {
+type Props = {
   onNavigate?: Navigate
   onOpenSheet?: (t: SheetTarget) => void
   onSettled?: () => void
   feed: HomeFeed
-}) {
+}
+export function HomeToday(props: Props) {
+  return <ViewerToday key={props.feed.viewerScope} {...props} />
+}
+function ViewerToday({ onNavigate, onOpenSheet, onSettled, feed }: Props) {
   const { now, tick, schedule, expanded, setExpanded } = feed
   const { first, size } = useDisplay()
   const today = ymdOf(now)
@@ -111,7 +112,7 @@ export function HomeToday({
   useEffect(() => {
     lastRequest.current = revision
   }, [revision])
-  const todos = useLoad<{ todos: Todo[] }>('/todos', revision)
+  const todos = useLoad<{ todos: Todo[] }>('/todos', revision, feed.viewerScope)
   const family = useLoad<{ members: Member[] }>('/family', reload)
   const members = family.status === 'ok' ? family.value.members : []
   const byId = (id: string | null) => members.find((m) => m.id === id)
@@ -143,7 +144,8 @@ export function HomeToday({
     setTodoError(null)
     try {
       // 保存の前に最新の回を確かめる（日付をまたいで、前日の回のキーで書き換えないため）
-      const latest = await api<{ todos: Todo[] }>('/todos')
+      const headers = { 'X-Todo-Viewer': feed.viewerScope }
+      const latest = await api<{ todos: Todo[] }>('/todos', { headers })
       const cur = latest.todos.find((x) => x.id === t.id)
       if (!cur || cur.occurrenceKey !== t.occurrenceKey || Boolean(cur.done) !== wasDone) {
         setReload((n) => n + 1)
@@ -152,6 +154,7 @@ export function HomeToday({
       }
       await api(`/todos/${t.id}/${next ? 'complete' : 'undo'}`, {
         method: 'POST',
+        headers,
         body: { key: t.occurrenceKey },
       })
       const confirmedAt = lastRequest.current

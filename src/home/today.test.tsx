@@ -6,7 +6,9 @@ import { dateInput, startOfDay, ymdOf } from '@/schedule/date'
 import { resetDisplay, setDisplay } from '@/settings/display'
 import { route } from '@/test/route'
 import { dueLabel } from '@/todo/group'
-import { HomeToday, homeResponse, KONDATE_URL } from './homeFixture'
+import { HomeToday as ScopedToday } from './HomeToday'
+import { HomeToday, homeMe, homeResponse, KONDATE_URL } from './homeFixture'
+import { useHomeFeed } from './useHomeFeed'
 
 /* ホームの「今日」（PR 3-4） */
 
@@ -432,4 +434,55 @@ describe('ホームで先に見る欄とやることの量', () => {
     await user.click(screen.getByText('折りたたむ'))
     expect(screen.getAllByRole('checkbox')).toHaveLength(6)
   })
+})
+
+it('ホーム復帰時に再取得が終わるまでは前の個人用を出さない', async () => {
+  serve({
+    'GET /api/todos': () =>
+      Response.json({ todos: [todo({ title: '個人用の準備', kind: 'personal' })] }),
+  })
+  render(<HomeToday />)
+  expect(await screen.findByText('個人用の準備')).toBeVisible()
+  vi.mocked(fetch).mockImplementation(() => new Promise<Response>(() => {}))
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  expect(screen.queryByText('個人用の準備')).not.toBeInTheDocument()
+  vi.unstubAllGlobals()
+})
+
+it('少なめの枠外の依頼も、表示中の本人が変われば前の残数や個人用と一緒に失効する', async () => {
+  setDisplay('size', 'small')
+  const feedView = (member: string) => ({ ...homeMe, member: { ...homeMe.member!, id: member } })
+  function View({ id }: { id: string }) {
+    const feed = useHomeFeed(feedView(id), () => {})
+    return <ScopedToday feed={feed} />
+  }
+  serve({
+    'GET /api/todos': () =>
+      Response.json({
+        todos: [
+          todo({ id: 'private', title: '秘密の用事', kind: 'personal' }),
+          todo({ id: 't2' }),
+          todo({ id: 't3' }),
+          todo({
+            id: 'request',
+            kind: 'assigned',
+            mine: false,
+            ownerMemberId: 'm3',
+            assigneeMemberId: 'm1',
+            title: '荷物の受取',
+          }),
+        ],
+      }),
+  })
+  const { rerender } = render(<View id="m1" />)
+  expect(await screen.findByText('こたろうからのお願い')).toBeVisible()
+  expect(screen.getByText('秘密の用事')).toBeVisible()
+  expect(screen.getByText('あと4件')).toBeVisible()
+  vi.mocked(fetch).mockImplementation(() => new Promise<Response>(() => {}))
+  rerender(<View id="m2" />)
+  expect(screen.queryByText(/お願い|秘密の用事|あと4件/)).not.toBeInTheDocument()
+  resetDisplay()
+  vi.unstubAllGlobals()
 })

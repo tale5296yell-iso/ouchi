@@ -40,6 +40,7 @@ export function useHomeFeed(me: Me, onMismatch: () => void, initiallyExpanded = 
   const prep = useTonight(tomorrow, tick, me.member?.id, !!tonightDate)
   return {
     viewerId: me.member?.id,
+    viewerScope: JSON.stringify([me.user.id, me.member?.id, me.member?.family.id]),
     now,
     tick,
     schedule,
