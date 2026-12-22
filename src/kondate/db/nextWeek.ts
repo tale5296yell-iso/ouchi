@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import type { SectionId } from '@/kondate/api/schema'
+import type { ShoppingSectionId } from '@/kondate/api/schema'
 import { addDays, fromLocalDate, startOfWeek, today } from '@/kondate/lib/date'
 import { normalizeFoodName } from '@/kondate/lib/foodCatalog'
 import { newId } from '@/kondate/lib/id'
@@ -143,13 +143,13 @@ export type NewNextItem = {
   name: string
   quantity: number | null
   unit: string
-  section: SectionId
+  section: ShoppingSectionId
 }
 
 const unchecked = { checked: false, checkedBy: null, checkedAt: null }
 
 /** 消す id と置く品目をまとめて書き、outbox に積む */
-async function replaceMarks(removeIds: string[], puts: NextMark[]) {
+async function replaceMarks(removeIds: string[], puts: NextMark[], inheritSection = false) {
   if (removeIds.length === 0 && puts.length === 0) return
   await db.transaction('rw', db.nextMarks, db.outbox, async () => {
     const now = Date.now()
@@ -169,7 +169,8 @@ async function replaceMarks(removeIds: string[], puts: NextMark[]) {
         scope: opScope(),
         itemId: m.id,
         kind: 'add' as const,
-        payload: payloadOf(m),
+        // 毎週の切り替えで売り場を操作していなければ、同期先で移行元を引き継ぐ。
+        payload: inheritSection ? { ...payloadOf(m), inheritSection: true } : payloadOf(m),
         createdAt: now,
       })),
     ])
@@ -235,13 +236,13 @@ export async function addNextItem(
 export async function updateNextItem(
   id: string,
   week: string,
-  input: NewNextItem,
+  input: Omit<NewNextItem, 'section'> & { section?: ShoppingSectionId },
   weekly: boolean,
 ): Promise<void> {
   const weeklyId = weeklyIdOf(id)
   const item = await db.nextMarks.get(weeklyId ?? id)
   if (!item?.manual) return
-  rememberItemName(input.name, input.section)
+  rememberItemName(input.name, input.section ?? item.section)
 
   if (weekly === (weeklyId !== null)) {
     await writeNext(item.id, 'update', async () => {
@@ -254,7 +255,7 @@ export async function updateNextItem(
     const newWeeklyId = toWeeklyId(item.id)
     const next: NextMark = { ...item, ...input, id: newWeeklyId, week: WEEKLY, ...unchecked }
     const bought: NextMark = { ...item, ...input, id: weeklyMarkId(newWeeklyId, week), week }
-    await replaceMarks([item.id], item.checked ? [next, bought] : [next])
+    await replaceMarks([item.id], item.checked ? [next, bought] : [next], !input.section)
     return
   }
   const marks = await weekMarksOf(item.id)
@@ -272,6 +273,7 @@ export async function updateNextItem(
         checkedAt: bought?.checkedAt ?? null,
       },
     ],
+    !input.section,
   )
 }
 

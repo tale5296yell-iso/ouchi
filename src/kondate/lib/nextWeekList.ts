@@ -1,4 +1,4 @@
-import type { SectionId } from '@/kondate/api/schema'
+import type { ShoppingSectionId } from '@/kondate/api/schema'
 import { addDays, startOfWeek } from '@/kondate/lib/date'
 import { normalizeFoodName } from '@/kondate/lib/foodCatalog'
 import { type PlannedEntry, planShoppingItems } from '@/kondate/lib/planIngredients'
@@ -26,7 +26,7 @@ export type NextMarkLike = {
   name: string
   quantity: number | null
   unit: string
-  section: SectionId
+  section: ShoppingSectionId
   forRecipes: string[]
   checked: boolean
   checkedBy: string | null
@@ -42,7 +42,7 @@ export type NextListItem = {
   name: string
   quantity: number | null
   unit: string
-  section: SectionId
+  section: ShoppingSectionId
   forRecipes: string[]
   /** 手で足した品目（毎週のものも含む）。編集・削除でき、「手動追加」か「毎週」と出す */
   manual: boolean
@@ -61,7 +61,7 @@ export type NextIngredient = {
   name: string
   quantity: number | null
   unit: string
-  section: SectionId
+  section: ShoppingSectionId
   forRecipes: string[]
 }
 
@@ -130,7 +130,7 @@ export function nextIngredients(entries: PlannedEntry[], week: string): NextIngr
       name: i.name,
       quantity: i.quantity,
       unit: i.unit,
-      section: i.section,
+      section: i.aisle ?? i.section,
       forRecipes: i.forRecipes ?? [],
     }),
   )

@@ -42,6 +42,26 @@ const mark = (week: string, name: string, checked: boolean): NextMarkLike => ({
 })
 
 describe('来週用の買い物リスト', () => {
+  it('旧材料と同じ名前でもレシピで指定した売り場を優先し、分量・登録元・購入状態を保つ', () => {
+    const week = '2026-11-30'
+    const old: Ingredient = { ...ing('うどん', 1, '玉'), section: 'bread' }
+    const entries = [
+      entry(week, '旧レシピ', [old]),
+      entry('2026-12-01', '新レシピ', [{ ...old, aisle: 'chilled' }]),
+      entry('2026-12-02', '別の料理', [{ ...old, aisle: 'staples' }]),
+    ]
+    const items = nextIngredients(entries, week)
+    const rows = buildNextList(week, items, [mark(week, 'うどん', true)])
+    expect(rows).toMatchObject([
+      {
+        section: 'chilled',
+        checked: true,
+        quantity: 3,
+        forRecipes: ['旧レシピ', '新レシピ', '別の料理'],
+      },
+    ])
+  })
+
   it('「来週」は今日から見た次の月曜から。日曜までは同じ来週で、月曜に切り替わる', () => {
     expect(nextWeekStart('2026-11-28')).toBe('2026-11-30') // 土
     expect(nextWeekStart('2026-11-29')).toBe('2026-11-30') // 日

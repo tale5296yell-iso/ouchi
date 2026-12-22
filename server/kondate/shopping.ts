@@ -2,7 +2,8 @@ import { zValidator } from '@hono/zod-validator'
 import { type Context, Hono } from 'hono'
 import { z } from 'zod'
 
-import { SectionIdSchema, type ShoppingOp } from '@/kondate/api/schema'
+import { type AisleId, type ShoppingOp, ShoppingSectionIdSchema } from '@/kondate/api/schema'
+import { legacySections as legacy } from '@/kondate/lib/aisles'
 import { applyShoppingOp, type SyncedShoppingItem } from '@/kondate/lib/shoppingMerge'
 import type { AppEnv } from '../env'
 import { autoAddLow } from './items'
@@ -38,7 +39,8 @@ const OpSchema = z.object({
       name: z.string().max(60).optional(),
       quantity: z.number().finite().nullable().optional(),
       unit: z.string().max(20).optional(),
-      section: SectionIdSchema.optional(),
+      section: ShoppingSectionIdSchema.optional(),
+      inheritSection: z.boolean().optional(),
       forRecipes: z.array(z.string().max(100)).max(20).optional(),
       manual: z.boolean().optional(),
       checked: z.boolean().optional(),
@@ -71,6 +73,12 @@ type Row = {
 }
 
 export type ShoppingRow = SyncedShoppingItem & { seq: number }
+
+// 更新前の端末では未知の売り場の品が消えるため、旧版に返すときだけ従来の値に寄せる。
+function compatible(row: ShoppingRow, modern: boolean) {
+  if (modern || !Object.hasOwn(legacy, row.section)) return row
+  return { ...row, section: legacy[row.section as AisleId] }
+}
 
 const COLUMNS = `id, list, name, quantity, unit, section, for_recipes AS forRecipes, manual, checked,
   checked_by_member_id AS checkedBy, checked_at_ms AS checkedAt, created_at_ms AS createdAt,
@@ -134,6 +142,7 @@ async function write(
   familyId: string,
   changed: Map<string, SyncedShoppingItem>,
   before: Map<string, ShoppingRow>,
+  sources: Map<string, string>,
 ): Promise<string[]> {
   const items = [...changed.values()]
   if (items.length === 0) return []
@@ -144,6 +153,13 @@ async function write(
       .bind(familyId),
     ...items.flatMap((item) => {
       const old = before.get(item.id)
+      // 毎週登録への切替中に家族が売り場を変えたら、移行先も競合として再計算する。
+      // 元の削除と移行先の追加の順序は不定なので、削除時刻ではなく売り場を照合する。
+      const source = sources.get(item.id)
+      const guard = source
+        ? '(SELECT section FROM kondate_shopping_items WHERE family_id = ? AND id = ?) IS ?'
+        : '1'
+      const guardArgs = source ? [familyId, source, before.get(source)?.section ?? null] : []
       const bump = db
         .prepare("UPDATE kondate_counters SET v = v + 1 WHERE family_id = ? AND k = 'shop'")
         .bind(familyId)
@@ -156,7 +172,7 @@ async function write(
                       created_at_ms = ?, check_clock_ms = ?, fields_clock_ms = ?, deleted_at_ms = ?,
                       seq = ${seq}
                 WHERE family_id = ? AND id = ? AND check_clock_ms = ? AND fields_clock_ms = ?
-                  AND deleted_at_ms IS ?`,
+                  AND deleted_at_ms IS ? AND ${guard}`,
             )
             .bind(
               ...values(item),
@@ -166,6 +182,7 @@ async function write(
               old.checkClock,
               old.fieldsClock,
               old.deletedAt,
+              ...guardArgs,
             )
         : db
             .prepare(
@@ -173,10 +190,10 @@ async function write(
                  (list, name, quantity, unit, section, for_recipes, manual, checked,
                   checked_by_member_id, checked_at_ms, created_at_ms, check_clock_ms, fields_clock_ms,
                   deleted_at_ms, seq, family_id, id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${seq}, ?, ?)
+               SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${seq}, ?, ? WHERE ${guard}
                ON CONFLICT (family_id, id) DO NOTHING`,
             )
-            .bind(...values(item), familyId, familyId, item.id)
+            .bind(...values(item), familyId, familyId, item.id, ...guardArgs)
       return [bump, upsert]
     }),
   ]
@@ -191,17 +208,55 @@ async function write(
  */
 export async function syncOps(db: D1Database, familyId: string, sorted: ShoppingOp[]) {
   const ids = [...new Set(sorted.map((o) => o.itemId))]
+  // 「毎週入れる」の切り替えは同時刻・同じ末尾の登録の削除と追加が対になる。
+  // 操作の並びや競合で再試行する行にかかわらず、切り替え元の売り場を使う。
+  const movedFrom = new Map<string, string>()
+  for (const op of sorted) {
+    if (op.kind !== 'delete') continue
+    const match = /^next\|([mw])\|([^|]+)$/.exec(op.itemId)
+    if (match) {
+      const target = `next|${match[1] === 'm' ? 'w' : 'm'}|${match[2]}`
+      movedFrom.set(`${op.createdAt}:${target}`, op.itemId)
+    }
+  }
   let pending = ids
   for (let attempt = 0; attempt < MAX_RETRY && pending.length > 0; attempt++) {
-    const current = await loadRows(db, familyId, pending)
+    const current = await loadRows(db, familyId, movedFrom.size ? ids : pending)
     const now = Date.now()
     const changed = new Map<string, SyncedShoppingItem>()
+    const sources = new Map<string, string>()
     for (const op of sorted.filter((o) => pending.includes(o.itemId))) {
       const prev = changed.get(op.itemId) ?? current.get(op.itemId) ?? null
       const next = applyShoppingOp(prev, op, now)
-      if (next && next !== prev) changed.set(op.itemId, next)
+      if (next && next !== prev) {
+        // 旧版は未操作でも古い売り場を送り返す。11分類での手選択を優先する。
+        // 新版同士で毎週の登録を切り替えるときも、未操作なら同期済みの値を使う。
+        const sourceId =
+          op.kind === 'add' && next.list === 'next' && (!prev || prev.deletedAt !== null)
+            ? movedFrom.get(`${op.createdAt}:${op.itemId}`)
+            : undefined
+        if (
+          sourceId &&
+          (op.payload.inheritSection === true || !Object.hasOwn(legacy, next.section))
+        ) {
+          sources.set(op.itemId, sourceId)
+        }
+        const original = sourceId ? (changed.get(sourceId) ?? current.get(sourceId)) : prev
+        if (
+          original &&
+          ((sourceId && op.payload.inheritSection === true) ||
+            (Object.hasOwn(legacy, original.section) && !Object.hasOwn(legacy, next.section)))
+        ) {
+          next.section = original.section
+        }
+        // 在庫は従来の分類のみを扱う。新しい買い物の値を受け取っても在庫一覧から消さない。
+        if (next.list === 'home' && Object.hasOwn(legacy, next.section)) {
+          next.section = legacy[next.section as AisleId]
+        }
+        changed.set(op.itemId, next)
+      }
     }
-    pending = await write(db, familyId, changed, current)
+    pending = await write(db, familyId, changed, current, sources)
   }
   return loadRows(db, familyId, ids)
 }
@@ -233,6 +288,7 @@ shopping.post(
             o.kind === 'check' || (o.kind === 'add' && o.payload.checked) ? me.memberId : null,
         },
       }))
+    const modern = c.req.query('aisles') === '11'
     const after = await syncOps(db, me.familyId, sorted)
     // 自動で足した日用品の行のチェックを、在庫に反映する・取り消す（5-2）
     const touched = await reconcilePurchases(db, me.familyId, [...after.keys()])
@@ -246,7 +302,7 @@ shopping.post(
     return c.json({
       acceptedOpIds: own.map((o) => o.opId),
       rejectedOpIds,
-      items: [...after.values()],
+      items: [...after.values()].map((row) => compatible(row, modern)),
     })
   },
 )
@@ -264,7 +320,8 @@ shopping.get(
     )
       .bind(c.get('me').familyId, since, PAGE)
       .all<Row>()
-    const items = results.map(toItem)
+    const modern = c.req.query('aisles') === '11'
+    const items = results.map((r) => compatible(toItem(r), modern))
     const cursor = items.length > 0 ? (items[items.length - 1]?.seq ?? since) : since
     return c.json({ items, cursor, more: items.length === PAGE })
   },

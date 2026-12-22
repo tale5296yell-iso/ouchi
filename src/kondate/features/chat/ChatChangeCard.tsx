@@ -12,6 +12,7 @@ import { type ReactNode, useState } from 'react'
 import { Link } from 'react-router'
 
 import {
+  ApiError,
   type ChatAction,
   type ChatItemChange,
   type Recipe,
@@ -165,8 +166,18 @@ export function ChatChangeCard({ action, onChange }: Props) {
             await deleteRecipe.mutateAsync(c.id)
           } else {
             const { before, after } = c
-            await updateRecipe.mutateAsync({ id: c.id, recipe: toNewRecipe(after) })
-            undos.push(() => updateRecipe.mutateAsync({ id: c.id, recipe: toNewRecipe(before) }))
+            const saved = await updateRecipe.mutateAsync({
+              id: c.id,
+              recipe: toNewRecipe(after),
+              baseIngredients: before.ingredients,
+            })
+            undos.push(() =>
+              updateRecipe.mutateAsync({
+                id: c.id,
+                recipe: toNewRecipe(before),
+                baseIngredients: saved.ingredients,
+              }),
+            )
           }
           done++
         }
@@ -178,13 +189,17 @@ export function ChatChangeCard({ action, onChange }: Props) {
           void (async () => {
             for (const undo of undos.reverse()) await undo()
             toast('元に戻しました')
-          })()
+          })().catch((error) =>
+            toast(error instanceof ApiError ? error.message : '元に戻せませんでした'),
+          )
         })
       } else {
         toast(result)
       }
-    } catch {
-      toast('反映できませんでした。もう一度お試しください')
+    } catch (error) {
+      toast(
+        error instanceof ApiError ? error.message : '反映できませんでした。もう一度お試しください',
+      )
     } finally {
       setBusy(false)
     }

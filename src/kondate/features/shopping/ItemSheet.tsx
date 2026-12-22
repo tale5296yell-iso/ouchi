@@ -1,7 +1,7 @@
-import { Trash2 } from 'lucide-react'
+import { ChevronDown, Trash2 } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
 
-import type { SectionId } from '@/kondate/api'
+import type { SectionId, ShoppingSectionId } from '@/kondate/api/schema'
 import { OnOffSwitch } from '@/kondate/components/OnOffSwitch'
 import { Button } from '@/kondate/components/ui/button'
 import { Input } from '@/kondate/components/ui/input'
@@ -13,6 +13,7 @@ import {
   SheetTitle,
 } from '@/kondate/components/ui/sheet'
 import { useUsedItemNames } from '@/kondate/db/shopping'
+import { aisleFor, aisles, shoppingAisles } from '@/kondate/lib/aisles'
 import { catalogSection, suggestGroceries } from '@/kondate/lib/groceryCatalog'
 import { guessSection, sectionById, sections } from '@/kondate/lib/sections'
 
@@ -27,11 +28,17 @@ export type ItemInput = {
   name: string
   quantity: number | null
   unit: string
-  section: SectionId
+  section: ShoppingSectionId
 }
 
 /** 編集する品目。weekly は「毎週入れる」のいまの値（来週用だけ） */
 export type SheetItem = ItemInput & { weekly?: boolean }
+
+// 数量だけ直すときは、別の端末で選んだ売り場を古い控えで上書きしない。
+export function editFields(item: SheetItem, input: ItemInput) {
+  const { section, ...rest } = input
+  return section === item.section ? rest : input
+}
 
 type Props = {
   open: boolean
@@ -86,7 +93,9 @@ export function ItemSheet({
   const [name, setName] = useState('')
   const [quantity, setQuantity] = useState('')
   const [unit, setUnit] = useState('')
-  const [section, setSection] = useState<SectionId>('produce')
+  const options = kind === 'shopping' ? shoppingAisles : sections
+  const [section, setSection] = useState<ShoppingSectionId>(options[0].id)
+  const selected = options.find((s) => s.id === section)
   const [sectionTouched, setSectionTouched] = useState(false)
   const [weekly, setWeekly] = useState(false)
   const ids = {
@@ -102,9 +111,17 @@ export function ItemSheet({
   const suggestions =
     item && name === item.name ? [] : suggestGroceries(name, used, name.trim() ? 8 : 6)
 
-  function changeName(value: string, sectionHint?: SectionId) {
+  // 在庫は日用品との連動に従来の分類を使う。買い物で選んだ売り場をそのまま在庫には渡さない。
+  function sectionFor(name: string, hint?: ShoppingSectionId): ShoppingSectionId {
+    if (kind === 'shopping') return aisleFor(name, hint)
+    return hint && Object.hasOwn(sectionById, hint)
+      ? hint
+      : (catalogSection(name) ?? guessSection(name))
+  }
+
+  function changeName(value: string, sectionHint?: ShoppingSectionId) {
     setName(value)
-    if (!sectionTouched) setSection(sectionHint ?? catalogSection(value) ?? guessSection(value))
+    if (!item && !sectionTouched) setSection(sectionFor(value, sectionHint))
   }
 
   useEffect(() => {
@@ -112,8 +129,12 @@ export function ItemSheet({
     setName(item?.name ?? '')
     setQuantity(item?.quantity != null ? String(item.quantity) : kind === 'pantry' ? '1' : '')
     setUnit(item?.unit ?? '')
-    setSection(item?.section ?? 'produce')
-    setSectionTouched(Boolean(item))
+    setSection(
+      kind === 'shopping'
+        ? aisleFor(item?.name ?? '', item?.section)
+        : (item?.section ?? 'produce'),
+    )
+    setSectionTouched(false)
     setWeekly(item?.weekly ?? false)
   }, [open, item, kind])
 
@@ -136,7 +157,12 @@ export function ItemSheet({
           onSubmit={(e) => {
             e.preventDefault()
             if (!canSave) return
-            onSave({ name: name.trim(), quantity: parsedQty, unit: unit.trim(), section }, weekly)
+            // 旧端末の控えを編集中は、推測した表示だけで家族が選んだ売り場を上書きしない。
+            const savedSection = item && !sectionTouched ? item.section : section
+            onSave(
+              { name: name.trim(), quantity: parsedQty, unit: unit.trim(), section: savedSection },
+              weekly,
+            )
             onOpenChange(false)
           }}
         >
@@ -165,7 +191,11 @@ export function ItemSheet({
                         onClick={() => changeName(sg.name, sg.section)}
                         className="flex min-h-12 items-center gap-1 rounded-full border border-input bg-background px-4 outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50"
                       >
-                        <span aria-hidden>{sectionById[sg.section].emoji}</span>
+                        <span aria-hidden>
+                          {kind === 'shopping'
+                            ? aisles[aisleFor(sg.name, sg.section)].emoji
+                            : sectionById[sectionFor(sg.name, sg.section) as SectionId].emoji}
+                        </span>
                         {sg.name}
                       </button>
                     </li>
@@ -211,21 +241,28 @@ export function ItemSheet({
             <label htmlFor={ids.section} className="text-sm font-bold">
               売り場
             </label>
-            <select
-              id={ids.section}
-              value={section}
-              onChange={(e) => {
-                setSection(e.target.value as SectionId)
-                setSectionTouched(true)
-              }}
-              className="h-12 rounded-md border border-input bg-card px-3 text-base outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            >
-              {sections.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.emoji} {s.label}
-                </option>
-              ))}
-            </select>
+            <div className="relative flex min-h-12 items-center gap-2 rounded-md border border-input bg-card px-3 py-2 focus-within:ring-[3px] focus-within:ring-ring/50">
+              <span aria-hidden>{selected?.emoji}</span>
+              <span aria-hidden className="min-w-0 flex-1 text-balance text-base">
+                {selected?.label}
+              </span>
+              <ChevronDown aria-hidden className="size-4 shrink-0" />
+              <select
+                id={ids.section}
+                value={section}
+                onChange={(e) => {
+                  setSection(e.target.value as ShoppingSectionId)
+                  setSectionTouched(true)
+                }}
+                className="absolute inset-0 size-full cursor-pointer text-base opacity-0"
+              >
+                {options.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.emoji} {s.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
           {weeklyOption && (
             <div className="flex flex-col gap-1">

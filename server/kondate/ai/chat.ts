@@ -1,6 +1,8 @@
 import { z } from 'zod'
 
 import {
+  type AisleId,
+  aisleIds,
   type ChatAction,
   type ChatItem,
   type ChatItemChange,
@@ -14,9 +16,8 @@ import {
   type MealSlot,
   type Recipe,
   type RecipeWithNg,
-  type SectionId,
-  sectionIds,
 } from '@/kondate/api/schema'
+import { aisleFor, ingredientAisle, recipeSections } from '@/kondate/lib/aisles'
 import { findNgMatches, hasAllergy } from '@/kondate/lib/allergen'
 import { makeItemChange, recipeChangeSummary, ruleEdits } from '@/kondate/lib/chatEdits'
 import { type RuleReason, ruleReply } from '@/kondate/lib/chatRules'
@@ -31,9 +32,9 @@ import {
   rangeLabel,
 } from '@/kondate/lib/planIngredients'
 import { isFavorite, presetTags, withFavorite } from '@/kondate/lib/recipeTags'
-import { guessSection } from '@/kondate/lib/sections'
 import { clampServings, familyServings, servingsLabel } from '@/kondate/lib/servings'
 import { withNg as withNgFoods } from '../repo'
+import { aislePrompt } from './aisles'
 import { type Budget, costYen, fail, reserve, settle } from './budget'
 import { callClaude, MODEL } from './claude'
 
@@ -65,7 +66,7 @@ const IngredientSchema = z.strictObject({
   /** 0 は「数なし」 */
   quantity: z.number(),
   unit: z.string(),
-  /** 売り場の id（sectionIds）。違うものはサーバーで名前から推し量る */
+  /** 売り場の id（aisleIds）。違うものはサーバーで名前から推し量る */
   section: z.string(),
 })
 
@@ -141,7 +142,7 @@ const INSTRUCTIONS = `あなたは家族の献立・買い物アプリ「こん�
   - check（買った）・uncheck（まだ買っていない）: 買い物リストだけ
 - recipes: レシピ
   - action が add: 新しいレシピを足す（id は空文字。一度に${MAX_RECIPES}件まで）
-  - update・delete: 登録済みのレシピを書き換える・消す（id は登録済みの id）。材料や作り方を書き換えられるのは「詳しいレシピ」にあるものだけ。ingredients と steps は、書き直した全部を渡す
+  - update・delete: 登録済みのレシピを書き換える・消す（id は登録済みの id）。材料や作り方を書き換えられるのは「詳しいレシピ」にあるものだけ。ingredients と steps は、書き直した全部を渡す。同名の材料もまとめず、元の順番と売り場を保つ
 - meals: 献立（1つの枠に料理は${MAX_DISHES}品まで）
   - action が add: その枠に料理を足す（入っている料理はそのまま）。ふつうはこれ
   - remove: その枠から料理を外す（「入っている献立」にある料理だけ）。「ハンバーグをカレーに変えて」は、ハンバーグの remove とカレーの add。「夜をカレーだけにして」は、その夜の料理すべての remove とカレーの add。入れ替え・外すは、はっきり頼まれたときだけ
@@ -155,7 +156,7 @@ fields の書き方:
 
 決まり:
 - 品目の name はスーパーでの一般的な呼び方（例: 玉葱→玉ねぎ、ニンジン→にんじん）。quantity は数（書いていなければ 0）、unit は単位（なければ空文字）
-- section は売り場: produce=青果, meat=肉, fish=魚, dairy=乳製品・卵, bread=パン・穀物, seasoning=調味料, pantry=乾物・缶詰, frozen=冷凍, household=日用品
+- ${aislePrompt}
 - meals の date は、下の「日付の早見表」の YYYY-MM-DD。slot は lunch=昼、dinner=夜。昼か夜か書いていなければ夜
 - meals は、登録済みのレシピから合うものを recipeId で選ぶ。合うものがあれば freeText は空文字。合うものがなければ recipeId を空文字にし、freeText に料理名を短く書く（例: 外食、カレー）
 - 家族のアレルギーの食材を含む料理は、献立にもレシピにも絶対に入れない。苦手な食材はできるだけ避ける
@@ -214,7 +215,9 @@ export function mentionedRecipes(req: ChatRequest, recipes: Recipe[]): Recipe[] 
 }
 
 function detailLine(r: Recipe): string {
-  const ings = r.ingredients.map((i) => `${i.name} ${i.quantity ?? ''}${i.unit}`.trim()).join('、')
+  const ings = r.ingredients
+    .map((i) => `${i.name} ${i.quantity ?? ''}${i.unit} (${ingredientAisle(i)})`)
+    .join('、')
   const steps = (r.steps ?? []).map((st, i) => `${i + 1}. ${st}`).join(' ')
   return `### ${r.id} ${r.name}（${servingsLabel(r.servings)}）\n材料: ${ings}\n作り方: ${steps || '（なし）'}`
 }
@@ -251,12 +254,12 @@ export function buildSystem(req: ChatRequest, ctx: ChatContext): string {
   ].join('\n')
 }
 
-const sectionSet = new Set<string>(sectionIds)
+const sectionSet = new Set<string>(aisleIds)
 const tagSet = new Set(presetTags)
 
 /** 売り場は決まった id だけ。違うものは名前から推し量る */
-function toSection(section: string, name: string): SectionId {
-  return sectionSet.has(section) ? (section as SectionId) : guessSection(name)
+function toSection(section: string, name: string): AisleId {
+  return sectionSet.has(section) ? (section as AisleId) : aisleFor(name)
 }
 
 /** タグは決められた一覧のものだけ（重ねない） */
@@ -264,17 +267,20 @@ function cleanTags(tags: string[]): string[] {
   return [...new Set(tags.filter((t) => tagSet.has(t)))]
 }
 
-function cleanItems(items: Array<z.infer<typeof IngredientSchema>>): ChatItem[] {
+function cleanItems(
+  items: Array<z.infer<typeof IngredientSchema>>,
+  kind: 'list' | 'recipe' = 'list',
+): ChatItem[] {
   const seen = new Set<string>()
   return items
     .map((i) => ({
       name: i.name.trim().slice(0, 40),
       quantity: i.quantity > 0 && i.quantity < 10000 ? i.quantity : null,
       unit: i.unit.trim().slice(0, 10),
-      section: toSection(i.section, i.name),
+      ...recipeSections(i.name, toSection(i.section, i.name)),
     }))
-    .filter((i) => i.name && !seen.has(i.name) && seen.add(i.name))
-    .slice(0, MAX_ITEMS)
+    .filter((i) => i.name && (kind === 'recipe' || (!seen.has(i.name) && seen.add(i.name))))
+    .slice(0, kind === 'recipe' ? 100 : MAX_ITEMS)
 }
 
 /** AI の案を、サーバーの決まりで確かめ直して、画面に出す形にする */
@@ -392,7 +398,7 @@ export function toReply(ai: AiChat, req: ChatRequest, ctx: ChatContext): ChatRep
       servings: clampServings(r.servings) ?? familyServings(ctx.household.members),
       tags: cleanTags(r.tags),
       rating: null,
-      ingredients: cleanItems(r.ingredients),
+      ingredients: cleanItems(r.ingredients, 'recipe'),
       steps: r.steps.map((s) => s.trim()).filter(Boolean),
       kidsNote: r.kidsNote.trim() || null,
       imported: false,
@@ -474,7 +480,24 @@ export function toReply(ai: AiChat, req: ChatRequest, ctx: ChatContext): ChatRep
     }
     // fields に並んだ項目だけを変える
     const has = (f: (typeof recipeFields)[number]) => c.fields.includes(f)
-    const ingredients = has('ingredients') ? cleanItems(c.ingredients) : before.ingredients
+    // 人数や分量を直すだけの依頼で、選んでおいた売り場を変えない。
+    const original = [...before.ingredients]
+    const ingredients = has('ingredients')
+      ? cleanItems(c.ingredients, 'recipe').map((i, _, items) => {
+          // 同名行の数が同じなら元の順番を守る。削除・追加時は売り場も照合する。
+          const sameCount =
+            before.ingredients.filter((b) => b.name === i.name).length ===
+            items.filter((b) => b.name === i.name).length
+          const sameAisle = original.findIndex(
+            (b) => b.name === i.name && ingredientAisle(b) === i.aisle,
+          )
+          const index =
+            sameCount || sameAisle < 0 ? original.findIndex((b) => b.name === i.name) : sameAisle
+          if (index < 0) return i
+          const [saved] = original.splice(index, 1)
+          return { ...i, section: saved.section, aisle: saved.aisle }
+        })
+      : before.ingredients
     const steps = has('steps') ? c.steps.map((st) => st.trim()).filter(Boolean) : []
     const after: Recipe = {
       ...before,

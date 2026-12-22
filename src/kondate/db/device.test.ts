@@ -77,7 +77,7 @@ describe('こんだての端末の控え', () => {
     open(A)
     route({
       'GET /api/me': () => Response.json(meOf(A)),
-      'POST /api/kondate/shopping/ops': () =>
+      'POST /api/kondate/shopping/ops?aisles=11': () =>
         Response.json({ error: { code: 'no_family' } }, { status: 403 }),
     })
     await addItem({ name: '牛乳', quantity: 1, unit: '本', section: 'dairy' })
@@ -90,7 +90,7 @@ describe('こんだての端末の控え', () => {
     open(A)
     const calls = route({
       'GET /api/me': () => Response.json(meOf(A)),
-      'POST /api/kondate/shopping/ops': (init) => {
+      'POST /api/kondate/shopping/ops?aisles=11': (init) => {
         const { ops } = JSON.parse(String(init?.body)) as { ops: { opId: string }[] }
         return Response.json({
           acceptedOpIds: [],
@@ -104,7 +104,8 @@ describe('こんだての端末の控え', () => {
     await addItem({ name: '牛乳', quantity: 1, unit: '本', section: 'dairy' })
     await settle()
     await syncOutbox()
-    expect(calls.map((c) => c.key)).toContain('POST /api/kondate/shopping/ops')
+    expect(calls.map((c) => c.key)).toContain('POST /api/kondate/shopping/ops?aisles=11')
+    expect(calls.map((c) => c.key)).toContain('GET /api/kondate/shopping/changes?since=0&aisles=11')
     expect(await db.outbox.count()).toBe(0)
   })
 

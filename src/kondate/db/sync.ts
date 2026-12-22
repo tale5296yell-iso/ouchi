@@ -23,7 +23,8 @@ export type SyncedRow = SyncedShoppingItem & { seq: number }
  * 受け取った位置。行の種類を増やしたら名前の数字を上げ、最初から1回受け取り直す
  * （古い版のままだった端末が読み飛ばした行を、取りこぼさないため）。2 は「毎週買うもの」（2026-12-13）
  */
-const CURSOR_KEY = 'shopping-cursor'
+// 旧版の端末向けに簡略化された売り場を、更新後の初回だけ正しい値で受け取り直す。
+const CURSOR_KEY = 'shopping-cursor-aisles'
 const TIMEOUT_MS = 10_000
 const POLL_MS = Number(import.meta.env.VITE_SYNC_INTERVAL_MS ?? 30_000)
 
@@ -194,7 +195,7 @@ async function push(gen: number): Promise<void> {
     acceptedOpIds: string[]
     rejectedOpIds?: string[]
     items?: SyncedRow[]
-  }>('POST', '/api/kondate/shopping/ops', { ops: ops satisfies OutboxOp[] })
+  }>('POST', '/api/kondate/shopping/ops?aisles=11', { ops: ops satisfies OutboxOp[] })
   assertCurrent(gen)
   // 所属が違うと断られた送信待ちは、別の所属で送り直さずに捨てる
   await db.outbox.bulkDelete([...acceptedOpIds, ...(rejectedOpIds ?? [])])
@@ -212,7 +213,7 @@ async function pull(gen: number): Promise<void> {
   while (more) {
     const res = await call<{ items: SyncedRow[]; cursor: number; more: boolean }>(
       'GET',
-      `/api/kondate/shopping/changes?since=${cursor ?? 0}`,
+      `/api/kondate/shopping/changes?since=${cursor ?? 0}&aisles=11`,
     )
     assertCurrent(gen)
     collected.push(...res.items)

@@ -3,11 +3,12 @@ import { useId, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
 import {
+  type AisleId,
+  ApiError,
   type Ingredient,
   MAX_SERVINGS,
   type Recipe,
   type RecipeWithNg,
-  type SectionId,
   useHousehold,
   useRecipes,
   useSaveRecipe,
@@ -22,10 +23,11 @@ import { Input } from '@/kondate/components/ui/input'
 import { Skeleton } from '@/kondate/components/ui/skeleton'
 import { toast } from '@/kondate/components/ui/sonner'
 import { Textarea } from '@/kondate/components/ui/textarea'
+import { aisleFor, ingredientAisle, recipeSections } from '@/kondate/lib/aisles'
 import { findNgMatches, hasAllergy } from '@/kondate/lib/allergen'
-import { guessSection, sections } from '@/kondate/lib/sections'
 import { familyServings, parseServingsInput } from '@/kondate/lib/servings'
 import { cn } from '@/kondate/lib/utils'
+import { RecipeAisleSelect } from './RecipeAisleSelect'
 import { ratingLabels } from './RecipeMeta'
 import { ServingsField } from './ServingsField'
 import { recipeEmojis, TagPicker } from './TagPicker'
@@ -93,16 +95,47 @@ export function RecipeEditPage() {
   )
 }
 
-type Row = { key: string; name: string; quantity: string; unit: string; section: SectionId }
+type Row = {
+  key: string
+  name: string
+  quantity: string
+  unit: string
+  original?: Ingredient
+  selected?: AisleId
+}
 
 let rowSeq = 0
-const toRow = (i: Ingredient): Row => ({
+const toRow = (original?: Ingredient): Row => ({
   key: `row-${rowSeq++}`,
-  name: i.name,
-  quantity: i.quantity === null ? '' : String(i.quantity),
-  unit: i.unit,
-  section: i.section,
+  name: original?.name ?? '',
+  quantity: original?.quantity?.toString() ?? '',
+  unit: original?.unit ?? '',
+  original,
 })
+
+// 手で選び直したらその指定を優先。入力中は材料名が変わるたびに推測する。
+function rowAisle({ selected, original, name }: Row): AisleId {
+  if (selected) return selected
+  if (original && original.name.trim() === name.trim()) return ingredientAisle(original)
+  return aisleFor(name.trim())
+}
+
+function toIngredient(row: Row): Ingredient {
+  const { original, quantity, unit } = row
+  const name = row.name.trim()
+  const aisle = rowAisle(row)
+  // 数量だけを直したとき、旧端末で「魚」が「肉」などに変わらないようにする。
+  const sections =
+    original && original.name.trim() === name && ingredientAisle(original) === aisle
+      ? { section: original.section, aisle }
+      : recipeSections(name, aisle)
+  return {
+    name,
+    quantity: quantity.trim() === '' ? null : Number(quantity),
+    unit: unit.trim(),
+    ...sections,
+  }
+}
 
 const ratings: Array<[Recipe['rating'], string]> = [
   ['good', ratingLabels.good],
@@ -126,23 +159,14 @@ function EditForm({ recipe }: { recipe: RecipeWithNg }) {
   const [servings, setServings] = useState(recipe.servings == null ? '' : String(recipe.servings))
   const [rating, setRating] = useState<Recipe['rating']>(recipe.rating)
   const [tags, setTags] = useState<string[]>(recipe.tags)
-  const [rows, setRows] = useState<Row[]>(
-    isNew
-      ? [toRow({ name: '', quantity: null, unit: '', section: 'produce' })]
-      : recipe.ingredients.map(toRow),
-  )
+  // 再取得で props が変わっても、編集中の行と同じ時点の材料を照合する。
+  const [baseIngredients] = useState(recipe.ingredients)
+  const [rows, setRows] = useState<Row[]>(() => (isNew ? [toRow()] : recipe.ingredients.map(toRow)))
   const [steps, setSteps] = useState((recipe.steps ?? []).join('\n'))
   const [kidsNote, setKidsNote] = useState(recipe.kidsNote ?? '')
   const ids = { name: useId(), minutes: useId(), steps: useId(), kids: useId() }
 
-  const ingredients: Ingredient[] = rows
-    .filter((r) => r.name.trim())
-    .map((r) => ({
-      name: r.name.trim(),
-      quantity: r.quantity.trim() === '' ? null : Number(r.quantity),
-      unit: r.unit.trim(),
-      section: r.section,
-    }))
+  const ingredients = rows.filter((r) => r.name.trim()).map(toIngredient)
   const ngMatches = findNgMatches(ingredients, household.data?.ngFoods ?? [])
   const minutesNum = Number(minutes)
   const servingsNum = parseServingsInput(servings)
@@ -181,11 +205,13 @@ function EditForm({ recipe }: { recipe: RecipeWithNg }) {
       }
       const saved = isNew
         ? await create.mutateAsync(input)
-        : await update.mutateAsync({ id: recipe.id, recipe: input })
+        : await update.mutateAsync({ id: recipe.id, recipe: input, baseIngredients })
       navigate(`/recipes/${saved.id}`)
       toast(`「${saved.name}」を保存しました`)
-    } catch {
-      toast('保存できませんでした。もう一度お試しください')
+    } catch (error) {
+      toast(
+        error instanceof ApiError ? error.message : '保存できませんでした。もう一度お試しください',
+      )
     }
   }
 
@@ -320,12 +346,7 @@ function EditForm({ recipe }: { recipe: RecipeWithNg }) {
           <Button
             variant="outline"
             className="self-start"
-            onClick={() =>
-              setRows((list) => [
-                ...list,
-                toRow({ name: '', quantity: null, unit: '', section: 'produce' }),
-              ])
-            }
+            onClick={() => setRows((list) => [...list, toRow()])}
           >
             <Plus aria-hidden />
             材料を追加
@@ -395,7 +416,7 @@ function IngredientRow({
   onChange: (patch: Partial<Row>) => void
   onRemove: () => void
 }) {
-  const ids = { name: useId(), qty: useId(), unit: useId(), section: useId() }
+  const ids = { name: useId(), qty: useId(), unit: useId() }
   const label = row.name.trim() || `${index + 1}つ目の材料`
   return (
     <div className="flex flex-col gap-2 rounded-lg border bg-card p-3">
@@ -409,11 +430,7 @@ function IngredientRow({
             value={row.name}
             maxLength={40}
             placeholder="例: 玉ねぎ"
-            onChange={(e) => {
-              const name = e.target.value
-              // 新しく足した材料は、名前から売り場を推測する
-              onChange(row.name === '' ? { name, section: guessSection(name) } : { name })
-            }}
+            onChange={(e) => onChange({ name: e.target.value })}
           />
         </div>
         <Button variant="ghost" size="icon" aria-label={`${label}を削除`} onClick={onRemove}>
@@ -445,22 +462,11 @@ function IngredientRow({
             onChange={(e) => onChange({ unit: e.target.value })}
           />
         </div>
-        <div className="col-span-2 flex flex-col gap-1 sm:col-span-1">
-          <label htmlFor={ids.section} className="text-sm">
-            売り場
-          </label>
-          <select
-            id={ids.section}
-            value={row.section}
-            onChange={(e) => onChange({ section: e.target.value as SectionId })}
-            className="h-12 rounded-md border border-input bg-card px-3 text-base outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-          >
-            {sections.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.emoji} {s.label}
-              </option>
-            ))}
-          </select>
+        <div className="col-span-2 min-w-0 sm:col-span-1">
+          <RecipeAisleSelect
+            value={rowAisle(row)}
+            onChange={(selected) => onChange({ selected })}
+          />
         </div>
       </div>
     </div>

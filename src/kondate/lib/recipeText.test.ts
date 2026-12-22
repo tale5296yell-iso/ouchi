@@ -1,6 +1,16 @@
 import { parseIngredientLine, parseRecipeText, sampleRecipeText } from './recipeText'
 
 describe('レシピの読み取り（簡易版）', () => {
+  it('AIの使えない時も11の売り場に分ける', () => {
+    expect(parseIngredientLine('冷凍うどん 1袋')).toMatchObject({
+      aisle: 'freezer',
+      section: 'frozen',
+    })
+    expect(parseIngredientLine('うどん 1玉')).toMatchObject({ aisle: 'staples', section: 'bread' })
+    expect(parseIngredientLine('パン粉 20g')).toMatchObject({ aisle: 'staples' })
+    expect(parseIngredientLine('豆腐 1丁')).toMatchObject({ aisle: 'chilled' })
+  })
+
   it('見本を料理名・時間・材料・手順に分ける', () => {
     const r = parseRecipeText(sampleRecipeText)
     expect(r.name).toBe('豚肉と玉葱の生姜焼き')

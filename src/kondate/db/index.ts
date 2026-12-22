@@ -1,6 +1,6 @@
 import Dexie, { type EntityTable } from 'dexie'
 
-import type { SectionId } from '@/kondate/api/schema'
+import type { ShoppingSectionId } from '@/kondate/api/schema'
 import { onWipe, type Scope, scopeName } from '@/kondate/scope'
 
 /*
@@ -14,7 +14,7 @@ export type ShoppingItem = {
   name: string
   quantity: number | null
   unit: string
-  section: SectionId
+  section: ShoppingSectionId
   /** どの料理のための材料か（表示用）。手で追加したものは空 */
   forRecipes: string[]
   manual: boolean
@@ -29,7 +29,7 @@ export type OutboxOp = {
   itemId: string
   kind: 'check' | 'uncheck' | 'add' | 'update' | 'delete'
   /** 送る内容（品目の最新の形）。家にあるものは list: 'home'、来週用のチェックは list: 'next' を付ける */
-  payload: Partial<ShoppingItem> & { list?: 'home' | 'next' }
+  payload: Partial<ShoppingItem> & { list?: 'home' | 'next'; inheritSection?: boolean }
   createdAt: number
   /** 送信待ちを作った時の所属。サーバーは今のログインと違えば断る（kondate-merge.md の 4.13） */
   scope: { memberId: string; familyId: string }
@@ -40,7 +40,7 @@ export type PantryItem = {
   name: string
   quantity: number
   unit: string
-  section: SectionId
+  section: ShoppingSectionId
 }
 
 /**
@@ -56,7 +56,7 @@ export type NextMark = {
   name: string
   quantity: number | null
   unit: string
-  section: SectionId
+  section: ShoppingSectionId
   forRecipes: string[]
   checked: boolean
   checkedBy: string | null

@@ -1,4 +1,4 @@
-import { CloudOff, CookingPot, PartyPopper, Plus, Trash2 } from 'lucide-react'
+import { CloudOff, PartyPopper, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router'
@@ -24,6 +24,7 @@ import {
   useWeeklyItems,
 } from '@/kondate/db/nextWeek'
 import { useIsOffline } from '@/kondate/db/sync'
+import { groupByAisle } from '@/kondate/lib/aisles'
 import { startOfWeek } from '@/kondate/lib/date'
 import {
   buildNextList,
@@ -32,9 +33,8 @@ import {
   nextWeekStart,
 } from '@/kondate/lib/nextWeekList'
 import { useOperatorId } from '@/kondate/lib/operator'
-import { sections } from '@/kondate/lib/sections'
 import { CategorySection } from './CategorySection'
-import { ItemSheet } from './ItemSheet'
+import { editFields, ItemSheet } from './ItemSheet'
 import { ShoppingWeekHeader } from './ShoppingWeekHeader'
 import { useSettling } from './useSettling'
 
@@ -150,9 +150,6 @@ export function NextWeekList({ today, current, onCurrent, pantryKeys, addSlot }:
     pantryKeys,
     onToggle: toggle,
   }
-  const manualRows = items.filter((i) => i.manual)
-  const fromMeals = items.filter((i) => !i.manual)
-
   return (
     <div className="flex flex-col gap-3">
       {addSlot &&
@@ -217,27 +214,18 @@ export function NextWeekList({ today, current, onCurrent, pantryKeys, addSlot }:
               {name}の買い物は完了です。
             </div>
           )}
-          {manualRows.length > 0 && (
+          {groupByAisle(items).map(({ id, rows }) => (
             <CategorySection
-              key="manual"
+              key={week + id}
               {...rowProps}
-              items={manualRows}
+              sectionId={id}
+              items={rows}
+              canEdit={(item) => item.manual}
               onEdit={(item) => setSheet({ open: true, item: byId.get(item.id) ?? null })}
               onDelete={(item) => void remove(item)}
               showManual
             />
-          )}
-          {fromMeals.length > 0 && (
-            <h3 className="mt-1 flex items-center gap-2">
-              <CookingPot aria-hidden className="size-5 text-kondate-strong" />
-              {current ? '今日から日曜の献立' : '来週の献立'}
-            </h3>
-          )}
-          {sections.map((s) => {
-            const rows = fromMeals.filter((i) => i.section === s.id)
-            if (!rows.length) return null
-            return <CategorySection key={week + s.id} {...rowProps} sectionId={s.id} items={rows} />
-          })}
+          ))}
           {manualChecked > 0 && (
             <Button variant="outline" className="self-start" onClick={() => void clearChecked()}>
               <Trash2 aria-hidden />
@@ -251,7 +239,8 @@ export function NextWeekList({ today, current, onCurrent, pantryKeys, addSlot }:
         item={sheet.item}
         onOpenChange={(open) => setSheet((s) => ({ ...s, open }))}
         onSave={(input, weeklyOn) => {
-          if (sheet.item) void updateNextItem(sheet.item.id, week, input, weeklyOn)
+          if (sheet.item)
+            void updateNextItem(sheet.item.id, week, editFields(sheet.item, input), weeklyOn)
           else void addNextItem(input, weeklyOn, week)
         }}
         onDelete={sheet.item ? () => void remove(sheet.item as ShoppingItem) : undefined}

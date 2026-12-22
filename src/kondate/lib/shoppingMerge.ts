@@ -1,4 +1,4 @@
-import type { SectionId, ShoppingOp } from '@/kondate/api/schema'
+import type { ShoppingOp, ShoppingSectionId } from '@/kondate/api/schema'
 
 /*
  * 買い物リストの「どの変更を残すか」の決まり（docs/PLAN.md「オフライン設計」）。サーバーで使う純粋関数。
@@ -20,7 +20,7 @@ export type SyncedShoppingItem = {
   name: string
   quantity: number | null
   unit: string
-  section: SectionId
+  section: ShoppingSectionId
   forRecipes: string[]
   manual: boolean
   checked: boolean
@@ -66,7 +66,7 @@ export function applyShoppingOp(
       name: String(p.name ?? ''),
       quantity: typeof p.quantity === 'number' ? p.quantity : null,
       unit: String(p.unit ?? ''),
-      section: (p.section as SectionId) ?? 'household',
+      section: (p.section as ShoppingSectionId) ?? 'household',
       forRecipes: Array.isArray(p.forRecipes) ? (p.forRecipes as string[]) : [],
       manual: Boolean(p.manual),
       checked: Boolean(p.checked),

@@ -1,17 +1,19 @@
 import { z } from 'zod'
 
 import {
+  aisleIds,
   type Household,
   type ImportedIngredient,
   type NgMatch,
   type RecipeImage,
   type RecipeImportPreview,
-  sectionIds,
 } from '@/kondate/api/schema'
+import { recipeSections } from '@/kondate/lib/aisles'
 import { findNgMatches } from '@/kondate/lib/allergen'
 import { guessTags, presetTags } from '@/kondate/lib/recipeTags'
 import { parseRecipeText } from '@/kondate/lib/recipeText'
 import { clampServings, findServings } from '@/kondate/lib/servings'
+import { aislePrompt } from './aisles'
 import { type Budget, costYen, fail, reserve, settle } from './budget'
 import { callClaude, MODEL } from './claude'
 
@@ -51,7 +53,7 @@ export const AiRecipeSchema = z.strictObject({
       name: z.string(),
       quantity: z.number().nullable(),
       unit: z.string(),
-      section: z.enum(sectionIds),
+      section: z.enum(aisleIds),
     }),
   ),
   steps: z.array(z.string()),
@@ -63,7 +65,7 @@ const SYSTEM = `あなたは日本語のレシピから、材料と手順を取�
 - servings は何人分か。書いてあればその数（「2〜3人分」のような範囲は大きいほう）で、servingsWritten を true。書いていなければ材料の量から推し量った数で、servingsWritten を false
 - ingredients の raw は元の書き方のまま、name はスーパーでの一般的な呼び方（例: 玉葱→玉ねぎ、人参→にんじん）
 - quantity は数値（「少々」「適量」は null）、unit は単位（個・g・大さじ など。なければ空文字）
-- section は売り場: produce=青果, meat=肉, fish=魚, dairy=乳製品・卵, bread=パン・穀物, seasoning=調味料, pantry=乾物・缶詰, frozen=冷凍, household=日用品
+- ${aislePrompt}
 - steps は手順を1つずつ
 - tags は、決められた一覧の中から当てはまるものを選ぶ（種類1つ・ジャンル1つ・特徴は当てはまるだけ）
 - レシピが読み取れないときは、name を空文字、ingredients を空の配列にする`
@@ -138,7 +140,11 @@ async function aiParse(
     })
     await settle(budget, reservation, result)
     if (!result.ok || !result.value.name || result.value.ingredients.length === 0) return null
-    const { name, minutes, ingredients, steps, tags } = result.value
+    const { name, minutes, steps, tags } = result.value
+    const ingredients = result.value.ingredients.map(({ section, ...i }) => ({
+      ...i,
+      ...recipeSections(i.name, section),
+    }))
     const servings = clampServings(result.value.servings)
     // 「書いてあった」を AI の言うとおりに信じない。文字なら、文に「人分・人前」があるかで確かめる（写真は確かめようがない）
     const written =

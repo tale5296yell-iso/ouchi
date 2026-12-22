@@ -28,9 +28,9 @@ import {
 import { Button } from '@/kondate/components/ui/button'
 import { Skeleton } from '@/kondate/components/ui/skeleton'
 import { toast } from '@/kondate/components/ui/sonner'
+import { aisles, ingredientAisle } from '@/kondate/lib/aisles'
 import { hasAllergy } from '@/kondate/lib/allergen'
 import { formatQuantity } from '@/kondate/lib/quantity'
-import { sectionById } from '@/kondate/lib/sections'
 import { servingsLabel } from '@/kondate/lib/servings'
 import { cn } from '@/kondate/lib/utils'
 import { AddToPlanSheet } from './AddToPlanSheet'
@@ -176,19 +176,23 @@ function RecipeDetail({ recipe }: { recipe: RecipeWithNg }) {
               </p>
             )}
             <ul className="flex flex-col divide-y rounded-lg border bg-card">
-              {recipe.ingredients.map((ing) => {
+              {recipe.ingredients.map((ing, index) => {
                 const ng = ngNames.get(ing.name)
                 const qty = formatQuantity(ing)
+                const aisle = aisles[ingredientAisle(ing)]
                 return (
                   <li
-                    key={ing.name}
+                    // biome-ignore lint/suspicious/noArrayIndexKey: 同名の材料もある。詳細は並べ替えのない表示専用の一覧
+                    key={index}
                     className={cn(
                       'flex min-h-12 items-center gap-3 px-4 py-2',
                       ng?.severity === 'allergy' && 'bg-destructive-soft',
                       ng?.severity === 'dislike' && 'bg-caution',
                     )}
                   >
-                    <span aria-hidden>{sectionById[ing.section].emoji}</span>
+                    <span role="img" aria-label={`売り場: ${aisle.label}`}>
+                      {aisle.emoji}
+                    </span>
                     <span className="min-w-0 flex-1">
                       <span className={cn(ng && 'font-bold')}>{ing.name}</span>
                       {ng && (
