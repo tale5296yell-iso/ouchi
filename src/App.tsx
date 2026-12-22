@@ -6,6 +6,7 @@ import { usePath } from './app/usePath'
 import { SignedOutScreen } from './auth/LoginScreen'
 import { useMe } from './auth/useMe'
 import { HomePage, LifePage, PlaceholderPage } from './pages/Pages'
+import { PackingScope } from './prep/PackingScope'
 import { PrepPage } from './prep/PrepPage'
 import { UpdateBanner } from './pwa/UpdateBanner'
 import { SchedulePage } from './schedule/SchedulePage'
@@ -78,55 +79,69 @@ export function App() {
   const { me } = meState
   return (
     <>
-      <Layout tab={tab} onNavigate={navigate} title={titleOfPath(path)}>
-        {tab.id === 'home' && <HomePage onMismatch={reloadMe} me={me} onNavigate={navigate} />}
-        {tab.id === 'schedule' &&
-          (me.member ? (
-            <SchedulePage
-              canEditPrep={me.member.role !== 'child'}
-              key={me.member.id}
-              userId={me.user.id}
-              memberId={me.member.id}
-              familyId={me.member.family.id}
-              onMismatch={reloadMe}
-            />
-          ) : (
-            <PlaceholderPage what="予定と車の予約" />
-          ))}
-        {tab.id === 'todo' &&
-          (me.member ? (
-            <TodoPage isChild={me.member.role === 'child'} />
-          ) : (
-            <PlaceholderPage what="Todo" />
-          ))}
-        {tab.id === 'kondate' &&
-          (me.member ? (
-            <Suspense fallback={<p className="text-ink/70">読み込んでいます…</p>}>
-              <KondateApp
+      <PackingScope.Provider
+        key={me.member?.id}
+        value={
+          me.member
+            ? {
+                userId: me.user.id,
+                memberId: me.member.id,
+                familyId: me.member.family.id,
+                onMismatch: reloadMe,
+              }
+            : null
+        }
+      >
+        <Layout tab={tab} onNavigate={navigate} title={titleOfPath(path)}>
+          {tab.id === 'home' && <HomePage onMismatch={reloadMe} me={me} onNavigate={navigate} />}
+          {tab.id === 'schedule' &&
+            (me.member ? (
+              <SchedulePage
+                canEditPrep={me.member.role !== 'child'}
                 key={me.member.id}
-                scope={{
-                  userId: me.user.id,
-                  memberId: me.member.id,
-                  familyId: me.member.family.id,
-                }}
+                userId={me.user.id}
+                memberId={me.member.id}
+                familyId={me.member.family.id}
+                onMismatch={reloadMe}
               />
-            </Suspense>
-          ) : (
-            <PlaceholderPage what="こんだて" />
-          ))}
-        {tab.id === 'life' &&
-          (path === '/prep' && me.member ? (
-            <PrepPage canEdit={me.member.role !== 'child'} onNavigate={navigate} />
-          ) : (
-            <LifePage
-              me={me}
-              path={path}
-              onSignedOut={reloadMe}
-              onChanged={reloadMe}
-              onNavigate={navigate}
-            />
-          ))}
-      </Layout>
+            ) : (
+              <PlaceholderPage what="予定と車の予約" />
+            ))}
+          {tab.id === 'todo' &&
+            (me.member ? (
+              <TodoPage isChild={me.member.role === 'child'} />
+            ) : (
+              <PlaceholderPage what="Todo" />
+            ))}
+          {tab.id === 'kondate' &&
+            (me.member ? (
+              <Suspense fallback={<p className="text-ink/70">読み込んでいます…</p>}>
+                <KondateApp
+                  key={me.member.id}
+                  scope={{
+                    userId: me.user.id,
+                    memberId: me.member.id,
+                    familyId: me.member.family.id,
+                  }}
+                />
+              </Suspense>
+            ) : (
+              <PlaceholderPage what="こんだて" />
+            ))}
+          {tab.id === 'life' &&
+            (path === '/prep' && me.member ? (
+              <PrepPage canEdit={me.member.role !== 'child'} onNavigate={navigate} />
+            ) : (
+              <LifePage
+                me={me}
+                path={path}
+                onSignedOut={reloadMe}
+                onChanged={reloadMe}
+                onNavigate={navigate}
+              />
+            ))}
+        </Layout>
+      </PackingScope.Provider>
       <UpdateBanner />
     </>
   )

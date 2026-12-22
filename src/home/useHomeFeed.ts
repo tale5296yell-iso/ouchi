@@ -37,7 +37,14 @@ export function useHomeFeed(me: Me, onMismatch: () => void, initiallyExpanded = 
   // 下部の進捗と、20時以降に上部で操作する持ち物は同じ一覧を使う。
   const tomorrow = me.member ? dateInput(now + DAY) : null
   const tonightDate = jstHour(now) >= 20 ? tomorrow : null
-  const prep = useTonight(tomorrow, tick, me.member?.id, !!tonightDate)
+  const prep = useTonight(
+    tomorrow,
+    tick,
+    me.member
+      ? { userId: me.user.id, memberId: me.member.id, familyId: me.member.family.id }
+      : null,
+    !!tonightDate,
+  )
   return {
     onMismatch,
     viewerId: me.member?.id,

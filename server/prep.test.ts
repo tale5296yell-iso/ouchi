@@ -45,196 +45,413 @@ async function moveToOtherFamily(s: Awaited<ReturnType<typeof family>>) {
 
 afterEach(() => vi.unstubAllGlobals())
 
-describe('明日の準備の手入力', () => {
-  it('大人が足し、家族がチェックでき、よその家族からは見えない', async () => {
-    const s = await family()
-    const { env, admin, spouse } = s
-    const add = await api(env, admin, '/prep/items', 'POST', {
-      date: DATE,
-      kind: 'item',
-      title: '体操服',
-    })
-    expect(add.status).toBe(201)
-    const { id } = (await add.json()) as { id: string }
-    await api(env, admin, '/prep/items', 'POST', { date: DATE, kind: 'lunch' })
-    expect((await api(env, spouse, `/prep/items/${id}`, 'PATCH', { checked: true })).status).toBe(
-      200,
-    )
-    const list = (await (await api(env, admin, `/prep/items?date=${DATE}`)).json()) as {
-      items: { title: string; checked: boolean; kind: string }[]
+describe('予定ごとの持ち物', () => {
+  type Target = {
+    eventId: string
+    startAt: number
+    token: string
+    groupId: string
+    ambiguous: boolean
+  }
+  type Item = {
+    id: string
+    eventId: string
+    title: string
+    checked: boolean
+    token: string
+    groupId: string
+  }
+  type List = { items: Item[]; events: Target[]; hasLegacy: boolean }
+  const tomorrow = '2027-01-12'
+  const path = 'event-items'
+
+  function client(s: Awaited<ReturnType<typeof family>>, cookie = s.admin) {
+    const user = cookie === s.admin ? s.adminId : s.spouseId
+    const member = s.db.prepare('SELECT id,family_id FROM members WHERE user_id=?').get(user) as {
+      id: string
+      family_id: string
     }
-    expect(list.items.map((i) => [i.kind, i.title, i.checked])).toEqual([
-      ['item', '体操服', true],
-      ['lunch', 'お弁当', false],
-    ])
-    const other = await moveToOtherFamily(s)
-    expect(
-      ((await (await api(env, other, `/prep/items?date=${DATE}`)).json()) as { items: [] }).items,
-    ).toEqual([])
-    expect((await api(env, other, `/prep/items/${id}`, 'PATCH', { checked: false })).status).toBe(
-      404,
-    )
-    expect((await api(env, other, `/prep/items/${id}`, 'DELETE')).status).toBe(404)
-  })
-
-  it('夫婦が同じ傘を同時に足しても1件にし、チェック後も重ねて足さない', async () => {
-    const { env, admin, spouse } = await family()
-    const body = {
-      date: DATE,
-      suggested: true,
-      kind: 'item',
-      title: '折りたたみ傘',
-      memberId: null,
+    const headers = {
+      'X-Prep-User': user,
+      'X-Prep-Member': member.id,
+      'X-Prep-Family': member.family_id,
     }
-    const add = (cookie: string) => api(env, cookie, '/prep/items', 'POST', body)
-    const responses = await Promise.all([add(admin), add(spouse)])
-    expect(responses.map((r) => r.status).sort()).toEqual([201, 409])
-    const created = responses[0].ok ? responses[0] : responses[1]
-    const { id } = (await created.json()) as { id: string }
-    await api(env, admin, `/prep/items/${id}`, 'PATCH', { checked: true })
-    expect((await add(spouse)).status).toBe(409)
-    const list = await api(env, admin, `/prep/items?date=${DATE}`)
-    expect(await list.json()).toEqual({
-      items: [
-        { id, memberId: null, kind: body.kind, title: body.title, date: DATE, checked: true },
-      ],
-    })
-  })
+    const request = (
+      url: string,
+      method = 'GET',
+      body?: unknown,
+      scope: Record<string, string> = headers,
+    ) =>
+      app.request(
+        `${APP}/api/prep/${url}`,
+        {
+          method,
+          headers: { cookie, origin: APP, 'content-type': 'application/json', ...scope },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        },
+        s.env,
+      )
+    async function list(date = DATE) {
+      const res = await request(`${path}?date=${date}`)
+      expect(res.status).toBe(200)
+      expect(res.headers.get('Cache-Control')).toBe('no-store')
+      return (await res.json()) as List
+    }
+    const add = (target: Target, fields: object, date = DATE) =>
+      request(path, 'POST', { date, target, ...fields })
+    const check = (item: Item, checked = true) =>
+      request(`${path}/${item.id}`, 'PATCH', { checked, token: item.token })
+    const remove = (item: Item) => request(`${path}/${item.id}`, 'DELETE', { token: item.token })
+    return { request, headers, list, add, check, remove }
+  }
 
-  it('お弁当は手入力と提案をまとめ、別の対象・日・家族には足せる。子どもは足せない', async () => {
+  it('旧端末には一覧も変更も更新を案内し、新経路で日付だけの登録も拒否する', async () => {
     const s = await family()
-    const { db, env, admin, spouse } = s
-    const { id } = db.prepare("SELECT id FROM members WHERE role = 'admin'").get() as { id: string }
-    const body = { date: DATE, suggested: true, kind: 'lunch', memberId: id }
-    const add = (cookie: string, data: object) => api(env, cookie, '/prep/items', 'POST', data)
-    expect(
-      (await add(admin, { date: DATE, memberId: id, kind: 'item', title: 'お弁当' })).status,
-    ).toBe(201)
-    expect((await add(spouse, body)).status).toBe(409)
-    // 提案を経ない手入力では従来どおり同名でも追加できる。
-    expect((await add(admin, { date: DATE, memberId: id, kind: 'lunch' })).status).toBe(201)
-    expect((await add(admin, { ...body, date: '2027-01-12' })).status).toBe(201)
-    const shared = { ...body, memberId: null }
-    expect((await add(admin, shared)).status).toBe(201)
-    const other = await moveToOtherFamily(s)
-    expect((await add(other, shared)).status).toBe(201)
-    db.exec("UPDATE members SET role = 'child' WHERE role = 'adult'")
-    expect((await add(other, { ...shared, date: '2027-01-12' })).status).toBe(403)
-  })
-
-  it('壊れた中身は 400', async () => {
-    const { env, admin } = await family()
-    for (const body of [
-      { date: '2027-02-30', kind: 'item', title: 'a' },
-      { date: DATE, kind: 'x', title: 'a' },
-      { date: DATE, kind: 'item', title: '' },
-      { date: DATE, kind: 'item', title: 'a', memberId: 'nobody' },
+    await event(s.env, s.admin)
+    const { request, list } = client(s)
+    const body = { date: DATE, kind: 'item', title: '体操服' }
+    for (const res of [
+      await request(`items?date=${DATE}`, 'GET', undefined, {}),
+      await request('items', 'POST', body, {}),
+      await request('packing', 'POST', { date: DATE, titles: ['体操服'] }),
+      await request('items/old', 'PATCH', { checked: true }),
+      await request('items/old', 'DELETE'),
     ]) {
-      expect((await api(env, admin, '/prep/items', 'POST', body)).status).toBe(400)
+      expect(res.status).toBe(410)
+      expect(await res.json()).toMatchObject({
+        error: { code: 'upgrade', message: expect.stringContaining('更新') },
+      })
     }
+    expect((await request(path, 'POST', body)).status).toBe(400)
+    expect((await request(path, 'POST', { date: DATE, titles: ['体操服'] })).status).toBe(400)
+    expect((await list()).items).toEqual([])
   })
-})
 
-describe('予定から家族の持ち物をまとめて準備', () => {
-  function viewer(s: Awaited<ReturnType<typeof family>>, user = s.adminId) {
-    const member = s.db
-      .prepare('SELECT id, family_id FROM members WHERE user_id = ?')
-      .get(user) as { id: string; family_id: string }
-    return { 'X-Prep-User': user, 'X-Prep-Member': member.id, 'X-Prep-Family': member.family_id }
-  }
-
-  function request(
-    env: TestEnv,
-    cookie: string,
-    headers: Record<string, string>,
-    path: string,
-    method: string,
-    body?: unknown,
-  ) {
-    return app.request(
-      `${APP}/api/prep/${path}`,
-      {
-        method,
-        headers: { cookie, origin: APP, 'content-type': 'application/json', ...headers },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      },
-      env,
-    )
-  }
-
-  it('同日分を一括で追加し、夫婦の同時操作や再送でも重複やチェックの巻き戻りがない', async () => {
+  it('開始時刻も品名も同じ別の予定で、追加・チェック・削除を混ぜない', async () => {
     const s = await family()
-    const body = { date: DATE, titles: [' 水筒 ', 'お弁当', '水筒'] }
-    const add = () => request(s.env, s.admin, viewer(s), 'packing', 'POST', body)
-    const res = await Promise.all([
-      add(),
-      request(s.env, s.spouse, viewer(s, s.spouseId), 'packing', 'POST', body),
+    const first = await event(s.env, s.admin)
+    const second = await event(s.env, s.spouse, { title: '遠足' })
+    const a = client(s)
+    const b = client(s, s.spouse)
+    const { events } = await a.list()
+    expect(events).toHaveLength(2)
+    for (const target of events) {
+      expect(target.ambiguous).toBe(false)
+      expect((await a.add(target, { titles: ['水筒'] })).status).toBe(200)
+    }
+    const { items } = await b.list()
+    expect(items).toHaveLength(2)
+    const one = items.find((x) => x.eventId === first.id) as Item
+    const two = items.find((x) => x.eventId === second.id) as Item
+    expect(one).toMatchObject({ title: '水筒', eventTitle: '登校', startAt: START + 8 * H })
+    expect(two).toMatchObject({ title: '水筒', eventTitle: '遠足', startAt: START + 8 * H })
+    expect((await b.check({ ...one, token: two.token })).status).toBe(409)
+    expect((await b.check(one)).status).toBe(200)
+    expect((await a.list()).items).toEqual(expect.arrayContaining([{ ...one, checked: true }, two]))
+    expect((await b.remove(two)).status).toBe(200)
+    expect((await a.list()).items).toEqual([{ ...one, checked: true }])
+  })
+
+  it('個人の提出物・家族の品・お弁当は対象と種別で分け、再送で重複させない', async () => {
+    const s = await family()
+    await event(s.env, s.admin)
+    const { add, list } = client(s)
+    const [target] = (await list()).events
+    const memberId = client(s, s.spouse).headers['X-Prep-Member']
+    const input = [
+      { kind: 'submit', title: '書類', memberId },
+      { kind: 'item', title: '書類', memberId },
+      { kind: 'submit', title: '書類', memberId: null },
+      { kind: 'lunch', memberId },
+    ]
+    for (const fields of input) expect((await add(target, fields)).status).toBe(200)
+    expect((await add(target, input[0])).status).toBe(200)
+    expect((await add(target, { memberId, titles: ['お弁当'] })).status).toBe(200)
+    expect((await list()).items).toMatchObject([
+      ...input.slice(0, 3),
+      { ...input[3], title: 'お弁当' },
     ])
-    expect(res.map((r) => r.status)).toEqual([200, 200])
-    const { items } = (await res[0].json()) as { items: { id: string }[] }
-    expect(items).toEqual([
-      expect.objectContaining({ title: '水筒', kind: 'item', memberId: null, checked: false }),
-      expect.objectContaining({ title: 'お弁当', kind: 'lunch', memberId: null, checked: false }),
-    ])
-    s.db.exec("UPDATE members SET role = 'child' WHERE role = 'adult'")
-    const headers = viewer(s, s.spouseId)
-    expect((await request(s.env, s.spouse, headers, 'packing', 'POST', body)).status).toBe(403)
-    expect(
-      (await request(s.env, s.spouse, headers, `items/${items[0].id}`, 'PATCH', { checked: true }))
-        .status,
-    ).toBe(200)
-    expect(await (await add()).json()).toEqual({
-      items: [{ ...items[0], checked: true }, items[1]],
+  })
+
+  it('複数日の予定は初日だけ。共有を狭めると本人も操作できず、再共有では新しい版でチェックを引き継ぐ', async () => {
+    const s = await family()
+    const { id } = await event(s.env, s.admin, {
+      startAt: START,
+      endAt: START + 48 * H,
+      allDay: true,
     })
+    const a = client(s)
+    const b = client(s, s.spouse)
+    const [target] = (await a.list()).events
+    expect((await a.add(target, { titles: ['旅行のしおり'] })).status).toBe(200)
+    expect(await b.list(tomorrow)).toEqual({ events: [], items: [], hasLegacy: false })
+    const [item] = (await b.list()).items
+    expect((await b.check(item)).status).toBe(200)
+    const set = async (version: number, visibility: string) => {
+      expect(
+        (await api(s.env, s.admin, `/events/${id}`, 'PATCH', { version, visibility })).status,
+      ).toBe(200)
+    }
+    await set(1, 'private')
+    for (const viewer of [a, b]) {
+      expect(await viewer.list()).toEqual({ events: [], items: [], hasLegacy: false })
+      const missing = await (await viewer.remove({ ...item, id: 'none' })).json()
+      for (const res of [
+        await viewer.add(target, { titles: ['旅行のしおり'] }),
+        await viewer.remove(item),
+        await viewer.check(item, false),
+      ]) {
+        expect(res.status).toBe(409)
+        expect(await res.json()).toEqual(missing)
+      }
+    }
+    await set(2, 'busy')
+    expect((await b.list()).items).toEqual([])
+    await set(3, 'full')
+    const [restored] = (await b.list()).items
+    expect(restored).toMatchObject({ id: item.id, title: item.title, checked: true, allDay: true })
+    expect((await b.check(item, false)).status).toBe(409)
+    expect((await b.remove(item)).status).toBe(409)
+    expect((await b.check(restored, false)).status).toBe(200)
   })
 
-  it('利用者・所属の切り替えと照合情報の不足では取得・追加・チェックをすべて拒否する', async () => {
+  it('同じ開始時刻に移動した回は追加を止め、既存の品は別々にチェックできる。家族に元の時刻や版を出さない', async () => {
     const s = await family()
-    const headers = viewer(s, s.spouseId)
-    const body = { date: DATE, titles: ['水筒'] }
-    const other = await moveToOtherFamily(s)
-    const current = viewer(s, s.spouseId)
-    const first = await request(s.env, other, current, 'packing', 'POST', body)
-    const { items } = (await first.json()) as { items: { id: string }[] }
+    const { id } = await event(s.env, s.admin, { rrule: 'FREQ=DAILY;COUNT=2' })
+    const b = client(s, s.spouse)
+    for (const date of [DATE, tomorrow]) {
+      const [target] = (await b.list(date)).events
+      expect((await b.add(target, { titles: ['水筒'] }, date)).status).toBe(200)
+    }
+    const original = START + 32 * H
+    const moved = await api(s.env, s.admin, `/events/${id}/occurrences/${original}`, 'PUT', {
+      version: 1,
+      title: '移動した回',
+      startAt: START + 8 * H,
+    })
+    expect(moved.status).toBe(200)
+    expect((await b.list(tomorrow)).items).toEqual([])
+    const { events, items } = await b.list()
+    expect(events).toHaveLength(2)
+    expect(events.every((t) => t.ambiguous)).toBe(true)
+    expect(items).toHaveLength(2)
+    expect(new Set(items.map((x) => x.groupId)).size).toBe(2)
+    expect(JSON.stringify({ events, items })).not.toMatch(
+      new RegExp(`${original}|occurrenceKey|version|rrule`),
+    )
+    expect(items).toContainEqual(
+      expect.objectContaining({ eventTitle: '移動した回', startAt: START + 8 * H }),
+    )
+    expect((await b.add(events[0], { titles: ['タオル'] })).status).toBe(409)
+    expect((await b.check(items[0])).status).toBe(200)
+    expect((await b.list()).items).toEqual([{ ...items[0], checked: true }, items[1]])
+  })
+
+  it('子どももチェックできる。追加・削除は大人だけで、別の家族からは見えず操作もできない', async () => {
+    const s = await family()
+    await event(s.env, s.admin)
+    const a = client(s)
+    const b = client(s, s.spouse)
+    const [target] = (await a.list()).events
+    const fields = { titles: ['体操服'] }
+    expect((await a.add(target, fields)).status).toBe(200)
+    s.db.exec("UPDATE members SET role='child' WHERE role='adult'")
+    const [item] = (await b.list()).items
+    expect(item.token).toBeTruthy()
+    expect((await b.add(target, fields)).status).toBe(403)
+    expect((await b.remove(item)).status).toBe(403)
+    expect((await b.check(item)).status).toBe(200)
+    s.db.exec("UPDATE members SET role='adult' WHERE role='child'")
+    const other = client(s, await moveToOtherFamily(s))
+    expect(await other.list()).toEqual({ items: [], events: [], hasLegacy: false })
+    for (const response of [
+      await other.add(target, fields),
+      await other.check(item, false),
+      await other.remove(item),
+    ]) {
+      expect(response.status).toBe(409)
+      expect(await response.text()).not.toMatch(/体操服|登校/)
+    }
+    const wrongFamily = await a.add(target, { ...fields, memberId: other.headers['X-Prep-Member'] })
+    expect(wrongFamily.status).toBe(409)
+    expect((await a.list()).items).toEqual([{ ...item, checked: true }])
+  })
+
+  it('本人・所属の不一致や照合情報の不足では旧品を含む一覧、追加、チェック、削除を拒否する', async () => {
+    const s = await family()
+    await event(s.env, s.admin)
+    const { request, list, headers, add } = client(s)
+    const [target] = (await list()).events
+    const fields = { titles: ['水筒'] }
+    expect((await add(target, fields)).status).toBe(200)
+    const [item] = (await list()).items
     for (const stale of [
-      headers,
-      { ...current, 'X-Prep-User': s.adminId },
-      { ...current, 'X-Prep-Member': 'm-old' },
-      { 'X-Prep-User': s.spouseId } as Record<string, string>,
+      {},
+      client(s, s.spouse).headers,
+      ...Object.keys(headers).map((k) => ({ ...headers, [k]: 'old-scope' })),
     ]) {
       for (const res of [
-        await request(s.env, other, stale, `items?date=${DATE}`, 'GET'),
-        await request(s.env, other, stale, 'packing', 'POST', { date: DATE, titles: ['着替え'] }),
-        await request(s.env, other, stale, `items/${items[0].id}`, 'PATCH', { checked: true }),
+        await request(`${path}?date=${DATE}`, 'GET', undefined, stale),
+        await request('legacy-items', 'GET', undefined, stale),
+        await request(path, 'POST', { date: DATE, target, titles: ['着替え'] }, stale),
+        await request(`${path}/${item.id}`, 'PATCH', { token: item.token, checked: true }, stale),
+        await request(`${path}/${item.id}`, 'DELETE', { token: item.token }, stale),
       ]) {
         expect(res.status).toBe(403)
         expect(await res.json()).toMatchObject({ error: { code: 'scope_changed' } })
       }
     }
-    expect((await request(s.env, other, {}, 'packing', 'POST', body)).status).toBe(403)
-    expect(
-      await (await request(s.env, other, current, `items?date=${DATE}`, 'GET')).json(),
-    ).toEqual({ items })
+    expect((await list()).items).toEqual([item])
   })
 
-  it('不正な品や上限超過は1件も保存せず、重複は上限に含めない', async () => {
+  // 対象を照合してから書き込むまでの間に、別端末での操作を挟む。
+  function afterRead(env: TestEnv, fn: () => Promise<void> | void) {
+    const batch = env.DB.batch.bind(env.DB)
+    env.DB.batch = async <T>(statements: D1PreparedStatement[]) => {
+      env.DB.batch = batch
+      const result = await batch<T>(statements)
+      await fn()
+      return result
+    }
+  }
+
+  it('夫婦で同時に追加しても、再送しても、同じ回の品やチェックが重複・初期化されない', async () => {
     const s = await family()
-    const add = (titles: string[]) =>
-      request(s.env, s.admin, viewer(s), 'packing', 'POST', { date: DATE, titles })
-    const titles = Array.from({ length: 49 }, (_, i) => `品${i}`)
-    expect((await add(titles)).status).toBe(200)
-    for (const bad of [[], ['追加', ' '], ['追加', '別の品']])
-      expect((await add(bad)).status).toBe(400)
-    const final = await add(['品0', '最後'])
-    expect(final.status).toBe(200)
-    const { items } = (await final.json()) as { items: { title: string }[] }
-    expect(items.map((row) => row.title)).toEqual([...titles, '最後'])
-    const extra = await api(s.env, s.admin, '/prep/items', 'POST', {
-      date: DATE,
-      kind: 'item',
-      title: '上限外',
+    await event(s.env, s.admin)
+    const a = client(s)
+    const b = client(s, s.spouse)
+    const [target] = (await a.list()).events
+    const fields = { titles: [' 水筒 ', 'お弁当', '水筒'] }
+    afterRead(s.env, async () => {
+      expect((await b.add(target, fields)).status).toBe(200)
     })
-    expect(extra.status).toBe(400)
+    expect((await a.add(target, fields)).status).toBe(200)
+    const { items } = await a.list()
+    expect(items).toMatchObject([
+      { title: '水筒', kind: 'item' },
+      { title: 'お弁当', kind: 'lunch' },
+    ])
+    expect((await b.check(items[0])).status).toBe(200)
+    expect((await a.add(target, fields)).status).toBe(200)
+    expect((await a.list()).items).toEqual([{ ...items[0], checked: true }, items[1]])
+  })
+
+  it.each([
+    "UPDATE members SET role='child' WHERE role='adult'",
+    "UPDATE members SET deleted_at=1 WHERE role='adult'",
+    'UPDATE sessions SET revoked_at=1',
+  ])('登録直前の権限変更を検出する（%s）', async (sql) => {
+    const s = await family()
+    await event(s.env, s.admin)
+    const b = client(s, s.spouse)
+    const [target] = (await b.list()).events
+    afterRead(s.env, () => {
+      s.db.exec(sql)
+    })
+    expect((await b.add(target, { titles: ['水筒'] })).status).toBe(409)
+    expect(s.db.prepare('SELECT id FROM event_packing').all()).toEqual([])
+  })
+
+  it('照合後に非公開になれば、品を追加せずに再取得を求める', async () => {
+    const s = await family()
+    const { id } = await event(s.env, s.admin)
+    const b = client(s, s.spouse)
+    const [target] = (await b.list()).events
+    afterRead(s.env, async () => {
+      const hidden = await api(s.env, s.admin, `/events/${id}`, 'PATCH', {
+        version: 1,
+        visibility: 'private',
+      })
+      expect(hidden.status).toBe(200)
+    })
+    const res = await b.add(target, { titles: ['水筒'] })
+    expect(res.status).toBe(409)
+    expect(await res.text()).not.toMatch(/水筒|登校/)
+    expect(s.db.prepare('SELECT id FROM event_packing').all()).toEqual([])
+  })
+
+  it('上限は予定の回ごとに50件。超過時は一括で見送り、満杯でも再送は成功する', async () => {
+    const s = await family()
+    await event(s.env, s.admin, { rrule: 'FREQ=DAILY;COUNT=2' })
+    const { list, add } = client(s)
+    const [target] = (await list()).events
+    const titles = Array.from({ length: 49 }, (_, i) => `品${i}`)
+    expect((await add(target, { titles })).status).toBe(200)
+    expect((await add(target, { titles: ['追加', '別の品'] })).status).toBe(400)
+    expect((await list()).items.map((x) => x.title)).toEqual(titles)
+    expect((await add(target, { titles: ['品0', '最後'] })).status).toBe(200)
+    expect((await add(target, { kind: 'item', title: '超過' })).status).toBe(400)
+    expect((await add(target, { titles })).status).toBe(200)
+    expect((await list()).items.map((x) => x.title)).toEqual([...titles, '最後'])
+    const [next] = (await list(tomorrow)).events
+    expect((await add(next, { titles: ['品0'] }, tomorrow)).status).toBe(200)
+    expect((await list(tomorrow)).items).toHaveLength(1)
+  })
+
+  it('壊れた入力は保存せず、版がない追加・チェック・削除も止める', async () => {
+    const s = await family()
+    await event(s.env, s.admin)
+    const { list, request, add } = client(s)
+    const [target] = (await list()).events
+    for (const fields of [
+      { date: '2027-02-30', titles: ['体操服'] },
+      { titles: [] },
+      { titles: ['追加', ' '] },
+      { titles: ['a\0b'] },
+      { titles: ['あ'.repeat(61)] },
+      { titles: [null] },
+      { titles: '文字列' },
+      { titles: ['追加'], memberId: 1 },
+      { kind: 'x', title: '提出物' },
+      { kind: 'item', title: '' },
+    ])
+      expect((await add(target, fields)).status).toBe(400)
+    expect((await add({ ...target, token: '' }, { titles: ['体操服'] })).status).toBe(409)
+    expect((await add(target, { titles: ['体操服'], memberId: 'nobody' })).status).toBe(409)
+    expect((await list()).items).toEqual([])
+    expect((await add(target, { titles: ['体操服'] })).status).toBe(200)
+    const [item] = (await list()).items
+    const url = `${path}/${item.id}`
+    expect((await request(url, 'PATCH', { token: item.token, checked: 1 })).status).toBe(400)
+    expect((await request(url, 'PATCH', { checked: true })).status).toBe(409)
+    expect((await request(url, 'DELETE', {})).status).toBe(409)
+    expect((await list()).items).toEqual([item])
+  })
+
+  it('旧品は同じ家族の大人だけが別経路で参照でき、予定別の一覧には混ざらない', async () => {
+    const s = await family()
+    await event(s.env, s.admin)
+    // テストのメモリDBに移行前のデータを用意。APIの確認前に元の保護を戻す。
+    const { sql } = s.db
+      .prepare("SELECT sql FROM sqlite_master WHERE name='freeze_prep_insert'")
+      .get() as { sql: string }
+    s.db.exec(`DROP TRIGGER freeze_prep_insert;
+      WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<51)
+      INSERT INTO prep_items(id,family_id,date,kind,title,checked,created_by_user_id,created_at,updated_at)
+      SELECT 'old'||i,family_id,'${DATE}','item','旧品'||i,1,user_id,i,i FROM seq,members WHERE role='admin';
+      ${sql};`)
+    const a = client(s)
+    const b = client(s, s.spouse)
+    expect(await a.list()).toMatchObject({ items: [], hasLegacy: true })
+    const first = await b.request('legacy-items')
+    expect(first.headers.get('Cache-Control')).toBe('no-store')
+    expect(await first.json()).toMatchObject({
+      items: expect.arrayContaining([expect.objectContaining({ title: '旧品1', checked: true })]),
+      more: true,
+    })
+    expect(await (await a.request('legacy-items?offset=50')).json()).toMatchObject({
+      items: [{ title: '旧品51' }],
+      more: false,
+    })
+    expect((await a.request('legacy-items?offset=-1')).status).toBe(400)
+    expect((await a.request('legacy-items/old1', 'DELETE')).status).toBe(404)
+    s.db.exec("UPDATE members SET role='child' WHERE role='adult'")
+    expect((await b.request('legacy-items')).status).toBe(403)
+    expect((await b.list()).hasLegacy).toBe(false)
+    s.db.exec("UPDATE members SET role='adult' WHERE role='child'")
+    const other = client(s, await moveToOtherFamily(s))
+    expect(await (await other.request('legacy-items')).json()).toEqual({ items: [], more: false })
+    expect((await other.list()).hasLegacy).toBe(false)
   })
 })
 

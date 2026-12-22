@@ -2,13 +2,15 @@ import { BookOpen, ChevronLeft, ChevronRight, Settings, Sparkles } from 'lucide-
 import { useEffect, useState } from 'react'
 
 import { addDays, dateLabel, type GarbageData, todayYmd } from '@/garbage/types'
+import { useRefreshTick } from '@/home/useHomeData'
+import { useTonight } from '@/home/useTonight'
 import type { HomeData } from '@/kondate/api/schema'
 import { ApiError, api } from '@/lib/api'
+import { usePackingScope } from '@/prep/PackingScope'
 import { Card, Row } from '@/ui/ui'
 import { LifeArt, type LifePicture } from './LifeArt'
 
 type Navigate = (path: string) => void
-type Item = { checked: boolean }
 
 /** 通信失敗や未開通を空のリストと区別する。ほかのカードの表示は待たせない。 */
 function useInfo<T extends object>(path: string) {
@@ -122,15 +124,16 @@ export function LifeMenu({
 
 function Dashboard({ onNavigate, tomorrow }: { onNavigate: Navigate; tomorrow: string }) {
   const today = addDays(tomorrow, -1)
-  const prep = useInfo<{ items: Item[] }>(`/prep/items?date=${tomorrow}`)
+  const { tick } = useRefreshTick(tomorrow)
+  const prep = useTonight(tomorrow, tick, usePackingScope(), false)
   const garbage = useInfo<GarbageData>('/garbage?days=2')
   const stock = useInfo<{ items: { low: boolean }[] }>('/kondate/items')
   // 既存の集計は「いつでも」だけ。この一覧を直接開き、来週の材料や在庫を含めない。
   const shopping = useInfo<HomeData>(`/kondate/home?date=${today}`)
-  const items = typeof prep === 'string' ? null : prep.items
+  const items = prep.status === 'ok' ? prep.items : null
   const total = items?.length ?? 0
   const done = items?.filter((i) => i.checked).length ?? 0
-  const missing = typeof prep === 'string' ? prep : '取得できません'
+  const missing = prep.status === 'checking' ? '読み込み中…' : '取得できません'
 
   return (
     <>

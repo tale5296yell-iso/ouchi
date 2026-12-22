@@ -7,7 +7,7 @@ import { type HeroInput, pickHero } from './heroPick'
 import { HomeHero, homeMe, homeResponse } from './homeFixture'
 import { useHomeFeed } from './useHomeFeed'
 
-const prep = 'GET /api/prep/items?date=2026-12-20'
+const prep = 'GET /api/prep/event-items?date=2026-12-20'
 const startAt = Date.parse('2026-12-20T09:00:00+09:00') / 1000
 const first = {
   id: 'e1',
@@ -27,7 +27,17 @@ const later = {
 }
 
 function serve(cars: unknown[] = []) {
-  const item = { id: 'p1', title: '帽子', memberId: null, kind: 'item', checked: false }
+  const item = {
+    id: 'p1',
+    title: '帽子',
+    eventTitle: '遠足',
+    startAt,
+    token: 'version',
+    allDay: false,
+    memberId: null,
+    kind: 'item',
+    checked: false,
+  }
   const calls = route({
     'GET /api/family': () => Response.json({ members: [] }),
     'GET /api/weather': () => Response.json({ current: null }),
@@ -85,7 +95,7 @@ describe('ホームの上部と明日の準備（日本時間）', () => {
         finish = resolve
       }),
     )
-    fireEvent.click(screen.getByRole('checkbox', { name: '帽子' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /9:00 遠足.*帽子/ }))
     expect(hero).toHaveTextContent(title)
     await act(async () => vi.advanceTimersByTimeAsync(60_000))
     expect(screen.getByText('保存中')).toBeInTheDocument()
@@ -133,7 +143,7 @@ describe('ホームの上部と明日の準備（日本時間）', () => {
     expect(screen.getByLabelText('準備件数')).toHaveTextContent('1')
     expect(screen.queryByText('準備できた！')).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: '明日の準備' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('checkbox', { name: '帽子' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: /9:00 遠足.*帽子/ })).not.toBeInTheDocument()
 
     item.checked = false
     await act(async () => vi.advanceTimersByTimeAsync(60_000))
@@ -155,7 +165,7 @@ describe('ホームの上部と明日の準備（日本時間）', () => {
     })
     expect(calls.filter((c) => c.key === prep)).toHaveLength(1)
     expect(screen.getByLabelText('準備件数')).toHaveTextContent('0')
-    const box = screen.getByRole('checkbox', { name: '帽子' })
+    const box = screen.getByRole('checkbox', { name: /9:00 遠足.*帽子/ })
     const hero = screen.getByRole('region', { name: /ホーム/ })
     let finish!: (response: Response) => void
     vi.mocked(fetch).mockReturnValueOnce(
@@ -176,7 +186,9 @@ describe('ホームの上部と明日の準備（日本時間）', () => {
     await act(async () => vi.advanceTimersByTimeAsync(60_000))
     expect(screen.getByRole('region', { name: /ホーム/ })).not.toHaveTextContent('準備できた！')
     expect(screen.getByLabelText('準備件数')).toHaveTextContent('0')
-    expect(calls.filter((c) => c.key === 'GET /api/prep/items?date=2026-12-21')).toHaveLength(1)
-    expect(screen.queryByRole('checkbox', { name: '帽子' })).not.toBeInTheDocument()
+    expect(calls.filter((c) => c.key === 'GET /api/prep/event-items?date=2026-12-21')).toHaveLength(
+      1,
+    )
+    expect(screen.queryByRole('checkbox', { name: /9:00 遠足.*帽子/ })).not.toBeInTheDocument()
   })
 })

@@ -158,7 +158,7 @@ function Packing({ draft, day, repeat, onChange }: Props) {
     <>
       <Note>
         {repeat && '初回のみ。'}
-        {date ? dayLabel(date) : '開始日'}の持ち物を家族で共有します。
+        {date ? dayLabel(date) : '開始日'}に始まるこの予定の持ち物を家族で共有します。
       </Note>
       {packing.length > 0 && (
         <div className="flex flex-wrap gap-2">
@@ -180,10 +180,14 @@ function Packing({ draft, day, repeat, onChange }: Props) {
         value={packingInput}
         set={(packingInput) => onChange({ ...draft, packingInput })}
         add={() => add(name)}
-        blocked={packing.includes(name)}
+        blocked={packing.includes(name) || packing.length >= 50}
       />
       {packing.includes(name) && <Note>この持ち物は選択済みです。</Note>}
-      <div className="flex flex-wrap gap-2">
+      {packing.length >= 50 && <Note>この回に登録できる持ち物は50点までです。</Note>}
+      <fieldset
+        disabled={packing.length >= 50}
+        className="flex flex-wrap gap-2 disabled:opacity-45"
+      >
         {suggestions
           .filter((t) => !packing.includes(t))
           .map((t) => (
@@ -197,7 +201,7 @@ function Packing({ draft, day, repeat, onChange }: Props) {
               {t}
             </button>
           ))}
-      </div>
+      </fieldset>
     </>
   )
 }

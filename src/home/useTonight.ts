@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { api } from '@/lib/api'
+import { ApiError, api } from '@/lib/api'
+import { type PrepScope, prepHeaders } from '@/prep/formPrep'
 
 export type PrepItem = {
   id: string
   title: string
+  eventTitle: string
+  startAt: number
+  allDay: boolean
+  token: string
   kind: 'submit' | 'lunch' | 'item'
   memberId: string | null
   checked: boolean
@@ -33,18 +38,31 @@ const initial = (key: string | null): Snapshot => ({
 export function useTonight(
   date: string | null,
   tick: number,
-  memberId?: string,
+  scope: PrepScope | null,
   night = true,
 ): TonightState {
   // 利用者・対象日・昼夜が変わったら、それまでの持ち物を引き継がない。
-  const key = date && JSON.stringify([memberId, date, night])
+  const { userId, memberId, familyId } = scope ?? {}
+  const key = date && scope && JSON.stringify([userId, memberId, familyId, date, night])
   const [data, setData] = useState(() => initial(key))
   const generation = useRef(0)
   const saving = useRef(false)
 
   useEffect(() => {
     setData(initial(key))
+    const invalidate = () => {
+      generation.current++
+      saving.current = false
+      setData({ ...initial(key), status: key ? 'error' : 'idle' })
+    }
+    const hide = () => {
+      if (document.visibilityState === 'hidden') invalidate()
+    }
+    document.addEventListener('visibilitychange', hide)
+    window.addEventListener('offline', invalidate)
     return () => {
+      window.removeEventListener('offline', invalidate)
+      document.removeEventListener('visibilitychange', hide)
       generation.current++
       saving.current = false
     }
@@ -52,16 +70,22 @@ export function useTonight(
 
   // 保存中は次の取り直しを保存後にまとめる。同日の再取得中は一覧を動かさない。
   const retry = useCallback(async () => {
-    if (!date || saving.current) return
+    if (!date || !userId || !memberId || !familyId || saving.current) return
+    if (!navigator.onLine) {
+      setData({ ...initial(key), status: 'error' })
+      return
+    }
     const mine = ++generation.current
     setData((prev) => (prev.key === key && prev.status === 'ok' ? prev : initial(key)))
     try {
-      const { items } = await api<{ items: PrepItem[] }>(`/prep/items?date=${date}`)
+      const { items } = await api<{ items: PrepItem[] }>(`/prep/event-items?date=${date}`, {
+        headers: prepHeaders({ userId, memberId, familyId }),
+      })
       if (mine === generation.current) setData({ ...initial(key), status: 'ok', items })
     } catch {
       if (mine === generation.current) setData({ ...initial(key), status: 'error' })
     }
-  }, [date, key])
+  }, [date, key, userId, memberId, familyId])
 
   useEffect(() => {
     void tick
@@ -73,10 +97,10 @@ export function useTonight(
   const toggle = async (id: string) => {
     if (current.status !== 'ok' || saving.current || current.pending) return
     const item = current.items.find((i) => i.id === id)
-    if (!item) return
+    if (!item || !scope) return
     const failed = { ...current, error: '保存できませんでした' }
     if (navigator.onLine === false) {
-      setData(failed)
+      setData({ ...initial(key), status: 'error' })
       return
     }
 
@@ -88,11 +112,18 @@ export function useTonight(
     const updated = { ...current, items, error: null }
     setData({ ...updated, pending: id })
     try {
-      await api(`/prep/items/${id}`, { method: 'PATCH', body: { checked } })
-    } catch {
+      await api(`/prep/event-items/${id}`, {
+        method: 'PATCH',
+        headers: prepHeaders(scope),
+        body: { checked, token: item.token },
+      })
+    } catch (e) {
       if (mine !== generation.current) return
       saving.current = false
-      setData(failed)
+      if (e instanceof ApiError && e.status < 500) {
+        setData({ ...initial(key), status: 'error' })
+        if (e.status === 409 || e.status === 404) void retry()
+      } else setData(failed)
       return
     }
     if (mine !== generation.current) return

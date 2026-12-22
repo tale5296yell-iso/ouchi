@@ -1,4 +1,4 @@
-import { Plus, TriangleAlert, X } from 'lucide-react'
+import { TriangleAlert } from 'lucide-react'
 import { useCallback, useEffect, useId, useState } from 'react'
 
 import { inFamilyOrder } from '@/family/memberOrder'
@@ -6,11 +6,14 @@ import type { GarbageData } from '@/garbage/types'
 import { iconOf, iconSrc, sceneOf } from '@/home/weatherScene'
 import type { HomeData } from '@/kondate/api/schema'
 import { hasAllergy } from '@/kondate/lib/allergen'
-import { ApiError, api } from '@/lib/api'
+import { api } from '@/lib/api'
 import { carTimeLabel, DAY, dayLabel, startOfDay, timeLabel, ymdOf } from '@/schedule/date'
 import { type CarView, type EventView, isDetailed, type Member } from '@/schedule/types'
 import type { Todo } from '@/todo/types'
-import { Button, Card, Note, Row, Section, SectionAction } from '@/ui/ui'
+import { Card, Note, Row, Section, SectionAction } from '@/ui/ui'
+import type { PrepScope } from './formPrep'
+import { usePackingScope } from './PackingScope'
+import { LegacyItems, TomorrowItems, useTomorrowItems } from './TomorrowItems'
 import { type DayForecast, needsUmbrella, weatherText } from './weather'
 
 /*
@@ -20,36 +23,7 @@ import { type DayForecast, needsUmbrella, weatherText } from './weather'
  * 起床の目安は本人だけ（サーバーも本人の分しか返さない）。未設定なら例の時刻を出さず、設定を促す。
  */
 
-type Item = {
-  id: string
-  memberId: string | null
-  kind: 'item' | 'submit' | 'lunch'
-  title: string
-  checked: boolean
-}
 type Weather = { area: string | null; areaName?: string; days: DayForecast[] | null }
-type Suggestion = Pick<Item, 'memberId' | 'kind' | 'title'>
-
-function suggestItems(forecast: DayForecast | undefined, events: EventView[], items: Item[]) {
-  const suggestions: Suggestion[] = []
-  if (forecast && needsUmbrella(forecast)) {
-    suggestions.push({ kind: 'item', title: '折りたたみ傘', memberId: null })
-  }
-  const lunches = new Set<string | null>()
-  for (const e of events) {
-    // 本人には非公開の件名も届く。家族で共有する提案には使わない。
-    if (e.visibility !== 'full' || !e.title.includes('遠足')) continue
-    if (/中止|延期|予備日|弁当は?(不要|なし)/.test(e.title)) continue
-    for (const id of e.memberIds.length ? e.memberIds : [null]) lunches.add(id)
-  }
-  for (const memberId of lunches) suggestions.push({ kind: 'lunch', title: 'お弁当', memberId })
-  // チェック済みや、持ち物として手入力した「お弁当」も含める。
-  return suggestions.filter(
-    (s) =>
-      !items.some((i) => i.memberId === s.memberId && i.kind !== 'submit' && i.title === s.title),
-  )
-}
-
 const field = 'min-h-11 rounded-xl border border-input bg-card px-3'
 const button = 'min-h-11 rounded-xl border border-input px-4 font-bold disabled:opacity-50'
 
@@ -61,31 +35,76 @@ export function tomorrowOf(nowSec: number): string {
 
 function useJson<T>(path: string, reload: number) {
   const [v, setV] = useState<
-    { path: string; ok: true; value: T } | { path: string; ok: false } | null
+    ({ path: string; reload: number } & ({ ok: true; value: T } | { ok: false })) | null
   >(null)
   useEffect(() => {
-    void reload
     let live = true
     api<T>(path)
-      .then((value) => live && setV({ path, ok: true, value }))
-      .catch(() => live && setV({ path, ok: false }))
+      .then((value) => live && setV({ path, reload, ok: true, value }))
+      .catch(() => live && setV({ path, reload, ok: false }))
     return () => {
       live = false
     }
   }, [path, reload])
-  // 日付が変わった直後に前日の予定や持ち物から提案しない。
-  return v?.path === path ? v : null
+  // 競合の直後に直前の予定から提案しない。
+  return v?.path === path && v.reload === reload ? v : null
 }
 
-export function PrepPage({
-  canEdit,
-  onNavigate,
-  now = Math.floor(Date.now() / 1000),
-}: {
+type Props = {
   canEdit: boolean
   onNavigate?: (path: string) => void
   now?: number
-}) {
+}
+
+export function PrepPage(props: Props) {
+  const scope = usePackingScope()
+  const [offline, setOffline] = useState(() => !navigator.onLine)
+  const [hidden, setHidden] = useState(document.hidden)
+  const [revision, setRevision] = useState(0)
+  const now = props.now ?? Math.floor(Date.now() / 1000)
+  const tomorrow = startOfDay(ymdOf(now + DAY))
+
+  // 圏外・別タブへの切替時は旧品や入力中の品名も破棄。復帰と日本時間の午前0時に取り直す。
+  useEffect(() => {
+    const resume = () => {
+      setOffline(!navigator.onLine)
+      setHidden(document.hidden)
+      setRevision((n) => n + 1)
+    }
+    const lost = () => setOffline(true)
+    const timer =
+      props.now === undefined ? window.setTimeout(resume, tomorrow * 1000 - Date.now()) : undefined
+    window.addEventListener('offline', lost)
+    window.addEventListener('online', resume)
+    document.addEventListener('visibilitychange', resume)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('offline', lost)
+      window.removeEventListener('online', resume)
+      document.removeEventListener('visibilitychange', resume)
+    }
+  }, [props.now, tomorrow])
+
+  if (!scope) return <p role="alert">ログイン状態を確認してください。</p>
+  if (hidden) return null
+  if (offline) return <p role="alert">通信が戻ると明日の準備を読み直します。</p>
+  const key = JSON.stringify([
+    scope.userId,
+    scope.memberId,
+    scope.familyId,
+    props.canEdit,
+    tomorrow,
+    revision,
+  ])
+  return <PrepContent key={key} {...props} scope={scope} now={now} />
+}
+
+function PrepContent({
+  canEdit,
+  onNavigate,
+  now,
+  scope,
+}: Props & { now: number; scope: PrepScope }) {
   const date = tomorrowOf(now)
   const day = ymdOf(now + DAY)
   const from = startOfDay(day)
@@ -96,7 +115,7 @@ export function PrepPage({
   const todos = useJson<{ todos: Todo[] }>('/todos', reload)
   const garbage = useJson<GarbageData>('/garbage?days=2', reload)
   const weather = useJson<Weather>('/weather', reload)
-  const items = useJson<{ items: Item[] }>(`/prep/items?date=${date}`, reload)
+  const packing = useTomorrowItems(scope, date, again)
   const meals = useJson<HomeData>(`/kondate/home?date=${date}`, reload)
   const family = useJson<{ members: Member[] }>('/family', reload)
   const members = family?.ok ? family.value.members : []
@@ -115,8 +134,7 @@ export function PrepPage({
       )
     : []
 
-  const list = items?.ok ? items.value.items : []
-  const done = list.filter((i) => i.checked).length
+  if (packing.denied) return <p role="alert">ログイン状態を確認してください。</p>
 
   return (
     <div className="flex flex-col gap-5">
@@ -138,7 +156,7 @@ export function PrepPage({
                     .join('・') || '家族'
                 : undefined
               return (
-                <li key={`${e.id}:${e.startAt}`}>
+                <li key={`${e.id}:${e.startAt}:${isDetailed(e) ? e.occurrenceKey : ''}`}>
                   <Row aside={who}>
                     <span className="line-clamp-2 break-words font-bold">
                       {isDetailed(e) ? e.title : '予定あり'}
@@ -221,45 +239,15 @@ export function PrepPage({
         </Quick>
       </section>
 
-      <Section
-        id="prep-items"
-        title="持ち物チェック"
-        action={
-          list.length > 0 && (
-            <span className="font-semibold text-(--tab-strong) text-sm">
-              {done} / {list.length}
-            </span>
-          )
-        }
-      >
-        {list.length > 0 && (
-          <div
-            role="progressbar"
-            aria-label="持ち物の進み具合"
-            aria-valuemin={0}
-            aria-valuemax={list.length}
-            aria-valuenow={done}
-            className="h-1.5 overflow-hidden rounded-full bg-ink/15"
-          >
-            <div
-              className="h-full rounded-full bg-(--tab-strong) transition-[width]"
-              style={{ width: `${(done / list.length) * 100}%` }}
-            />
-          </div>
-        )}
-        <SchoolItems
-          date={date}
-          items={items?.ok ? items.value.items : null}
-          suggestions={
-            canEdit && items?.ok
-              ? suggestItems(forecast, events?.ok ? events.value.events : [], list)
-              : []
-          }
-          members={members}
-          canEdit={canEdit}
-          onChanged={again}
-        />
-      </Section>
+      <TomorrowItems
+        packing={packing}
+        date={date}
+        forecast={forecast}
+        events={events?.ok ? events.value.events : []}
+        members={members}
+        canEdit={canEdit}
+        onNavigate={onNavigate}
+      />
 
       <Section
         id="prep-todos"
@@ -301,6 +289,7 @@ export function PrepPage({
           />
         </div>
       </details>
+      {canEdit && packing.data?.hasLegacy && <LegacyItems packing={packing} members={members} />}
     </div>
   )
 }
@@ -374,208 +363,6 @@ function Retry({ onRetry }: { onRetry: () => void }) {
       <button type="button" className={`${button} self-start`} onClick={onRetry}>
         もう一度
       </button>
-    </div>
-  )
-}
-
-const KIND_LABEL = { item: '持ち物', submit: '提出物', lunch: 'お弁当' } as const
-
-function SchoolItems({
-  date,
-  items,
-  suggestions,
-  members,
-  canEdit,
-  onChanged,
-}: {
-  date: string
-  items: Item[] | null
-  suggestions: Suggestion[]
-  members: Member[]
-  canEdit: boolean
-  onChanged: () => void
-}) {
-  const [kind, setKind] = useState<Item['kind']>('item')
-  const [title, setTitle] = useState('')
-  const [memberId, setMemberId] = useState('')
-  const [adding, setAdding] = useState(false)
-  const [message, setMessage] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const run = async (f: () => Promise<unknown>) => {
-    setBusy(true)
-    setMessage(null)
-    try {
-      await f()
-      onChanged()
-    } catch (e) {
-      setMessage((e as Error).message)
-      if (e instanceof ApiError && e.status === 409) onChanged()
-    } finally {
-      setBusy(false)
-    }
-  }
-  const nameOf = (mid: string | null) => members.find((m) => m.id === mid)?.displayName
-  const list = items ?? []
-  // 家族共通の提案に続けて、複数の予定から集めた提案も登録順に並べる。
-  const available = [
-    ...suggestions.filter((s) => s.memberId === null),
-    ...members.flatMap((m) => suggestions.filter((s) => s.memberId === m.id)),
-  ]
-  return (
-    <div className="flex flex-col gap-3">
-      {items && list.length === 0 && (
-        <Card padded>
-          <p className="text-ink/70">学校の持ち物・提出物・お弁当は、まだありません。</p>
-        </Card>
-      )}
-      {list.length > 0 && (
-        <Card as="ul">
-          {list.map((i) => (
-            <li key={i.id} className="ui-row flex items-center gap-2">
-              <label className="flex min-h-[3.375rem] flex-1 items-center gap-3">
-                <input
-                  type="checkbox"
-                  className="ui-check"
-                  checked={i.checked}
-                  disabled={busy}
-                  onChange={(e) =>
-                    run(() =>
-                      api(`/prep/items/${i.id}`, {
-                        method: 'PATCH',
-                        body: { checked: e.target.checked },
-                      }),
-                    )
-                  }
-                />
-                <span
-                  className={`min-w-0 flex-1 ${i.checked ? 'text-muted-foreground line-through' : ''}`}
-                >
-                  {i.title}
-                  {i.kind === 'submit' && (
-                    <span className="ml-1.5 rounded-full bg-(--tab-selected) px-2 py-0.5 text-(--tab-strong) text-xs">
-                      {KIND_LABEL[i.kind]}
-                    </span>
-                  )}
-                </span>
-                {nameOf(i.memberId) && (
-                  <span className="shrink-0 text-muted-foreground text-sm">
-                    {nameOf(i.memberId)}
-                  </span>
-                )}
-              </label>
-              {canEdit && (
-                <button
-                  type="button"
-                  className="-mr-2 grid size-11 shrink-0 place-items-center text-muted-foreground"
-                  disabled={busy}
-                  aria-label={`${i.title}を消す`}
-                  onClick={() => run(() => api(`/prep/items/${i.id}`, { method: 'DELETE' }))}
-                >
-                  <X aria-hidden className="size-4" />
-                </button>
-              )}
-            </li>
-          ))}
-        </Card>
-      )}
-      {canEdit && available.length > 0 && (
-        <Card as="section" aria-label="持ち物の提案" padded className="flex flex-col gap-3">
-          <h3 className="font-bold text-(--tab-strong)">持ち物の提案</h3>
-          {available.map((s) => {
-            const label = `${nameOf(s.memberId) ?? '家族'}の${s.title}`
-            return (
-              <div key={`${s.kind}:${s.memberId}`} className="flex flex-wrap items-center gap-2">
-                <div className="min-w-0 grow basis-40 break-words">
-                  <p className="font-semibold">{label}</p>
-                  <Note>{s.kind === 'lunch' ? '遠足に必要ですか？' : '雨や雪に備えて'}</Note>
-                </div>
-                <Button
-                  variant="soft"
-                  className="grow self-center"
-                  aria-label={`${label}を足す`}
-                  disabled={busy}
-                  onClick={() =>
-                    run(() =>
-                      api('/prep/items', { method: 'POST', body: { date, ...s, suggested: true } }),
-                    )
-                  }
-                >
-                  <Plus aria-hidden className="size-4" />
-                  足す
-                </Button>
-              </div>
-            )
-          })}
-        </Card>
-      )}
-      {canEdit && !adding && (
-        <Button variant="soft" onClick={() => setAdding(true)}>
-          <Plus aria-hidden className="size-4" />
-          持ち物・提出物・お弁当を足す
-        </Button>
-      )}
-      {canEdit && adding && (
-        <form
-          className="flex flex-wrap items-end gap-2 rounded-2xl bg-card/60 p-3"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void run(async () => {
-              await api('/prep/items', {
-                method: 'POST',
-                body: { date, kind, title, memberId: memberId || null },
-              })
-              setTitle('')
-            })
-          }}
-        >
-          <label className="flex flex-col gap-1">
-            <span className="text-sm">種類</span>
-            <select
-              className={field}
-              value={kind}
-              onChange={(e) => setKind(e.target.value as Item['kind'])}
-            >
-              <option value="item">持ち物</option>
-              <option value="submit">提出物</option>
-              <option value="lunch">お弁当</option>
-            </select>
-          </label>
-          {kind !== 'lunch' && (
-            <label className="flex min-w-32 flex-1 flex-col gap-1">
-              <span className="text-sm">中身</span>
-              <input
-                className={field}
-                value={title}
-                maxLength={60}
-                onChange={(e) => setTitle(e.target.value)}
-              />
-            </label>
-          )}
-          <label className="flex flex-col gap-1">
-            <span className="text-sm">だれの</span>
-            <select
-              className={field}
-              value={memberId}
-              onChange={(e) => setMemberId(e.target.value)}
-            >
-              <option value="">家族</option>
-              {members.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.displayName}
-                </option>
-              ))}
-            </select>
-          </label>
-          <Button type="submit" variant="soft" disabled={busy}>
-            足す
-          </Button>
-        </form>
-      )}
-      {message && (
-        <p role="alert" className="text-sm">
-          {message}
-        </p>
-      )}
     </div>
   )
 }

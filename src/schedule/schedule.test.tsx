@@ -418,6 +418,8 @@ describe('車の対応の再確認', () => {
   })
 })
 
+const target = { eventId: 'e1', startAt: S + 14 * 3600, token: 'v1' }
+const events = [{ ...target, title: 'スイミング', allDay: false, ambiguous: false }]
 describe('週間予定の持ち物', () => {
   afterEach(() => vi.unstubAllGlobals())
   it('共有予定を開いた時だけ準備を読み、同日でも非公開の予定には入口を付けない', async () => {
@@ -430,12 +432,14 @@ describe('週間予定の持ち物', () => {
           { id: 'e3', visibility: 'busy', startAt: S, endAt: S + 3600, mine: false, allDay: false },
         ]),
       'GET /api/family': () => Response.json({ members: MEMBERS }),
-      'GET /api/prep/items': () => Response.json({ items: [] }),
-      'POST /api/prep/packing': (init) => {
+      'GET /api/prep/event-items': () => Response.json({ events, items: [] }),
+      'POST /api/prep/event-items': (init) => {
         expect(new Headers(init?.headers).get('X-Prep-Family')).toBe('f1')
         return Response.json({
+          events,
           items: [
             {
+              ...target,
               id: 'p1',
               date: '2026-12-19',
               title: '水筒',
@@ -456,12 +460,12 @@ describe('週間予定の持ち物', () => {
     expect(calls.some((c) => c.key.includes('/prep/'))).toBe(false)
     await user.click(toggles[0])
     await user.click(await sheet.findByRole('button', { name: /水筒/ }))
-    await user.click(sheet.getByRole('button', { name: '1点を家族の持ち物に追加' }))
+    await user.click(sheet.getByRole('button', { name: '1点をこの予定に追加' }))
     expect(await sheet.findByRole('checkbox', { name: '水筒' })).not.toBeChecked()
     expect(calls.filter((c) => c.key.startsWith('POST'))).toEqual([
       {
-        key: 'POST /api/prep/packing',
-        body: { date: '2026-12-19', titles: ['水筒'] },
+        key: 'POST /api/prep/event-items',
+        body: { date: '2026-12-19', titles: ['水筒'], target },
       },
     ])
   })
@@ -496,7 +500,7 @@ describe('週表示で予定と買い物をつなぐ', () => {
           ],
         }),
       'GET /api/family': () => Response.json({ members: MEMBERS }),
-      'GET /api/prep/items': () => Response.json({ items: [] }),
+      'GET /api/prep/event-items': () => Response.json({ events, items: [] }),
       ...handlers,
     })
   }

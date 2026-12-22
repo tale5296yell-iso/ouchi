@@ -33,7 +33,7 @@ export type PendingPrep = Pick<PrepDraft, 'packing' | 'shopping'> & {
 // 予定は保存済み。成功したものを除いて返し、再試行でも同じ品のIDと予定の版を使う。
 export async function savePrep(pending: PendingPrep): Promise<PendingPrep | null> {
   const { scope, startAt, target } = pending
-  if (!target || target.startAt !== startAt)
+  if (!target?.eventId || !target.token || target.startAt !== startAt)
     return {
       ...pending,
       target: undefined,
@@ -41,6 +41,16 @@ export async function savePrep(pending: PendingPrep): Promise<PendingPrep | null
     }
 
   const rest: PendingPrep = { ...pending, shopping: [], problem: undefined }
+  function denied(): PendingPrep {
+    scope.onMismatch?.()
+    return {
+      scope,
+      startAt,
+      packing: [],
+      shopping: [],
+      problem: 'ログイン状態を確認してください。',
+    }
+  }
   function failed(e: unknown) {
     rest.problem =
       e instanceof ApiError && e.status !== 0
@@ -51,18 +61,19 @@ export async function savePrep(pending: PendingPrep): Promise<PendingPrep | null
   }
   if (pending.packing.length) {
     try {
-      await api('/prep/packing', {
+      await api('/prep/event-items', {
         method: 'POST',
         headers: prepHeaders(scope),
         body: { date: dateInput(startAt), titles: pending.packing, target },
       })
       rest.packing = []
     } catch (e) {
+      if (e instanceof ApiError && [401, 403].includes(e.status)) return denied()
       if (!failed(e) || (e instanceof ApiError && e.status === 409)) {
         return {
           ...rest,
           shopping: pending.shopping,
-          target: e instanceof ApiError && e.status === 409 ? undefined : target,
+          target: e instanceof ApiError && [404, 409].includes(e.status) ? undefined : rest.target,
         }
       }
     }
@@ -74,6 +85,7 @@ export async function savePrep(pending: PendingPrep): Promise<PendingPrep | null
         body: { memberId: scope.memberId, familyId: scope.familyId, ...target, ...item },
       })
     } catch (e) {
+      if (e instanceof ApiError && e.status === 401) return denied()
       rest.shopping.push(item)
       if (!failed(e)) {
         rest.shopping.push(...pending.shopping.slice(index + 1))

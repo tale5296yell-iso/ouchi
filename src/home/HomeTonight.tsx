@@ -1,6 +1,7 @@
 import { useId } from 'react'
 
 import { type DayForecast, weatherText } from '@/prep/weather'
+import { hhmm } from '@/schedule/date'
 import { Card, Section, SectionAction } from '@/ui/ui'
 import type { TonightState } from './useTonight'
 import { iconOf, iconSrc, sceneOf } from './weatherScene'
@@ -120,6 +121,9 @@ export function HomeTonight({
                   <span
                     className={`min-w-0 flex-1 ${item.checked ? 'text-muted-foreground line-through' : ''}`}
                   >
+                    <span className="block text-sm text-ink/70 wrap-anywhere">
+                      {item.allDay ? '終日' : hhmm(item.startAt)} {item.eventTitle}
+                    </span>
                     {item.title}
                     {item.kind === 'submit' && (
                       <span className="ml-1.5 inline-block rounded-full bg-home/10 px-2 py-0.5 text-home-strong text-xs">
