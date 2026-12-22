@@ -165,6 +165,46 @@ describe('買い物の同期', () => {
     expect((await read()).find((i) => i.id === 'next|w|a')).toMatchObject({ section: 'drinks' })
   })
 
+  it.each([true, false])(
+    '毎週への切替の書き込み直前に家族が売り場を変えたら、移行先も読み直す（新版 %s）',
+    async (modern) => {
+      const f = await family()
+      const t = 1_700_000_000_000
+      const row = { ...milk, list: 'next', manual: true, section: modern ? 'chilled' : 'dairy' }
+      const source = 'next|m|a'
+      const target = 'next|w|a'
+      const initial = [f.op(f.adminScope, 'add', source, row, t)]
+      if (!modern) {
+        // 以前の登録が残っていれば移行先は新規追加ではなく復元になる。
+        initial.push(
+          f.op(f.adminScope, 'add', target, row, t),
+          f.op(f.adminScope, 'delete', target, {}, t + 1),
+        )
+      }
+      await f.push(f.admin, initial)
+      const realBatch = f.env.DB.batch.bind(f.env.DB)
+      f.env.DB.batch = async (statements) => {
+        f.env.DB.batch = realBatch
+        await f.push(f.spouse, [
+          f.op(f.spouseScope, 'update', source, { section: 'drinks' }, t + 2),
+        ])
+        return realBatch(statements)
+      }
+      const ops = [
+        f.op(f.adminScope, 'delete', source, {}, t + 3),
+        f.op(f.adminScope, 'add', target, { ...row, inheritSection: modern }, t + 3),
+      ]
+      await f.push(f.admin, modern ? ops : ops.reverse())
+      const res = await api(f.env, f.admin, '/kondate/shopping/changes?since=0&aisles=11')
+      const { items } = (await res.json()) as { items: ShoppingRow[] }
+      expect(items.find((i) => i.id === source)?.deletedAt).toBe(t + 3)
+      expect(items.find((i) => i.id === target)).toMatchObject({
+        section: 'drinks',
+        deletedAt: null,
+      })
+    },
+  )
+
   it('足した品目が家族の別の人に届き、チェックした人は認証済みの本人になる', async () => {
     const f = await family()
     const T = 1_700_000_000_000
