@@ -2,6 +2,27 @@ import { expand, parseRule } from './rrule'
 
 type Guard = { sql: string; args: unknown[] }
 
+/** 買い物と持ち物は同じ時刻差と規則で新しい回へ移す。 */
+export function remapKeys(
+  keys: number[],
+  firstKey: number,
+  next: { startAt: number; rrule: string | null },
+) {
+  const rule = parseRule(next.rrule)
+  const delta = next.startAt - firstKey
+  const last = keys.reduce((max, k) => Math.max(max, k), firstKey) + delta
+  const valid = new Set(rule ? expand(rule, next.startAt, 1, next.startAt, last + 1) : [])
+  const targets: Record<number, number> = {}
+  const lost: number[] = []
+  for (const k of keys) {
+    // 単発はキー0。繰り返しを単発に戻すとき、先頭以外の品はまとめない。
+    if (!rule && k === firstKey) targets[k] = 0
+    else if (valid.has(k + delta)) targets[k] = k + delta
+    else lost.push(k)
+  }
+  return { targets, lost }
+}
+
 /** 「すべての回」と「この回以降」で、買い物の関連だけを例外と同じ時刻差で移す。 */
 export async function moveShoppingLinks(
   db: D1Database,
@@ -17,18 +38,11 @@ export async function moveShoppingLinks(
     .prepare(`SELECT DISTINCT occurrence_key AS k FROM event_shopping WHERE ${scope}`)
     .bind(...args)
     .all<{ k: number }>()
-  const rule = parseRule(next.rrule)
-  const delta = next.startAt - firstKey
-  const last = results.reduce((max, row) => Math.max(max, row.k), firstKey) + delta
-  const valid = new Set(rule ? expand(rule, next.startAt, 1, next.startAt, last + 1) : [])
-  const targets: Record<number, number> = {}
-  const lost: number[] = []
-  for (const { k } of results) {
-    // 単発はキー0。繰り返しを単発に戻すとき、先頭以外の品はまとめない。
-    if (!rule && k === firstKey) targets[k] = 0
-    else if (valid.has(k + delta)) targets[k] = k + delta
-    else lost.push(k)
-  }
+  const { targets, lost } = remapKeys(
+    results.map(({ k }) => k),
+    firstKey,
+    next,
+  )
 
   // 予定と同じ一括処理の中だけで負の値に退避し、新旧のキーが重なっても衝突させない。
   // 読んだ後に別の回への関連が増えた場合、対応表にないキーはNULLとなる。

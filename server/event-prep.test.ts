@@ -52,7 +52,7 @@ async function family() {
     })
   const pack = (target: unknown, date = '2027-01-11') =>
     app.request(
-      `${APP}/api/prep/packing`,
+      `${APP}/api/prep/event-items`,
       {
         method: 'POST',
         headers: { cookie, origin: APP, 'content-type': 'application/json', ...scope },
@@ -111,7 +111,7 @@ describe('予定の保存に続けて準備する', () => {
     expect((await pack(prepTarget)).status).toBe(409)
     await save(`/${event.id}`, 'PATCH', { version: 2, visibility: 'private' })
     expect((await pack(moved.prepTarget, '2027-01-12')).status).toBe(409)
-    expect(db.prepare('SELECT id FROM prep_items').all()).toEqual([])
+    expect(db.prepare('SELECT id FROM event_packing').all()).toEqual([])
   })
 
   it('照合後から一括登録までに予定の版が変わっても持ち物を登録しない', async () => {
@@ -123,7 +123,7 @@ describe('予定の保存に続けて準備する', () => {
       return batch(statements)
     }
     expect((await pack(prepTarget)).status).toBe(409)
-    expect(db.prepare('SELECT id FROM prep_items').all()).toEqual([])
+    expect(db.prepare('SELECT id FROM event_packing').all()).toEqual([])
   })
 
   it('この回の移動後は実際の開始で紐づけ、分割先では新しい予定の初回を使う', async () => {

@@ -264,11 +264,24 @@ function toBody(d: Draft, once: boolean): Record<string, unknown> | string {
 
 type Status =
   | { kind: 'idle' }
+  | { kind: 'denied' }
   | { kind: 'saving' }
   | { kind: 'error'; message: string }
   | { kind: 'conflict'; latest: DetailedEvent | null }
   | { kind: 'car'; conflicts: CarView[] }
   | { kind: 'split'; affected: number[] }
+  | { kind: 'packing'; token: string; count: number; remove: boolean; confirmedExceptions: boolean }
+
+function packingConfirmation(e: unknown) {
+  if (!(e instanceof ApiError) || e.status !== 409) return
+  const error = e.data.error as { code?: string } | undefined
+  const value = e.data.packingConfirmation as { token?: string; count?: number } | undefined
+  if (error?.code !== 'packing_confirmation' || typeof value?.token !== 'string' || !value.token)
+    return
+  if (typeof value.count !== 'number' || !Number.isSafeInteger(value.count) || value.count < 1)
+    return
+  return { token: value.token, count: value.count }
+}
 
 const field = 'ui-field min-w-0'
 const presets = [
@@ -300,7 +313,7 @@ export function EventForm({
   const once = mode === 'occurrence'
   /** この回以降（event は繰り返しの中身に、この回の時刻と識別子を入れた物） */
   const split = mode === 'split'
-  const [draft, setDraft] = useState(() => draftOf(event, day))
+  const [draft, changeDraft] = useState(() => draftOf(event, day))
   const [prep, setPrep] = useState(emptyPrep)
   const [pending, setPending] = useState<PendingPrep | null>(null)
   const hasPrep = prep.packing.length > 0 || prep.shopping.length > 0
@@ -329,11 +342,32 @@ export function EventForm({
   const [source, setSource] = useState(event)
   const version = source?.version
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
+  // 確認した内容が変われば、消える回と品数をサーバーでもう一度確かめる。
+  const resetConfirmation = () => {
+    if (status.kind === 'packing' || status.kind === 'split') setStatus({ kind: 'idle' })
+  }
+  const setDraft: typeof changeDraft = (next) => {
+    resetConfirmation()
+    changeDraft(next)
+  }
   useEffect(() => {
-    if (status.kind === 'error' || (!event && status.kind === 'car')) {
+    if (status.kind === 'packing' || status.kind === 'split') {
+      alert.current?.focus()
+    } else if (status.kind === 'error' || (!event && status.kind === 'car')) {
       alert.current?.scrollIntoView?.({ block: 'start' })
     }
   }, [event, status])
+  useEffect(() => {
+    if (status.kind !== 'packing') return
+    const clear = () => setStatus({ kind: 'idle' })
+    if (document.hidden || !navigator.onLine) clear()
+    document.addEventListener('visibilitychange', clear)
+    window.addEventListener('offline', clear)
+    return () => {
+      document.removeEventListener('visibilitychange', clear)
+      window.removeEventListener('offline', clear)
+    }
+  }, [status.kind])
   const [confirmDelete, setConfirmDelete] = useState(false)
   /** 自分への通知（予定の全体。この回だけ・この回以降の編集では出さない）。saved は保存済みの値 */
   const withReminder = mode === 'event'
@@ -354,8 +388,17 @@ export function EventForm({
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }))
 
   /** 失敗を、入力を残したまま知らせる */
-  const fail = (e: unknown) => {
-    if (e instanceof ApiError && e.status === 409 && Array.isArray(e.data.affected)) {
+  const fail = (e: unknown, remove = false, confirmedExceptions = false) => {
+    const confirmation = packingConfirmation(e)
+    const code = e instanceof ApiError && (e.data.error as { code?: string } | undefined)?.code
+    if (e instanceof ApiError && (e.status === 401 || code === 'scope_changed')) {
+      setPrep(emptyPrep)
+      setStatus({ kind: 'denied' })
+      prepScope?.onMismatch?.()
+    } else if (confirmation) {
+      setConfirmDelete(false)
+      setStatus({ kind: 'packing', ...confirmation, remove, confirmedExceptions })
+    } else if (e instanceof ApiError && e.status === 409 && Array.isArray(e.data.affected)) {
       setStatus({ kind: 'split', affected: e.data.affected as number[] })
     } else if (e instanceof ApiError && e.status === 409 && Array.isArray(e.data.conflicts)) {
       setStatus({ kind: 'car', conflicts: e.data.conflicts as CarView[] })
@@ -377,10 +420,11 @@ export function EventForm({
     }
   }
 
-  const save = async (d: Draft = draft, confirm = false) => {
+  const save = async (d: Draft = draft, confirm = false, packingToken?: string) => {
     if (
       status.kind === 'saving' ||
       status.kind === 'conflict' ||
+      (status.kind === 'packing' && !packingToken) ||
       (status.kind === 'split' && !confirm)
     )
       return
@@ -401,7 +445,10 @@ export function EventForm({
       })
       return
     }
-    const headers = scope && hasPrep ? prepHeaders(scope) : undefined
+    const scopeHeaders = scope && hasPrep ? prepHeaders(scope) : undefined
+    const headers = packingToken
+      ? { ...scopeHeaders, 'X-Packing-Confirmation': packingToken }
+      : scopeHeaders
     type Receipt = { prepTarget?: PrepTarget }
     const finish = async (receipt: Receipt) => {
       const startAt = body.startAt as number
@@ -470,12 +517,13 @@ export function EventForm({
       }
       await finish(r)
     } catch (e) {
-      fail(e)
+      fail(e, false, confirm)
     }
   }
 
-  const remove = async () => {
-    if (!event) return
+  const remove = async (packingToken?: string) => {
+    if (!event || status.kind === 'saving' || status.kind === 'conflict') return
+    const headers = packingToken ? { 'X-Packing-Confirmation': packingToken } : undefined
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       fail(new ApiError(0, ''))
       return
@@ -485,17 +533,29 @@ export function EventForm({
       if (once) {
         await api(`/events/${event.id}/occurrences/${event.occurrenceKey}`, {
           method: 'PUT',
+          headers,
           body: { version, cancelled: true },
         })
       } else {
-        await api(`/events/${event.id}?version=${version}`, { method: 'DELETE' })
+        await api(`/events/${event.id}?version=${version}`, { method: 'DELETE', headers })
       }
       onDeleted()
     } catch (e) {
-      fail(e)
+      fail(e, true)
     }
   }
 
+  if (status.kind === 'denied')
+    return (
+      <section>
+        <h2 id="event-form-title" role="alert">
+          ログイン状態を確認してください。
+        </h2>
+        <button type="button" className="min-h-11 text-schedule-strong" onClick={onCancel}>
+          一覧に戻って読み直す
+        </button>
+      </section>
+    )
   if (pending)
     return <PrepRecovery pending={pending} onDone={() => onSaved({ startAt: pending.startAt })} />
 
@@ -772,6 +832,11 @@ export function EventForm({
             <p className="mt-2 text-ink/75 text-sm" aria-live="polite">
               {VISIBILITY_LABELS[draft.visibility].note}
             </p>
+            {source?.visibility === 'full' && draft.visibility !== 'full' && (
+              <p role="status" className="mt-2 rounded-xl bg-kondate/10 p-3 text-sm">
+                保存すると、この予定の持ち物は家族の一覧と件数から外れ、チェックや変更もできなくなります。「内容まで共有」に戻すと再び表示されます。
+              </p>
+            )}
           </fieldset>
         </div>
       )}
@@ -792,7 +857,10 @@ export function EventForm({
       {prepScope && draft.visibility === 'full' && (
         <FormPreparation
           draft={prep}
-          onChange={setPrep}
+          onChange={(next) => {
+            resetConfirmation()
+            setPrep(next)
+          }}
           day={draft.startDate}
           repeat={repeating && !once}
           scope={prepScope}
@@ -846,7 +914,10 @@ export function EventForm({
               <ReminderSelect
                 allDay={draft.allDay}
                 value={reminder.value}
-                onChange={(v) => setReminder({ ...reminder, value: v })}
+                onChange={(v) => {
+                  resetConfirmation()
+                  setReminder({ ...reminder, value: v })
+                }}
               />
             </div>
           )}
@@ -862,7 +933,7 @@ export function EventForm({
       {status.kind === 'conflict' && (
         <div role="alert" className="flex flex-col gap-2 rounded-xl bg-kondate/10 p-3">
           <p className="font-bold">ほかの端末で先に変わりました。上書きしていません。</p>
-          {once && status.latest && (
+          {(once || !status.latest) && (
             // 競合時に返る予定は繰り返しの初回。この回の時刻や車の有無で編集し直すには一覧を読み直す。
             <button
               type="button"
@@ -981,7 +1052,10 @@ export function EventForm({
           <button
             type="submit"
             disabled={
-              status.kind === 'saving' || status.kind === 'conflict' || status.kind === 'split'
+              status.kind === 'saving' ||
+              status.kind === 'conflict' ||
+              status.kind === 'split' ||
+              status.kind === 'packing'
             }
             className="min-h-12 rounded-xl bg-schedule-strong font-bold text-on-strong disabled:opacity-50"
           >
@@ -998,8 +1072,52 @@ export function EventForm({
         </div>
       </div>
 
+      {status.kind === 'packing' && (
+        <div
+          ref={alert}
+          role="alert"
+          tabIndex={-1}
+          className="flex flex-col gap-3 rounded-xl bg-kondate/10 p-3"
+        >
+          <p className="font-bold">
+            {status.remove
+              ? once
+                ? 'この回を取り消すと'
+                : source?.rrule
+                  ? 'すべての回を消すと'
+                  : 'この予定を消すと'
+              : 'この変更でなくなる回と一緒に'}
+            、持ち物も{status.count}点消えます。
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="min-h-11 rounded-xl bg-todo-strong px-4 font-bold text-on-strong"
+              onClick={() =>
+                status.remove
+                  ? void remove(status.token)
+                  : void save(draft, status.confirmedExceptions, status.token)
+              }
+            >
+              {status.remove ? '持ち物も消す' : '持ち物を消して保存する'}
+            </button>
+            <button
+              type="button"
+              className="min-h-11 rounded-xl border border-input bg-card px-4 font-bold"
+              onClick={() => setStatus({ kind: 'idle' })}
+            >
+              中止する
+            </button>
+          </div>
+        </div>
+      )}
       {status.kind === 'split' && (
-        <div role="alert" className="flex flex-col gap-2 rounded-xl bg-kondate/10 p-3">
+        <div
+          ref={alert}
+          role="alert"
+          tabIndex={-1}
+          className="flex flex-col gap-2 rounded-xl bg-kondate/10 p-3"
+        >
           <p className="font-bold">新しい繰り返しに当てはまらない回があります</p>
           <p className="text-sm">
             次の回の「この回だけ」の変更・取消は、保存すると消えます：
@@ -1017,12 +1135,14 @@ export function EventForm({
 
       {event &&
         !split &&
+        status.kind !== 'packing' &&
+        status.kind !== 'conflict' &&
         (confirmDelete ? (
           <div className="flex flex-col gap-2 rounded-xl border border-todo/40 p-3">
             <p>
               {once
                 ? 'この回だけを取り消しますか？（ほかの回は残ります）'
-                : draft.repeat !== 'none'
+                : source?.rrule
                   ? 'すべての回を消しますか？'
                   : 'この予定を消しますか？'}
             </p>
@@ -1050,11 +1170,7 @@ export function EventForm({
             onClick={() => setConfirmDelete(true)}
             className="min-h-11 self-start px-1 text-todo-strong underline"
           >
-            {once
-              ? 'この回を取り消す'
-              : draft.repeat !== 'none'
-                ? 'すべての回を消す'
-                : 'この予定を消す'}
+            {once ? 'この回を取り消す' : source?.rrule ? 'すべての回を消す' : 'この予定を消す'}
           </button>
         ))}
     </form>

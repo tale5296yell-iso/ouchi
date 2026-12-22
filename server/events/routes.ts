@@ -16,6 +16,7 @@ import { nowSec } from '../lib/crypto'
 import { isJstMidnight, MAX_LENGTH, MAX_RANGE, minuteAt } from '../lib/time'
 import { text } from '../lib/validate'
 import { type Exception, occurrences, occurrenceTimes } from './occurrences'
+import { eventBatch } from './packing'
 import { countBefore, isOccurrence, jstYmd, lastEnd, parseRule, withEnd } from './rrule'
 import { indexExceptions, scheduleQueries } from './schedule'
 import { type EventRecord, type EventView, projectEventFor, type Visibility } from './share'
@@ -858,7 +859,7 @@ events.patch('/:id', async (c) => {
     rec.version,
     ...done.args,
   )
-  let changed = 0
+  let changed = false
   try {
     // 例外は消してから入れ直す（ずらした先が、別の回の元の識別子と重なることがあるため）
     const xGuard: Cond = {
@@ -929,7 +930,14 @@ events.patch('/:id', async (c) => {
             xGuard,
           )
         : []
-    const results = await db.batch([
+    const change = {
+      operation: 'update' as const,
+      key: rec.rrule ? rec.startAt : 0,
+      next: f,
+      newId: id,
+      car: carIn,
+    }
+    const result = await eventBatch(c, rec, change, [
       ...carStmts,
       ...xStmts,
       ...offStmts,
@@ -938,11 +946,12 @@ events.patch('/:id', async (c) => {
       ...memberStatements(c, id, f.memberIds, rec.version, done),
       update,
     ])
-    changed = results[results.length - 1]?.meta.changes ?? 0
+    if (typeof result !== 'boolean') return result
+    changed = result
   } catch (error) {
     if (shoppingLinksChanged(error)) return conflict(c, rec)
     // 同じ回の予約が同時に作られた（一意の制約）など。batch は丸ごと戻っている
-    changed = 0
+    changed = false
   }
   if (!changed) {
     const cur = await findVisible(c, id)
@@ -966,7 +975,7 @@ events.delete('/:id', async (c) => {
   const now = nowSec()
   const db = c.env.DB
   // 予定を消したら、紐づく車の予約も取り消す（同じ batch。予定の版が合うときだけ）
-  const [, , r] = await db.batch([
+  const changed = await eventBatch(c, own.rec, { operation: 'delete' }, [
     db
       .prepare(
         `UPDATE car_reservations SET status = 'cancelled', version = version + 1, updated_at = ?
@@ -988,7 +997,8 @@ events.delete('/:id', async (c) => {
       )
       .bind(now, now, id, c.get('user').id, own.rec.version),
   ])
-  if (!r?.meta.changes) {
+  if (typeof changed !== 'boolean') return changed
+  if (!changed) {
     const cur = await findVisible(c, id)
     return cur ? conflict(c, cur) : notFound(c)
   }
@@ -1176,7 +1186,8 @@ events.put('/:id/occurrences/:key', async (c) => {
       }
     }
   }
-  const results = await db.batch([
+  const operation = row[0] === 'cancelled' ? 'cancel' : 'edit'
+  const changed = await eventBatch(c, rec, { operation, key }, [
     db
       .prepare(
         `INSERT INTO event_exceptions (event_id, occurrence_key, kind, start_at, end_at, title,
@@ -1203,8 +1214,8 @@ events.put('/:id/occurrences/:key', async (c) => {
       )
       .bind(now, id, c.get('user').id, rec.version),
   ])
-  const upd = results[results.length - 1]
-  if (!upd?.meta.changes) {
+  if (typeof changed !== 'boolean') return changed
+  if (!changed) {
     const cur = await findVisible(c, id)
     return cur ? conflict(c, cur) : notFound(c)
   }
@@ -1377,7 +1388,8 @@ events.post('/:id/split', async (c) => {
       args: g,
     },
   )
-  const batch = db.batch([
+  const change = { operation: 'split' as const, key, next: nf, car: carIn, newId }
+  const batch = eventBatch(c, rec, change, [
     db
       .prepare(
         `INSERT INTO events (id, family_id, owner_user_id, visibility, title, location, memo, category,
@@ -1481,11 +1493,12 @@ events.post('/:id/split', async (c) => {
         rec.version,
       ),
   ])
-  const results = await batch.catch((error) => {
-    if (shoppingLinksChanged(error)) return []
+  const changed = await batch.catch((error) => {
+    if (shoppingLinksChanged(error)) return false
     throw error
   })
-  if (!results[results.length - 1]?.meta.changes) {
+  if (typeof changed !== 'boolean') return changed
+  if (!changed) {
     const cur = await findVisible(c, id)
     return cur ? conflict(c, cur) : notFound(c)
   }

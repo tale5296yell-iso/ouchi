@@ -1,10 +1,19 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-
+import type { ComponentProps } from 'react'
 import { tabFromPath, titleOfPath } from '@/app/tabs'
+import { PackingScope } from '@/prep/PackingScope'
 import { route } from '@/test/route'
 import Guide from './Guide'
-import { LifeMenu } from './LifeMenu'
+import { LifeMenu as Menu } from './LifeMenu'
+
+function LifeMenu(props: ComponentProps<typeof Menu>) {
+  return (
+    <PackingScope.Provider value={{ userId: 'u1', memberId: 'm1', familyId: 'f1' }}>
+      <Menu {...props} />
+    </PackingScope.Provider>
+  )
+}
 
 /* 暮らしのタブの入口（段階U の U-3） */
 
@@ -17,7 +26,7 @@ describe('暮らしの入口', () => {
       'GET /api/kondate/items': () => Response.json({ items: [{ low: true }, { low: false }] }),
       'GET /api/kondate/home?date=2027-01-10': () =>
         Response.json({ date: '2027-01-10', shopping: { total: 9, checked: 2 } }),
-      'GET /api/prep/items': () =>
+      'GET /api/prep/event-items': () =>
         Response.json({ items: [{ checked: true }, { checked: false }, { checked: false }] }),
       'GET /api/garbage': () =>
         Response.json({
@@ -52,7 +61,7 @@ describe('暮らしの入口', () => {
 
   it('未設定の項目は追加へ誘導し、こんだて利用前を買い物の完了扱いにしない', async () => {
     route({
-      'GET /api/prep/items': () => Response.json({ items: [] }),
+      'GET /api/prep/event-items': () => Response.json({ items: [] }),
       'GET /api/garbage': () => Response.json({ days: [], rules: [] }),
       'GET /api/kondate/items': () => Response.json({ items: [] }),
       'GET /api/kondate/home': () =>
@@ -70,7 +79,7 @@ describe('暮らしの入口', () => {
     const nav = vi.fn()
     const fail = () => Response.json({}, { status: 500 })
     route({
-      'GET /api/prep/items': fail,
+      'GET /api/prep/event-items': fail,
       'GET /api/garbage': fail,
       'GET /api/kondate/items': () => Response.json({ items: [{ low: false }] }),
       'GET /api/kondate/home': () => Response.json({ date: '2027-01-10' }),
@@ -87,8 +96,10 @@ describe('暮らしの入口', () => {
     try {
       vi.setSystemTime(new Date('2027-01-10T23:59:59+09:00'))
       const calls = route({
-        'GET /api/prep/items?date=2027-01-11': () => Response.json({ items: [{ checked: true }] }),
-        'GET /api/prep/items?date=2027-01-12': () => Response.json({ items: [{ checked: false }] }),
+        'GET /api/prep/event-items?date=2027-01-11': () =>
+          Response.json({ items: [{ checked: true }] }),
+        'GET /api/prep/event-items?date=2027-01-12': () =>
+          Response.json({ items: [{ checked: false }] }),
         'GET /api/garbage': () =>
           Response.json({
             days: [{ date: '2027-01-11', names: ['資源ゴミ'] }],

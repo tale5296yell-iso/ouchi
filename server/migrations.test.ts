@@ -38,6 +38,17 @@ describe('移行', () => {
           'REFERENCES KONDATE_SHOPPING_ITEMS(FAMILY_ID, ID));',
         )
       }
+      if (f === '0020_event_packing.sql') {
+        // トリガーの発火条件だけを除外。本文で既存行に書き込めないことも確認する。
+        expect(sql.match(/BEGIN\s+SELECT RAISE\(ABORT, ''\);\s+END;/g)).toHaveLength(4)
+        statements = sql
+          .replace(/CREATE TRIGGER FREEZE_PREP_(UPDATE|DELETE) BEFORE \1 ON PREP_ITEMS/g, '')
+          .replace(
+            'CREATE TRIGGER PROTECT_EVENT_PACKING BEFORE UPDATE OF UPDATED_AT, RRULE, START_AT, END_AT, VISIBILITY, DELETED_AT ON EVENTS',
+            '',
+          )
+        expect(statements).not.toMatch(/\bINSERT\s+INTO\b/)
+      }
       expect(statements, f).not.toMatch(/\b(DROP|DELETE|UPDATE|RENAME|REPLACE)\b/)
       for (const m of sql.matchAll(/ALTER\s+TABLE\s+\w+\s+(\w+)/g)) expect(m[1], f).toBe('ADD')
     }
@@ -69,6 +80,8 @@ describe('移行', () => {
       'devices',
       'event_exceptions',
       'event_members',
+      'event_packing',
+      'event_packing_guard',
       'event_reminders',
       'event_shopping',
       'events',
