@@ -9,7 +9,7 @@ import { DAY, dateInput, hhmm, startOfDay, timeLabel, ymdOf } from '@/schedule/d
 import { isDetailed, type Member } from '@/schedule/types'
 import { useDisplay } from '@/settings/display'
 import { dueLabel, END_OF_DAY, groupTodos } from '@/todo/group'
-import type { Todo } from '@/todo/types'
+import { REPEAT_LABELS, type Todo } from '@/todo/types'
 import { Card, Note, Row, Section, SectionAction } from '@/ui/ui'
 import { HomeKondate } from './HomeKondate'
 import type { SheetTarget } from './HomeSheets'
@@ -239,8 +239,10 @@ export function HomeToday({
   // 省略した行も含め、今日の一覧に載る物だけを数える。
   const groups = todos.status === 'ok' ? groupTodos(todos.value.todos, now) : null
   const list = groups
-    ? [...groups.overdue, ...groups.today, ...groups.repeating.filter((t) => t.repeat === 'daily')]
+    ? [...groups.overdue, ...groups.today, ...groups.repeating, ...groups.later, ...groups.noDue]
     : []
+  const isRequest = (t: Todo) =>
+    t.kind === 'assigned' && !t.mine && !!feed.viewerId && t.assigneeMemberId === feed.viewerId
   const saving = list.some((t) => pending[doneKey(t)] !== undefined)
   const left = list.filter((t) => !saved(t)).length
   const todoSection = (
@@ -274,23 +276,21 @@ export function HomeToday({
       {todos.status === 'error' && <Failed what="やること" onRetry={retry} />}
       {todos.status === 'ok' &&
         (() => {
-          // 緊急・期限切れは通常の2件とは別に残す。完了直後に隠すと取り消せなくなる。
+          // 自分への依頼は枠外でも残す。完了直後は取り消せるよう同じ場所に残す。
           let normal = 0
-          const visible =
-            size === 'normal'
-              ? list.slice(0, MAX_TODOS)
-              : expanded
-                ? list
-                : list.filter((t) => {
-                    if (t.priority === 3 || (t.dueAt !== null && t.dueAt < now)) return true
-                    normal += 1
-                    return normal <= 2 || saved(t) || pending[doneKey(t)] !== undefined
-                  })
-          const hidden = list.length - visible.length
+          const collapsed = list.filter((t, index) => {
+            const pinned = isRequest(t) || saved(t) || pending[doneKey(t)] !== undefined
+            if (size === 'normal') return index < MAX_TODOS || pinned
+            if (t.priority === 3 || (t.dueAt !== null && t.dueAt < now) || isRequest(t)) return true
+            normal++
+            return normal <= 2 || pinned
+          })
+          const visible = expanded ? list : collapsed
+          const hidden = list.length - collapsed.length
           if (list.length === 0)
             return (
               <Card padded>
-                <p className="text-ink/70">今日のやることはありません。</p>
+                <p className="text-ink/70">未完了のやることはありません。</p>
               </Card>
             )
           return (
@@ -300,19 +300,23 @@ export function HomeToday({
                   const requested = pending[doneKey(t)]
                   const checked = requested ?? saved(t)
                   const assignee = t.assigneeMemberId ? byId(t.assigneeMemberId) : undefined
+                  const request = isRequest(t) && !checked
+                  const owner = request ? byId(t.ownerMemberId) : undefined
                   const personal = t.kind === 'personal'
                   const overdue = t.dueAt !== null && t.dueAt < now
                   const When = t.repeat ? Repeat2 : Clock3
                   const when =
                     t.dueAt === null
-                      ? '毎日'
-                      : t.dueAt < from
+                      ? t.repeat
+                        ? REPEAT_LABELS[t.repeat]
+                        : '期限なし'
+                      : t.dueAt < from || t.dueAt >= from + DAY
                         ? dueLabel(t.dueAt)
                         : t.dueAt - from === END_OF_DAY
                           ? '今日まで'
                           : `${hhmm(t.dueAt)} まで`
                   return (
-                    <li key={t.id}>
+                    <li key={t.id} data-request={request}>
                       <label className="home-task" data-complete={checked}>
                         <input
                           type="checkbox"
@@ -322,6 +326,12 @@ export function HomeToday({
                           onChange={() => void complete(t)}
                         />
                         <span className="home-task-copy">
+                          {request && (
+                            <span className="home-request">
+                              {owner && <MemberAvatar member={owner} size="small" />}
+                              <span>{owner?.displayName ?? '家族'}からのお願い</span>
+                            </span>
+                          )}
                           <span className="home-task-title">
                             {t.priority === 3 && (
                               <span className="mr-1 rounded bg-todo-strong px-1.5 text-on-strong text-xs">
@@ -340,7 +350,9 @@ export function HomeToday({
                           {assignee ? (
                             <>
                               <MemberAvatar member={assignee} size="medium" />
-                              <span>{assignee.displayName}</span>
+                              <span>
+                                {assignee.id === feed.viewerId ? '自分' : assignee.displayName}
+                              </span>
                             </>
                           ) : personal ? (
                             <>
@@ -361,26 +373,16 @@ export function HomeToday({
                   )
                 })}
               </Card>
-              {hidden > 0 &&
-                (size === 'small' ? (
-                  <button
-                    type="button"
-                    className="min-h-11 self-start px-2 font-bold text-home-strong underline underline-offset-4"
-                    onClick={() => setExpanded(true)}
-                  >
-                    ほか {hidden} 件をすべて見る
-                  </button>
-                ) : onNavigate ? (
-                  <button
-                    type="button"
-                    className="min-h-11 self-start font-bold text-home-strong text-sm"
-                    onClick={() => onNavigate('/todo', { fromHome: true })}
-                  >
-                    ほか {hidden} 件をTodoで見る
-                  </button>
-                ) : (
-                  <Note>ほか {hidden} 件</Note>
-                ))}
+              {hidden > 0 ? (
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  className="min-h-11 self-center px-2 font-bold text-home-strong"
+                  onClick={() => setExpanded(!expanded)}
+                >
+                  {expanded ? '折りたたむ' : `ほか ${hidden} 件をすべて見る`}
+                </button>
+              ) : null}
             </>
           )
         })()}

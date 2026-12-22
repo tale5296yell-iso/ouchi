@@ -38,7 +38,17 @@ export function useHomeFeed(me: Me, onMismatch: () => void, initiallyExpanded = 
   const tomorrow = me.member ? dateInput(now + DAY) : null
   const tonightDate = jstHour(now) >= 20 ? tomorrow : null
   const prep = useTonight(tomorrow, tick, me.member?.id, !!tonightDate)
-  return { now, tick, schedule, meals, prep, tonightDate, expanded, setExpanded }
+  return {
+    viewerId: me.member?.id,
+    now,
+    tick,
+    schedule,
+    meals,
+    prep,
+    tonightDate,
+    expanded,
+    setExpanded,
+  }
 }
 
 export type HomeFeed = ReturnType<typeof useHomeFeed>
