@@ -9,7 +9,10 @@ import { matchRule, normalizeFoodName } from './foodCatalog'
 
 export { normalizeFoodName }
 
-export function findNgMatches(ingredients: Ingredient[], ngFoods: NgFood[]): NgMatch[] {
+export function findNgMatches<T extends Pick<Ingredient, 'name'>>(
+  ingredients: T[],
+  ngFoods: NgFood[],
+): NgMatch[] {
   const matches: NgMatch[] = []
   for (const ng of ngFoods) {
     const { terms, excludes } = matchRule(ng.name)

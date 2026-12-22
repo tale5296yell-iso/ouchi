@@ -54,6 +54,31 @@ const milk = {
 }
 
 describe('買い物の同期', () => {
+  it('11分類は家族で同期し、旧版では見える分類に寄せ、数量変更で売り場を失わない', async () => {
+    const f = await family()
+    const time = 1_700_000_000_000
+    const push = await api(f.env, f.admin, '/kondate/shopping/ops?aisles=11', 'POST', {
+      ops: [
+        f.op(f.adminScope, 'add', 'a', { ...milk, section: 'drinks' }, time),
+        f.op(f.adminScope, 'add', 'next|w|b', { ...milk, list: 'next', section: 'chilled' }, time),
+      ],
+    })
+    expect(push.status).toBe(200)
+    expect((await f.pull(f.spouse)).items.map((i) => i.section).sort()).toEqual(['dairy', 'pantry'])
+    const old = await f.push(f.spouse, [
+      f.op(f.spouseScope, 'update', 'a', { quantity: 3, section: 'pantry' }, time + 1),
+    ])
+    expect(old.items[0]).toMatchObject({ quantity: 3, section: 'pantry' })
+    const res = await api(f.env, f.spouse, '/kondate/shopping/changes?since=0&aisles=11')
+    const { items } = (await res.json()) as { items: ShoppingRow[] }
+    expect(items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'a', quantity: 3, section: 'drinks' }),
+        expect.objectContaining({ id: 'next|w|b', section: 'chilled' }),
+      ]),
+    )
+  })
+
   it('足した品目が家族の別の人に届き、チェックした人は認証済みの本人になる', async () => {
     const f = await family()
     const T = 1_700_000_000_000

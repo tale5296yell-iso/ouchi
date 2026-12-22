@@ -56,6 +56,25 @@ export const sectionIds = [
 export const SectionIdSchema = z.enum(sectionIds)
 export type SectionId = z.infer<typeof SectionIdSchema>
 
+// 買い物で選び直した売り場を旧分類やレシピ由来の値と区別する。
+// 旧端末の送信待ち、購入済みの印、レシピの材料は従来の値のまま読める。
+export const aisleIds = [
+  'vegetables',
+  'meatFish',
+  'chilled',
+  'bakery',
+  'freezer',
+  'staples',
+  'groceries',
+  'snacks',
+  'drinks',
+  'supplies',
+  'care',
+] as const
+export type AisleId = (typeof aisleIds)[number]
+export const ShoppingSectionIdSchema = z.enum([...sectionIds, ...aisleIds])
+export type ShoppingSectionId = z.infer<typeof ShoppingSectionIdSchema>
+
 export const IngredientSchema = z.object({
   name: z.string(),
   quantity: z.number().nullable(),

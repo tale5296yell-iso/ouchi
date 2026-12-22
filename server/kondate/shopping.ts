@@ -2,7 +2,12 @@ import { zValidator } from '@hono/zod-validator'
 import { type Context, Hono } from 'hono'
 import { z } from 'zod'
 
-import { SectionIdSchema, type ShoppingOp } from '@/kondate/api/schema'
+import {
+  type AisleId,
+  type SectionId,
+  type ShoppingOp,
+  ShoppingSectionIdSchema,
+} from '@/kondate/api/schema'
 import { applyShoppingOp, type SyncedShoppingItem } from '@/kondate/lib/shoppingMerge'
 import type { AppEnv } from '../env'
 import { autoAddLow } from './items'
@@ -38,7 +43,7 @@ const OpSchema = z.object({
       name: z.string().max(60).optional(),
       quantity: z.number().finite().nullable().optional(),
       unit: z.string().max(20).optional(),
-      section: SectionIdSchema.optional(),
+      section: ShoppingSectionIdSchema.optional(),
       forRecipes: z.array(z.string().max(100)).max(20).optional(),
       manual: z.boolean().optional(),
       checked: z.boolean().optional(),
@@ -71,6 +76,25 @@ type Row = {
 }
 
 export type ShoppingRow = SyncedShoppingItem & { seq: number }
+
+// 更新前の端末では未知の売り場の品が消えるため、旧版に返すときだけ従来の値に寄せる。
+const legacy: Record<AisleId, SectionId> = {
+  vegetables: 'produce',
+  meatFish: 'meat',
+  chilled: 'dairy',
+  bakery: 'bread',
+  freezer: 'frozen',
+  staples: 'bread',
+  groceries: 'seasoning',
+  snacks: 'pantry',
+  drinks: 'pantry',
+  supplies: 'household',
+  care: 'household',
+}
+function compatible(row: ShoppingRow, modern: boolean) {
+  if (modern || !Object.hasOwn(legacy, row.section)) return row
+  return { ...row, section: legacy[row.section as AisleId] }
+}
 
 const COLUMNS = `id, list, name, quantity, unit, section, for_recipes AS forRecipes, manual, checked,
   checked_by_member_id AS checkedBy, checked_at_ms AS checkedAt, created_at_ms AS createdAt,
@@ -189,7 +213,12 @@ async function write(
  * 変更を品目ごとに当てて書く（端末の送信待ちと、サーバーの日用品の操作の両方が使う）。
  * ほかの書き込みと競合した品目だけ、読み直して当て直す。触った品目の今の行を返す
  */
-export async function syncOps(db: D1Database, familyId: string, sorted: ShoppingOp[]) {
+export async function syncOps(
+  db: D1Database,
+  familyId: string,
+  sorted: ShoppingOp[],
+  modern = true,
+) {
   const ids = [...new Set(sorted.map((o) => o.itemId))]
   let pending = ids
   for (let attempt = 0; attempt < MAX_RETRY && pending.length > 0; attempt++) {
@@ -198,8 +227,25 @@ export async function syncOps(db: D1Database, familyId: string, sorted: Shopping
     const changed = new Map<string, SyncedShoppingItem>()
     for (const op of sorted.filter((o) => pending.includes(o.itemId))) {
       const prev = changed.get(op.itemId) ?? current.get(op.itemId) ?? null
-      const next = applyShoppingOp(prev, op, now)
-      if (next && next !== prev) changed.set(op.itemId, next)
+      // 旧端末が数量などと一緒に同じ売り場を送り返しても、本人が選んだ細かい分類を保つ。
+      const keep =
+        !modern &&
+        prev &&
+        op.kind === 'update' &&
+        Object.hasOwn(legacy, prev.section) &&
+        op.payload.section === legacy[prev.section as AisleId]
+      const next = applyShoppingOp(
+        prev,
+        keep ? { ...op, payload: { ...op.payload, section: prev.section } } : op,
+        now,
+      )
+      if (next && next !== prev) {
+        // 在庫は従来の分類のみを扱う。新しい買い物の値を受け取っても在庫一覧から消さない。
+        if (next.list === 'home' && Object.hasOwn(legacy, next.section)) {
+          next.section = legacy[next.section as AisleId]
+        }
+        changed.set(op.itemId, next)
+      }
     }
     pending = await write(db, familyId, changed, current)
   }
@@ -233,7 +279,8 @@ shopping.post(
             o.kind === 'check' || (o.kind === 'add' && o.payload.checked) ? me.memberId : null,
         },
       }))
-    const after = await syncOps(db, me.familyId, sorted)
+    const modern = c.req.query('aisles') === '11'
+    const after = await syncOps(db, me.familyId, sorted, modern)
     // 自動で足した日用品の行のチェックを、在庫に反映する・取り消す（5-2）
     const touched = await reconcilePurchases(db, me.familyId, [...after.keys()])
     // 個数を減らした日用品は、残り少なければ買い物リストへ（5-1）
@@ -246,7 +293,7 @@ shopping.post(
     return c.json({
       acceptedOpIds: own.map((o) => o.opId),
       rejectedOpIds,
-      items: [...after.values()],
+      items: [...after.values()].map((row) => compatible(row, modern)),
     })
   },
 )
@@ -264,7 +311,8 @@ shopping.get(
     )
       .bind(c.get('me').familyId, since, PAGE)
       .all<Row>()
-    const items = results.map(toItem)
+    const modern = c.req.query('aisles') === '11'
+    const items = results.map((r) => compatible(toItem(r), modern))
     const cursor = items.length > 0 ? (items[items.length - 1]?.seq ?? since) : since
     return c.json({ items, cursor, more: items.length === PAGE })
   },

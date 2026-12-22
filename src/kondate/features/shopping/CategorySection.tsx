@@ -1,11 +1,11 @@
-import { ChevronDown, ShoppingBasket } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 import { useId, useState } from 'react'
 
-import type { Member, NgFood } from '@/kondate/api'
+import type { AisleId, Member, NgFood } from '@/kondate/api'
 import type { ShoppingItem } from '@/kondate/db'
+import { aisles } from '@/kondate/lib/aisles'
 import { findNgMatches } from '@/kondate/lib/allergen'
 import { normalizeFoodName } from '@/kondate/lib/foodCatalog'
-import { sectionById } from '@/kondate/lib/sections'
 import { cn } from '@/kondate/lib/utils'
 import { ShoppingRow } from './ShoppingRow'
 
@@ -18,8 +18,7 @@ import { ShoppingRow } from './ShoppingRow'
 type RowItem = ShoppingItem & { weekly?: boolean }
 
 type Props = {
-  /** 売り場を指定しない場合は、両週のリストに並ぶ手動・毎週品目のまとまり */
-  sectionId?: ShoppingItem['section']
+  sectionId: AisleId
   items: RowItem[]
   settling: ReadonlySet<string>
   members: Map<string, Member>
@@ -53,7 +52,7 @@ export function CategorySection({
   const [doneOpen, setDoneOpen] = useState(false)
   const listId = useId()
   const doneId = useId()
-  const section = sectionId ? sectionById[sectionId] : { label: '毎週・手動追加', emoji: null }
+  const section = aisles[sectionId]
 
   // チェック直後の品目は、端末への保存が終わる前から「チェック済み」として見せる（楽観的な表示）
   const shown = items.map((i) => (settling.has(i.id) && !i.checked ? { ...i, checked: true } : i))
@@ -90,14 +89,16 @@ export function CategorySection({
           aria-expanded={open}
           aria-controls={listId}
           onClick={() => setOpen(!open)}
-          className="flex min-h-12 w-full items-center gap-3 px-4 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          className="flex min-h-12 w-full items-center gap-2 px-3 py-2 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
         >
           <span aria-hidden className="text-2xl">
-            {section.emoji ?? <ShoppingBasket className="size-5 text-kondate-strong" />}
+            {section.emoji}
           </span>
-          <span className="flex-1 font-heading text-base font-bold">{section.label}</span>
-          <span className="text-sm text-muted-foreground tabular-nums">
-            {remaining === 0 ? 'そろった' : `残り ${remaining}`}
+          <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-1">
+            <span className="text-balance font-heading text-base font-bold">{section.label}</span>
+            <span className="shrink-0 text-sm text-muted-foreground tabular-nums">
+              {remaining === 0 ? 'そろった' : `残り ${remaining}`}
+            </span>
           </span>
           <ChevronDown
             aria-hidden
@@ -111,8 +112,8 @@ export function CategorySection({
 
       {open && (
         <div id={listId} className="border-t px-1 pb-1">
-          {!sectionId ? <ul>{shown.map(row)}</ul> : active.length > 0 && <ul>{active.map(row)}</ul>}
-          {sectionId && done.length > 0 && (
+          {active.length > 0 && <ul>{active.map(row)}</ul>}
+          {done.length > 0 && (
             <div className={cn(active.length > 0 && 'border-t')}>
               <button
                 type="button"

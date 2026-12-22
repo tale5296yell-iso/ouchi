@@ -1,4 +1,4 @@
-import type { SectionId } from '@/kondate/api/schema'
+import type { SectionId, ShoppingSectionId } from '@/kondate/api/schema'
 import { normalizeFoodName } from '@/kondate/lib/foodCatalog'
 
 /*
@@ -232,9 +232,9 @@ const common: Array<[SectionId, string[]]> = [
   ],
 ]
 
-export type GrocerySuggestion = { name: string; section: SectionId; used: boolean }
+export type GrocerySuggestion = { name: string; section: ShoppingSectionId; used: boolean }
 
-const catalog: GrocerySuggestion[] = common.flatMap(([section, names]) =>
+const catalog = common.flatMap(([section, names]) =>
   names.map((name) => ({ name, section, used: false })),
 )
 
@@ -244,7 +244,7 @@ const catalog: GrocerySuggestion[] = common.flatMap(([section, names]) =>
  */
 export function suggestGroceries(
   query: string,
-  used: Array<{ name: string; section: SectionId }>,
+  used: Array<{ name: string; section: ShoppingSectionId }>,
   max = 8,
 ): GrocerySuggestion[] {
   const q = normalizeFoodName(query.trim())
@@ -273,8 +273,10 @@ export function suggestGroceries(
   return hits.slice(0, max)
 }
 
+const byName = new Map(catalog.map((c) => [normalizeFoodName(c.name), c.section]))
+
 /** 一覧にある名前なら、その売り場 */
 export function catalogSection(name: string): SectionId | null {
   const n = normalizeFoodName(name)
-  return catalog.find((c) => normalizeFoodName(c.name) === n)?.section ?? null
+  return byName.get(n) ?? null
 }

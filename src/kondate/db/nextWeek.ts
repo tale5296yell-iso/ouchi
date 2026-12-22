@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import type { SectionId } from '@/kondate/api/schema'
+import type { ShoppingSectionId } from '@/kondate/api/schema'
 import { addDays, fromLocalDate, startOfWeek, today } from '@/kondate/lib/date'
 import { normalizeFoodName } from '@/kondate/lib/foodCatalog'
 import { newId } from '@/kondate/lib/id'
@@ -143,7 +143,7 @@ export type NewNextItem = {
   name: string
   quantity: number | null
   unit: string
-  section: SectionId
+  section: ShoppingSectionId
 }
 
 const unchecked = { checked: false, checkedBy: null, checkedAt: null }

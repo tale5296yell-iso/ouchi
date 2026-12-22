@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 
-import type { SectionId } from '@/kondate/api/schema'
+import type { ShoppingSectionId } from '@/kondate/api/schema'
 import { newId } from '@/kondate/lib/id'
 import { onWipe, opScope } from '@/kondate/scope'
 import { db, type OutboxOp, type PantryItem, type ShoppingItem } from './index'
@@ -57,7 +57,7 @@ export type NewShoppingItem = {
   name: string
   quantity: number | null
   unit: string
-  section: SectionId
+  section: ShoppingSectionId
   /** どの料理の材料か（「AI に頼む」で献立の材料から入れたとき） */
   forRecipes?: string[]
 }
@@ -251,7 +251,7 @@ type ItemInput = {
   name: string
   quantity: number | null
   unit: string
-  section: SectionId
+  section: ShoppingSectionId
   forRecipes?: string[]
 }
 
@@ -354,7 +354,7 @@ export async function chatContextNames(): Promise<{
 
 const HISTORY_MAX = 100
 
-type NameRecord = { name: string; section: SectionId }
+type NameRecord = { name: string; section: ShoppingSectionId }
 
 /*
  * 使った名前（買い物リストを消したあとも候補に出すため）。新しいものが先。
@@ -365,7 +365,7 @@ onWipe(() => {
   history = []
 })
 
-export function rememberItemName(name: string, section: SectionId) {
+export function rememberItemName(name: string, section: ShoppingSectionId) {
   history = [{ name, section }, ...history.filter((r) => r.name !== name)].slice(0, HISTORY_MAX)
 }
 

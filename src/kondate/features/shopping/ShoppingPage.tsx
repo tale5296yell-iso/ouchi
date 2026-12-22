@@ -22,10 +22,10 @@ import {
   useShoppingItems,
 } from '@/kondate/db/shopping'
 import { useIsOffline } from '@/kondate/db/sync'
+import { groupByAisle } from '@/kondate/lib/aisles'
 import { startOfWeek } from '@/kondate/lib/date'
 import { normalizeFoodName } from '@/kondate/lib/foodCatalog'
 import { useOperatorId } from '@/kondate/lib/operator'
-import { sections } from '@/kondate/lib/sections'
 import { readJson, writeJson } from '@/kondate/lib/storage'
 import { useToday } from '@/kondate/lib/useToday'
 import { cn } from '@/kondate/lib/utils'
@@ -236,24 +236,20 @@ function BuyList({ pantryKeys }: { pantryKeys: ReadonlySet<string> }) {
             </div>
           )}
 
-          {sections.map((s) => {
-            const rows = items.filter((i) => i.section === s.id)
-            if (rows.length === 0) return null
-            return (
-              <CategorySection
-                key={s.id}
-                sectionId={s.id}
-                items={rows}
-                settling={settling}
-                members={members}
-                ngFoods={ngFoods}
-                pantryKeys={pantryKeys}
-                onToggle={toggle}
-                onEdit={(item) => setSheet({ open: true, item })}
-                onDelete={(item) => void remove(item)}
-              />
-            )
-          })}
+          {groupByAisle(items).map(({ id, rows }) => (
+            <CategorySection
+              key={id}
+              sectionId={id}
+              items={rows}
+              settling={settling}
+              members={members}
+              ngFoods={ngFoods}
+              pantryKeys={pantryKeys}
+              onToggle={toggle}
+              onEdit={(item) => setSheet({ open: true, item })}
+              onDelete={(item) => void remove(item)}
+            />
+          ))}
 
           {/* 右下の追加ボタンで最後の行が隠れないように */}
           <div aria-hidden className="h-16" />

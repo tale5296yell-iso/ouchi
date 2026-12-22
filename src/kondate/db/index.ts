@@ -1,6 +1,6 @@
 import Dexie, { type EntityTable } from 'dexie'
 
-import type { SectionId } from '@/kondate/api/schema'
+import type { ShoppingSectionId } from '@/kondate/api/schema'
 import { onWipe, type Scope, scopeName } from '@/kondate/scope'
 
 /*
@@ -14,7 +14,7 @@ export type ShoppingItem = {
   name: string
   quantity: number | null
   unit: string
-  section: SectionId
+  section: ShoppingSectionId
   /** どの料理のための材料か（表示用）。手で追加したものは空 */
   forRecipes: string[]
   manual: boolean
@@ -40,7 +40,7 @@ export type PantryItem = {
   name: string
   quantity: number
   unit: string
-  section: SectionId
+  section: ShoppingSectionId
 }
 
 /**
@@ -56,7 +56,7 @@ export type NextMark = {
   name: string
   quantity: number | null
   unit: string
-  section: SectionId
+  section: ShoppingSectionId
   forRecipes: string[]
   checked: boolean
   checkedBy: string | null
