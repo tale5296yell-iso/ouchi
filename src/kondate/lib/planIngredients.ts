@@ -102,9 +102,15 @@ export function planShoppingItems(
           quantity: ing.quantity,
           unit: ing.unit,
           section: ing.section,
+          aisle: ing.aisle,
           forRecipes: [recipe.name],
         })
         continue
+      }
+      // 同名をまとめるときは旧版の推測より、登録された最初の11分類を優先。
+      if (!prev.aisle && ing.aisle) {
+        prev.aisle = ing.aisle
+        prev.section = ing.section
       }
       if (!prev.forRecipes.includes(recipe.name)) prev.forRecipes.push(recipe.name)
       if (prev.quantity !== null && ing.quantity !== null && prev.unit === ing.unit) {

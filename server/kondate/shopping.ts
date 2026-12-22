@@ -2,12 +2,8 @@ import { zValidator } from '@hono/zod-validator'
 import { type Context, Hono } from 'hono'
 import { z } from 'zod'
 
-import {
-  type AisleId,
-  type SectionId,
-  type ShoppingOp,
-  ShoppingSectionIdSchema,
-} from '@/kondate/api/schema'
+import { type AisleId, type ShoppingOp, ShoppingSectionIdSchema } from '@/kondate/api/schema'
+import { legacySections as legacy } from '@/kondate/lib/aisles'
 import { applyShoppingOp, type SyncedShoppingItem } from '@/kondate/lib/shoppingMerge'
 import type { AppEnv } from '../env'
 import { autoAddLow } from './items'
@@ -79,19 +75,6 @@ type Row = {
 export type ShoppingRow = SyncedShoppingItem & { seq: number }
 
 // 更新前の端末では未知の売り場の品が消えるため、旧版に返すときだけ従来の値に寄せる。
-const legacy: Record<AisleId, SectionId> = {
-  vegetables: 'produce',
-  meatFish: 'meat',
-  chilled: 'dairy',
-  bakery: 'bread',
-  freezer: 'frozen',
-  staples: 'bread',
-  groceries: 'seasoning',
-  snacks: 'pantry',
-  drinks: 'pantry',
-  supplies: 'household',
-  care: 'household',
-}
 function compatible(row: ShoppingRow, modern: boolean) {
   if (modern || !Object.hasOwn(legacy, row.section)) return row
   return { ...row, section: legacy[row.section as AisleId] }

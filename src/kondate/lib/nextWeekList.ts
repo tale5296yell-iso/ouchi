@@ -130,7 +130,7 @@ export function nextIngredients(entries: PlannedEntry[], week: string): NextIngr
       name: i.name,
       quantity: i.quantity,
       unit: i.unit,
-      section: i.section,
+      section: i.aisle ?? i.section,
       forRecipes: i.forRecipes ?? [],
     }),
   )

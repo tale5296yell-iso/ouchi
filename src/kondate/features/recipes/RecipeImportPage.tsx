@@ -32,13 +32,14 @@ import { Skeleton } from '@/kondate/components/ui/skeleton'
 import { toast } from '@/kondate/components/ui/sonner'
 import { Textarea } from '@/kondate/components/ui/textarea'
 import { formatQuantity } from '@/kondate/features/shopping/ShoppingRow'
+import { ingredientAisle, recipeSections } from '@/kondate/lib/aisles'
 import { hasAllergy } from '@/kondate/lib/allergen'
 import { newId } from '@/kondate/lib/id'
 import { prepareRecipeImage } from '@/kondate/lib/image'
 import { sampleRecipeText } from '@/kondate/lib/recipeText'
-import { sectionById } from '@/kondate/lib/sections'
 import { familyServings, parseServingsInput } from '@/kondate/lib/servings'
 import { cn } from '@/kondate/lib/utils'
+import { RecipeAisleSelect } from './RecipeAisleSelect'
 import { ServingsField } from './ServingsField'
 import { recipeEmojis as emojis, TagPicker } from './TagPicker'
 
@@ -311,6 +312,10 @@ function Preview({
   photos: Photo[]
   onBack: () => void
 }) {
+  // 同じ材料が複数行に分かれる場合も、選んだ売り場はその行だけに適用する。
+  const [rows, setRows] = useState(() =>
+    preview.ingredients.map((ing) => ({ key: newId(), ing, aisle: ingredientAisle(ing) })),
+  )
   const [name, setName] = useState(preview.name)
   const [emoji, setEmoji] = useState(emojis[0])
   const [minutes, setMinutes] = useState(preview.minutes?.toString() ?? '')
@@ -342,7 +347,10 @@ function Preview({
         servings: servingsNum,
         tags,
         rating: null,
-        ingredients: preview.ingredients.map(({ raw: _raw, ...i }) => i),
+        ingredients: rows.map(({ ing: { raw: _raw, ...i }, aisle }) => ({
+          ...i,
+          ...(aisle === ingredientAisle(i) ? { aisle } : recipeSections(i.name, aisle)),
+        })),
         steps: preview.steps,
         kidsNote: null,
         imported: true,
@@ -465,13 +473,12 @@ function Preview({
           材料
         </h2>
         <ul className="flex flex-col divide-y rounded-lg border bg-card">
-          {preview.ingredients.map((ing) => {
+          {rows.map(({ key, ing, aisle }) => {
             const ng = ngByName.get(ing.name)
             const qty = formatQuantity(ing)
-            const section = sectionById[ing.section]
             return (
               <li
-                key={`${ing.raw}-${ing.name}`}
+                key={key}
                 className={cn(
                   'flex flex-col gap-1 px-4 py-3',
                   ng?.severity === 'allergy' && 'bg-destructive-soft',
@@ -499,21 +506,24 @@ function Preview({
                   </span>
                   {qty && <span className="tabular-nums text-muted-foreground">{qty}</span>}
                 </div>
-                <div className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="text-muted-foreground">
-                    <span aria-hidden>{section.emoji} </span>
-                    売り場: {section.label}
+                {ing.raw !== ing.name && (
+                  <span className="inline-flex items-center gap-1 self-start rounded-full border border-input bg-card px-2.5 py-0.5 text-sm">
+                    <span className="sr-only">表記をそろえました: </span>
+                    {ing.raw}
+                    <ArrowRight aria-hidden className="size-3.5" />
+                    <span className="sr-only">から</span>
+                    {ing.name}
                   </span>
-                  {ing.raw !== ing.name && (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-input bg-card px-2.5 py-0.5">
-                      <span className="sr-only">表記をそろえました: </span>
-                      {ing.raw}
-                      <ArrowRight aria-hidden className="size-3.5" />
-                      <span className="sr-only">から</span>
-                      {ing.name}
-                    </span>
-                  )}
-                </div>
+                )}
+                <RecipeAisleSelect
+                  ingredient={ing.name}
+                  value={aisle}
+                  onChange={(value) =>
+                    setRows((list) =>
+                      list.map((row) => (row.key === key ? { ...row, aisle: value } : row)),
+                    )
+                  }
+                />
               </li>
             )
           })}
@@ -539,18 +549,21 @@ function Preview({
             {problem}
           </p>
         )}
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={onBack}>
+        <div className="@container flex gap-2">
+          <Button className="@max-[19rem]:px-2" variant="outline" onClick={onBack}>
             <ArrowLeft aria-hidden />
             戻る
           </Button>
           <Button
-            className="flex-1"
+            className="flex-1 @max-[19rem]:px-2"
+            aria-label="この内容で登録する"
             disabled={problem !== null || save.isPending}
             onClick={() => void onSave()}
           >
             <Check aria-hidden />
-            この内容で登録する
+            <span>
+              <span className="@max-[17rem]:sr-only">この内容で</span>登録する
+            </span>
           </Button>
         </div>
       </div>

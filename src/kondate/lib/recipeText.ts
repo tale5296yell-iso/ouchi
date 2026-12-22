@@ -1,5 +1,5 @@
 import type { ImportedIngredient } from '@/kondate/api/schema'
-import { guessSection } from './sections'
+import { aisleFor, recipeSections } from './aisles'
 import { findServings, stripServings } from './servings'
 
 /*
@@ -107,7 +107,7 @@ export function parseIngredientLine(line: string): ImportedIngredient | null {
     }
   }
   const name = normalizeIngredientName(rawName)
-  return { raw: rawName, name, quantity, unit, section: guessSection(name) }
+  return { raw: rawName, name, quantity, unit, ...recipeSections(name, aisleFor(name)) }
 }
 
 export type ParsedRecipeText = {

@@ -82,6 +82,35 @@ describe('こんだての利用開始', () => {
 })
 
 describe('レシピ', () => {
+  it('旧画面で数量を編集しても同じ材料の新売り場を失わず、別の材料には継承しない', async () => {
+    const { env, admin, open } = await family()
+    open()
+    const ingredients = [
+      { name: 'うどん', quantity: 1, unit: '玉', section: 'bread', aisle: 'chilled' },
+      { name: 'チョコ', quantity: 2, unit: '枚', section: 'pantry', aisle: 'snacks' },
+    ]
+    const saved = (await (
+      await api(env, admin, '/kondate/recipes', 'POST', { ...egg, ingredients })
+    ).json()) as RecipeWithNg
+    expect(saved.ingredients).toEqual(ingredients)
+    const res = await api(env, admin, `/kondate/recipes/${saved.id}`, 'PUT', {
+      ...egg,
+      ingredients: [
+        { name: '海苔', quantity: 1, unit: '枚', section: 'pantry' },
+        { name: 'うどん', quantity: 3, unit: '玉', section: 'bread' },
+      ],
+    })
+    expect(((await res.json()) as RecipeWithNg).ingredients).toEqual([
+      { name: '海苔', quantity: 1, unit: '枚', section: 'pantry' },
+      { ...ingredients[0], quantity: 3 },
+    ])
+    const bad = await api(env, admin, `/kondate/recipes/${saved.id}`, 'PUT', {
+      ...egg,
+      ingredients: [{ ...ingredients[0], aisle: 'unknown' }],
+    })
+    expect(bad.status).toBe(400)
+  })
+
   it('登録・一覧・書き換え・削除ができ、家族の別の人にも見える', async () => {
     const { env, db, admin, familyId, open } = await family()
     open()

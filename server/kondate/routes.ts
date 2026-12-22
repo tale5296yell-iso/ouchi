@@ -3,7 +3,12 @@ import { type Context, Hono } from 'hono'
 import { createMiddleware } from 'hono/factory'
 import { type ZodType, z } from 'zod'
 
-import { memoFor, type RecipeInput, RecipeInputSchema } from '@/kondate/api/schema'
+import {
+  IngredientSchema,
+  memoFor,
+  type RecipeInput,
+  RecipeInputSchema,
+} from '@/kondate/api/schema'
 import { withFavorite } from '@/kondate/lib/recipeTags'
 import { requireMember, requireUser } from '../auth/require'
 import type { AppEnv } from '../env'
@@ -30,7 +35,7 @@ kondate.use('*', async (c, next) => {
   c.header('Cache-Control', 'no-store')
 })
 
-const apiError = (c: Context, status: 400 | 403 | 404, code: string, message: string) =>
+const apiError = (c: Context, status: 400 | 403 | 404 | 409, code: string, message: string) =>
   c.json({ error: { code, message } }, status)
 
 function validJson<T extends ZodType>(schema: T) {
@@ -151,6 +156,28 @@ kondate.put('/recipes/:id', validJson(RecipeInputSchema), async (c) => {
   const id = c.req.param('id')
   const input = c.req.valid('json')
   if (tooLarge(input)) return apiError(c, 400, 'bad_request', '送った内容が大きすぎます')
+  // 旧版は編集画面で材料を組み直すため、11分類を送り返せない。
+  // 名前の一致する行だけ引き継ぐ。途中で家族が更新した場合は古い分類で上書きしない。
+  let base: string | null = null
+  if (input.ingredients.some((i) => !i.aisle)) {
+    const original = await db
+      .prepare('SELECT ingredients FROM kondate_recipes WHERE id = ? AND family_id = ?')
+      .bind(id, familyId)
+      .first<{ ingredients: string }>()
+    if (!original) return apiError(c, 404, 'not_found', 'レシピが見つかりません')
+    base = original.ingredients
+    const previous = IngredientSchema.array().parse(JSON.parse(base))
+    for (const item of input.ingredients) {
+      const index = previous.findIndex((i) => i.name === item.name)
+      if (index < 0) continue
+      const [stored] = previous.splice(index, 1)
+      if (!item.aisle && stored?.aisle) {
+        item.aisle = stored.aisle
+        item.section = stored.section
+      }
+    }
+    if (tooLarge(input)) return apiError(c, 400, 'bad_request', '送った内容が大きすぎます')
+  }
   const now = nowSec()
   const [updated] = await db.batch([
     db
@@ -158,7 +185,7 @@ kondate.put('/recipes/:id', validJson(RecipeInputSchema), async (c) => {
         `UPDATE kondate_recipes
             SET name = ?, emoji = ?, minutes = ?, servings = COALESCE(?, servings), tags = ?,
                 rating = ?, ingredients = ?, steps = ?, kids_note = ?, imported = ?, updated_at = ?
-          WHERE id = ? AND family_id = ?`,
+          WHERE id = ? AND family_id = ? AND (? IS NULL OR ingredients = ?)`,
       )
       .bind(
         input.name.trim(),
@@ -174,13 +201,16 @@ kondate.put('/recipes/:id', validJson(RecipeInputSchema), async (c) => {
         now,
         id,
         familyId,
+        base,
+        base,
       ),
     // 材料が変わると、献立の照合に使う版も進める（4.13）
     bumpVersion(db, familyId, now),
   ])
-  if (!updated?.meta.changes) return apiError(c, 404, 'not_found', 'レシピが見つかりません')
   const saved = await loadRecipe(db, familyId, id)
   if (!saved) return apiError(c, 404, 'not_found', 'レシピが見つかりません')
+  if (!updated?.meta.changes)
+    return apiError(c, 409, 'conflict', '材料が変更されました。レシピを開き直してください')
   return c.json(withNg(saved, await loadNgFoods(db, familyId)))
 })
 

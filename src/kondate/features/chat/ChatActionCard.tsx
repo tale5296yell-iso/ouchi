@@ -25,6 +25,7 @@ import { showUndoToast, toast } from '@/kondate/components/ui/sonner'
 import { addPantryItems, addShoppingItems } from '@/kondate/db/shopping'
 import { slotName } from '@/kondate/features/plan/usePlanActions'
 import { formatQuantity } from '@/kondate/features/shopping/ShoppingRow'
+import { aisles, ingredientAisle } from '@/kondate/lib/aisles'
 import { hasAllergy } from '@/kondate/lib/allergen'
 import { startOfWeek } from '@/kondate/lib/date'
 import { applyChatMeals } from '@/kondate/lib/planSlots'
@@ -136,7 +137,9 @@ function AddCard({
           break
         }
         case 'shopping': {
-          const r = await addShoppingItems(action.items)
+          const r = await addShoppingItems(
+            action.items.map(({ aisle, ...i }) => ({ ...i, section: aisle ?? i.section })),
+          )
           result = `買い物リストに${r.added}件追加しました${r.skipped ? `（${r.skipped}件はすでにリストにあります）` : ''}`
           break
         }
@@ -286,7 +289,11 @@ function rows(a: AddAction): Row[] {
           name: item.name,
           body: (
             <span className="flex items-center gap-2">
-              <span aria-hidden>{sectionById[item.section].emoji}</span>
+              <span aria-hidden>
+                {a.kind === 'pantry'
+                  ? sectionById[item.section].emoji
+                  : aisles[ingredientAisle(item)].emoji}
+              </span>
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="break-words">{item.name}</span>
                 {item.forRecipes && item.forRecipes.length > 0 && (

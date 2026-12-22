@@ -56,7 +56,7 @@ export const sectionIds = [
 export const SectionIdSchema = z.enum(sectionIds)
 export type SectionId = z.infer<typeof SectionIdSchema>
 
-// 買い物で選び直した売り場を旧分類やレシピ由来の値と区別する。
+// 買い物・レシピ共通の11売り場。
 // 旧端末の送信待ち、購入済みの印、レシピの材料は従来の値のまま読める。
 export const aisleIds = [
   'vegetables',
@@ -79,7 +79,9 @@ export const IngredientSchema = z.object({
   name: z.string(),
   quantity: z.number().nullable(),
   unit: z.string(),
+  // 旧版の表示用に section を残す。登録済みで aisle がない材料は、表示時に変換する。
   section: SectionIdSchema,
+  aisle: z.enum(aisleIds).optional(),
 })
 export type Ingredient = z.infer<typeof IngredientSchema>
 
@@ -327,11 +329,7 @@ export const ChatRequestSchema = z.object({
 export type ChatRequest = z.infer<typeof ChatRequestSchema>
 
 /** 家にあるもの・買い物リストに入れる品目 */
-export type ChatItem = {
-  name: string
-  quantity: number | null
-  unit: string
-  section: SectionId
+export type ChatItem = Ingredient & {
   /** 献立の材料から作った品目なら、どの料理の材料か */
   forRecipes?: string[]
 }

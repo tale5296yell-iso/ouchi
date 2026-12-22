@@ -1,3 +1,5 @@
+import { aisleIds, type RecipeImportPreview, sectionIds } from '@/kondate/api/schema'
+import { shoppingAisles } from '@/kondate/lib/aisles'
 import { app } from './index'
 import { fail, reserve, settle } from './kondate/ai/budget'
 import { setClaudeCallerForTest } from './kondate/ai/claude'
@@ -87,7 +89,7 @@ describe('AI を呼ぶ所', () => {
         minutes: 20,
         servings: 2,
         servingsWritten: true,
-        ingredients: [{ raw: '卵 3個', name: '卵', quantity: 3, unit: '個', section: 'dairy' }],
+        ingredients: [{ raw: '卵 3個', name: '卵', quantity: 3, unit: '個', section: 'chilled' }],
         steps: ['煮る'],
         tags: [],
       } as never,
@@ -100,6 +102,91 @@ describe('AI を呼ぶ所', () => {
     expect(calls(f.db)).toEqual([{ status: 'done', cost: 4.5 }])
     const usage = await (await api(f.env, f.cookie, '/kondate/ai/usage')).json()
     expect(usage).toEqual({ monthYen: 4.5, limitYen: 100, enabled: true })
+  })
+
+  it.each(['parse', 'parse-image'])(
+    '文章・写真の %s で11分類を1回で受け取り、旧版向けの売り場も返す',
+    async (route) => {
+      const f = await family()
+      let count = 0
+      setClaudeCallerForTest(async (_, req) => {
+        count++
+        for (const { id, label } of shoppingAisles) expect(req.system).toContain(`${id}=${label}`)
+        const value = req.schema.parse({
+          name: '見本',
+          minutes: 10,
+          servings: 2,
+          servingsWritten: true,
+          steps: [],
+          tags: [],
+          ingredients: aisleIds.map((section, i) => ({
+            name: `材料${i}`,
+            raw: `材料${i}`,
+            unit: '個',
+            quantity: 1,
+            section,
+          })),
+        })
+        return { ok: true, model: '見本', inputTokens: 500, outputTokens: 500, value }
+      })
+      const body =
+        route === 'parse'
+          ? { text: RECIPE_TEXT }
+          : { images: [{ mediaType: 'image/jpeg', data: 'AAAA' }] }
+      const res = await api(f.env, f.cookie, `/kondate/recipes/${route}`, 'POST', body)
+      const parsed = (await res.json()) as RecipeImportPreview
+      expect(parsed.source).toBe('ai')
+      expect(parsed.ingredients.map((i) => i.aisle)).toEqual(aisleIds)
+      for (const i of parsed.ingredients) expect(sectionIds).toContain(i.section)
+      expect(count).toBe(1)
+    },
+  )
+
+  it('チャットで作るレシピにも同じ売り場を使い、未知の分類は材料名で補う', async () => {
+    const f = await family()
+    setClaudeCallerForTest(async (_, req) => {
+      for (const { id, label } of shoppingAisles) expect(req.system).toContain(`${id}=${label}`)
+      const value = req.schema.parse({
+        reply: '提案',
+        items: [],
+        meals: [],
+        shoppingFromPlan: { from: '', to: '' },
+        recipes: [
+          {
+            action: 'add',
+            id: '',
+            fields: [],
+            name: '例',
+            emoji: '🍜',
+            minutes: 10,
+            servings: 2,
+            tags: [],
+            steps: [],
+            kidsNote: '',
+            ingredients: [
+              { name: 'うどん', unit: '玉', quantity: 1, section: 'chilled' },
+              { name: '冷凍うどん', unit: '袋', quantity: 2, section: 'unknown' },
+            ],
+          },
+        ],
+      })
+      return { ok: true, model: '見本', inputTokens: 500, outputTokens: 500, value }
+    })
+    const res = await api(f.env, f.cookie, '/kondate/chat', 'POST', {
+      messages: [{ role: 'user', text: 'レシピを作って' }],
+      today: '2026-12-21',
+      pantryNames: [],
+      shoppingNames: [],
+    })
+    expect(await res.json()).toMatchObject({
+      source: 'ai',
+      actions: [
+        {
+          kind: 'recipes',
+          recipes: [{ ingredients: [{ aisle: 'chilled' }, { aisle: 'freezer' }] }],
+        },
+      ],
+    })
   })
 
   it('鍵が無ければ、本番でも AI を呼ばない', async () => {

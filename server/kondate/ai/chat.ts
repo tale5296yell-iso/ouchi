@@ -1,6 +1,8 @@
 import { z } from 'zod'
 
 import {
+  type AisleId,
+  aisleIds,
   type ChatAction,
   type ChatItem,
   type ChatItemChange,
@@ -14,9 +16,8 @@ import {
   type MealSlot,
   type Recipe,
   type RecipeWithNg,
-  type SectionId,
-  sectionIds,
 } from '@/kondate/api/schema'
+import { aisleFor, recipeSections } from '@/kondate/lib/aisles'
 import { findNgMatches, hasAllergy } from '@/kondate/lib/allergen'
 import { makeItemChange, recipeChangeSummary, ruleEdits } from '@/kondate/lib/chatEdits'
 import { type RuleReason, ruleReply } from '@/kondate/lib/chatRules'
@@ -31,9 +32,9 @@ import {
   rangeLabel,
 } from '@/kondate/lib/planIngredients'
 import { isFavorite, presetTags, withFavorite } from '@/kondate/lib/recipeTags'
-import { guessSection } from '@/kondate/lib/sections'
 import { clampServings, familyServings, servingsLabel } from '@/kondate/lib/servings'
 import { withNg as withNgFoods } from '../repo'
+import { aislePrompt } from './aisles'
 import { type Budget, costYen, fail, reserve, settle } from './budget'
 import { callClaude, MODEL } from './claude'
 
@@ -65,7 +66,7 @@ const IngredientSchema = z.strictObject({
   /** 0 は「数なし」 */
   quantity: z.number(),
   unit: z.string(),
-  /** 売り場の id（sectionIds）。違うものはサーバーで名前から推し量る */
+  /** 売り場の id（aisleIds）。違うものはサーバーで名前から推し量る */
   section: z.string(),
 })
 
@@ -155,7 +156,7 @@ fields の書き方:
 
 決まり:
 - 品目の name はスーパーでの一般的な呼び方（例: 玉葱→玉ねぎ、ニンジン→にんじん）。quantity は数（書いていなければ 0）、unit は単位（なければ空文字）
-- section は売り場: produce=青果, meat=肉, fish=魚, dairy=乳製品・卵, bread=パン・穀物, seasoning=調味料, pantry=乾物・缶詰, frozen=冷凍, household=日用品
+- ${aislePrompt}
 - meals の date は、下の「日付の早見表」の YYYY-MM-DD。slot は lunch=昼、dinner=夜。昼か夜か書いていなければ夜
 - meals は、登録済みのレシピから合うものを recipeId で選ぶ。合うものがあれば freeText は空文字。合うものがなければ recipeId を空文字にし、freeText に料理名を短く書く（例: 外食、カレー）
 - 家族のアレルギーの食材を含む料理は、献立にもレシピにも絶対に入れない。苦手な食材はできるだけ避ける
@@ -251,12 +252,12 @@ export function buildSystem(req: ChatRequest, ctx: ChatContext): string {
   ].join('\n')
 }
 
-const sectionSet = new Set<string>(sectionIds)
+const sectionSet = new Set<string>(aisleIds)
 const tagSet = new Set(presetTags)
 
 /** 売り場は決まった id だけ。違うものは名前から推し量る */
-function toSection(section: string, name: string): SectionId {
-  return sectionSet.has(section) ? (section as SectionId) : guessSection(name)
+function toSection(section: string, name: string): AisleId {
+  return sectionSet.has(section) ? (section as AisleId) : aisleFor(name)
 }
 
 /** タグは決められた一覧のものだけ（重ねない） */
@@ -271,7 +272,7 @@ function cleanItems(items: Array<z.infer<typeof IngredientSchema>>): ChatItem[] 
       name: i.name.trim().slice(0, 40),
       quantity: i.quantity > 0 && i.quantity < 10000 ? i.quantity : null,
       unit: i.unit.trim().slice(0, 10),
-      section: toSection(i.section, i.name),
+      ...recipeSections(i.name, toSection(i.section, i.name)),
     }))
     .filter((i) => i.name && !seen.has(i.name) && seen.add(i.name))
     .slice(0, MAX_ITEMS)
@@ -474,7 +475,13 @@ export function toReply(ai: AiChat, req: ChatRequest, ctx: ChatContext): ChatRep
     }
     // fields に並んだ項目だけを変える
     const has = (f: (typeof recipeFields)[number]) => c.fields.includes(f)
-    const ingredients = has('ingredients') ? cleanItems(c.ingredients) : before.ingredients
+    // 人数や分量を直すだけの依頼で、選んでおいた売り場を変えない。
+    const ingredients = has('ingredients')
+      ? cleanItems(c.ingredients).map((i) => {
+          const saved = before.ingredients.find((b) => b.name === i.name)
+          return saved ? { ...i, section: saved.section, aisle: saved.aisle } : i
+        })
+      : before.ingredients
     const steps = has('steps') ? c.steps.map((st) => st.trim()).filter(Boolean) : []
     const after: Recipe = {
       ...before,

@@ -1,6 +1,7 @@
 import {
   type AisleId,
   aisleIds,
+  type Ingredient,
   type SectionId,
   type ShoppingSectionId,
 } from '@/kondate/api/schema'
@@ -23,6 +24,21 @@ export const aisles = {
 } satisfies Record<AisleId, { emoji: string; label: string }>
 
 export const shoppingAisles = aisleIds.map((id) => ({ id, ...aisles[id] }))
+
+// 旧版や在庫に渡す9分類。材料名から肉と魚などを区別できる時はその値を使う。
+export const legacySections: Record<AisleId, SectionId> = {
+  vegetables: 'produce',
+  meatFish: 'meat',
+  chilled: 'dairy',
+  bakery: 'bread',
+  freezer: 'frozen',
+  staples: 'bread',
+  groceries: 'seasoning',
+  snacks: 'pantry',
+  drinks: 'pantry',
+  supplies: 'household',
+  care: 'household',
+}
 
 const previous: Record<SectionId, AisleId> = {
   produce: 'vegetables',
@@ -89,6 +105,16 @@ export function aisleFor(name: string, section?: ShoppingSectionId): AisleId {
   const old = section && Object.hasOwn(previous, section) ? (section as SectionId) : undefined
   const hint = old && old !== 'produce' ? old : (catalogSection(name) ?? guessSection(name))
   return previous[hint]
+}
+
+export function ingredientAisle(i: Pick<Ingredient, 'name' | 'section' | 'aisle'>): AisleId {
+  return i.aisle ?? aisleFor(i.name, i.section)
+}
+
+export function recipeSections(name: string, aisle: AisleId) {
+  const hint = catalogSection(name) ?? guessSection(name)
+  const section = previous[hint] === aisle ? hint : legacySections[aisle]
+  return { section, aisle }
 }
 
 export function groupByAisle<T extends Product>(items: T[]) {
