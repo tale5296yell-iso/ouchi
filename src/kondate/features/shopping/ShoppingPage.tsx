@@ -31,7 +31,7 @@ import { useToday } from '@/kondate/lib/useToday'
 import { cn } from '@/kondate/lib/utils'
 import { AddFab } from './AddFab'
 import { CategorySection } from './CategorySection'
-import { ItemSheet } from './ItemSheet'
+import { editFields, ItemSheet } from './ItemSheet'
 import { NextWeekList } from './NextWeekList'
 import { PantryView } from './PantryView'
 import { useSettling } from './useSettling'
@@ -262,7 +262,7 @@ function BuyList({ pantryKeys }: { pantryKeys: ReadonlySet<string> }) {
         item={sheet.item}
         onOpenChange={(open) => setSheet((s) => ({ ...s, open }))}
         onSave={(input) => {
-          if (sheet.item) void updateItem(sheet.item.id, input)
+          if (sheet.item) void updateItem(sheet.item.id, editFields(sheet.item, input))
           else void addItem(input)
         }}
         onDelete={sheet.item ? () => void remove(sheet.item as ShoppingItem) : undefined}

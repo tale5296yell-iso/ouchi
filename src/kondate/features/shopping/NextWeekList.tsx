@@ -34,7 +34,7 @@ import {
 } from '@/kondate/lib/nextWeekList'
 import { useOperatorId } from '@/kondate/lib/operator'
 import { CategorySection } from './CategorySection'
-import { ItemSheet } from './ItemSheet'
+import { editFields, ItemSheet } from './ItemSheet'
 import { ShoppingWeekHeader } from './ShoppingWeekHeader'
 import { useSettling } from './useSettling'
 
@@ -239,7 +239,8 @@ export function NextWeekList({ today, current, onCurrent, pantryKeys, addSlot }:
         item={sheet.item}
         onOpenChange={(open) => setSheet((s) => ({ ...s, open }))}
         onSave={(input, weeklyOn) => {
-          if (sheet.item) void updateNextItem(sheet.item.id, week, input, weeklyOn)
+          if (sheet.item)
+            void updateNextItem(sheet.item.id, week, editFields(sheet.item, input), weeklyOn)
           else void addNextItem(input, weeklyOn, week)
         }}
         onDelete={sheet.item ? () => void remove(sheet.item as ShoppingItem) : undefined}

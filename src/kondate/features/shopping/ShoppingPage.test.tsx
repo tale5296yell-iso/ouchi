@@ -187,7 +187,8 @@ describe('買い物の今週分と来週用', () => {
     await user.click(await button('保存'))
     await screen.findByText('3 本')
     const update = (await db.outbox.toArray()).find((op) => op.kind === 'update')
-    expect(update?.payload).toMatchObject({ quantity: 3, section: 'pantry' })
+    expect(update?.payload).toMatchObject({ quantity: 3 })
+    expect(update?.payload).not.toHaveProperty('section')
   })
 
   it('今週分の購入済みは売り場ごとに畳み、来週用には手動追加のチェックだけを引き継ぐ', async () => {

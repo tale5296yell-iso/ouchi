@@ -34,6 +34,12 @@ export type ItemInput = {
 /** 編集する品目。weekly は「毎週入れる」のいまの値（来週用だけ） */
 export type SheetItem = ItemInput & { weekly?: boolean }
 
+// 数量だけ直すときは、別の端末で選んだ売り場を古い控えで上書きしない。
+export function editFields(item: SheetItem, input: ItemInput) {
+  const { section, ...rest } = input
+  return section === item.section ? rest : input
+}
+
 type Props = {
   open: boolean
   onOpenChange: (open: boolean) => void

@@ -125,6 +125,46 @@ describe('買い物の同期', () => {
     expect(await move(weekly, once, time + 3)).toMatchObject({ section: 'snacks', deletedAt: null })
   })
 
+  it('家族の売り場変更を未受信の旧端末で数量を変えても、11分類の選択が優先される', async () => {
+    const f = await family()
+    const t = 1_700_000_000_000
+    const ids = ['buy-a', 'next|m|a']
+    const old = ids.map((_id, i) => ({ ...milk, list: i ? 'next' : 'buy', manual: true }))
+    await f.push(
+      f.admin,
+      ids.map((id, i) => f.op(f.adminScope, 'add', id, old[i], t)),
+    )
+    await f.push(
+      f.admin,
+      ids.map((id) => f.op(f.adminScope, 'update', id, { section: 'drinks' }, t + 1)),
+    )
+    await f.push(
+      f.spouse,
+      ids.map((id, i) => f.op(f.spouseScope, 'update', id, { ...old[i], quantity: 3 }, t + 2)),
+    )
+    const read = async () => {
+      const res = await api(f.env, f.admin, '/kondate/shopping/changes?since=0&aisles=11')
+      return ((await res.json()) as { items: ShoppingRow[] }).items
+    }
+    for (const id of ids) {
+      expect((await read()).find((i) => i.id === id)).toMatchObject({
+        quantity: 3,
+        section: 'drinks',
+      })
+    }
+    await f.push(f.spouse, [
+      f.op(f.spouseScope, 'delete', ids[1], {}, t + 3),
+      f.op(
+        f.spouseScope,
+        'add',
+        'next|w|a',
+        { ...old[1], section: 'chilled', inheritSection: true },
+        t + 3,
+      ),
+    ])
+    expect((await read()).find((i) => i.id === 'next|w|a')).toMatchObject({ section: 'drinks' })
+  })
+
   it('足した品目が家族の別の人に届き、チェックした人は認証済みの本人になる', async () => {
     const f = await family()
     const T = 1_700_000_000_000

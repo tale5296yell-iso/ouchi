@@ -44,6 +44,7 @@ const OpSchema = z.object({
       quantity: z.number().finite().nullable().optional(),
       unit: z.string().max(20).optional(),
       section: ShoppingSectionIdSchema.optional(),
+      inheritSection: z.boolean().optional(),
       forRecipes: z.array(z.string().max(100)).max(20).optional(),
       manual: z.boolean().optional(),
       checked: z.boolean().optional(),
@@ -235,8 +236,8 @@ export async function syncOps(db: D1Database, familyId: string, sorted: Shopping
       const prev = changed.get(op.itemId) ?? current.get(op.itemId) ?? null
       const next = applyShoppingOp(prev, op, now)
       if (next && next !== prev) {
-        // 旧版での数量変更や削除の取り消しは、アプリ更新後に届くこともある。
-        // 旧版に渡した粗い分類がそのまま戻ってきたら、元の売り場を残す。
+        // 旧版は未操作でも古い売り場を送り返す。11分類での手選択を優先する。
+        // 新版同士で毎週の登録を切り替えるときも、未操作なら同期済みの値を使う。
         const sourceId =
           op.kind === 'add' && next.list === 'next' && (!prev || prev.deletedAt !== null)
             ? movedFrom.get(`${op.createdAt}:${op.itemId}`)
@@ -244,8 +245,8 @@ export async function syncOps(db: D1Database, familyId: string, sorted: Shopping
         const original = sourceId ? (changed.get(sourceId) ?? current.get(sourceId)) : prev
         if (
           original &&
-          Object.hasOwn(legacy, original.section) &&
-          next.section === legacy[original.section as AisleId]
+          ((sourceId && op.payload.inheritSection === true) ||
+            (Object.hasOwn(legacy, original.section) && !Object.hasOwn(legacy, next.section)))
         ) {
           next.section = original.section
         }

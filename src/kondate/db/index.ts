@@ -29,7 +29,7 @@ export type OutboxOp = {
   itemId: string
   kind: 'check' | 'uncheck' | 'add' | 'update' | 'delete'
   /** 送る内容（品目の最新の形）。家にあるものは list: 'home'、来週用のチェックは list: 'next' を付ける */
-  payload: Partial<ShoppingItem> & { list?: 'home' | 'next' }
+  payload: Partial<ShoppingItem> & { list?: 'home' | 'next'; inheritSection?: boolean }
   createdAt: number
   /** 送信待ちを作った時の所属。サーバーは今のログインと違えば断る（kondate-merge.md の 4.13） */
   scope: { memberId: string; familyId: string }
