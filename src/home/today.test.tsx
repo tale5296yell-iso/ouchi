@@ -451,13 +451,14 @@ it('ホーム復帰時に再取得が終わるまでは前の個人用を出さ�
   vi.unstubAllGlobals()
 })
 
+const feedView = (member: string) => ({ ...homeMe, member: { ...homeMe.member!, id: member } })
+function View({ id }: { id: string }) {
+  const feed = useHomeFeed(feedView(id), () => {})
+  return <ScopedToday feed={feed} />
+}
+
 it('少なめの枠外の依頼も、表示中の本人が変われば前の残数や個人用と一緒に失効する', async () => {
   setDisplay('size', 'small')
-  const feedView = (member: string) => ({ ...homeMe, member: { ...homeMe.member!, id: member } })
-  function View({ id }: { id: string }) {
-    const feed = useHomeFeed(feedView(id), () => {})
-    return <ScopedToday feed={feed} />
-  }
   serve({
     'GET /api/todos': () =>
       Response.json({
