@@ -99,6 +99,17 @@ export function Layout({ tab, onNavigate, children, title }: Props) {
         </KeepAwakeContext>
       </main>
 
+      {awake.notice && (
+        <div
+          className="fixed inset-x-4 top-[calc(0.75rem+env(safe-area-inset-top))] z-50 mx-auto max-w-sm rounded-2xl border border-border bg-card text-center text-sm shadow-lg"
+          role="status"
+        >
+          <button type="button" className="w-full p-3">
+            消灯防止が一時停止中です。タップで再試行します。
+          </button>
+        </div>
+      )}
+
       <nav
         aria-label="タブ"
         className="fixed inset-x-0 bottom-0 z-10 border-border border-t bg-card/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-5px_16px_#4b422304] backdrop-blur"
