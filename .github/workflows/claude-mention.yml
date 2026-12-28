@@ -1,6 +1,4 @@
-# 人が PR や Issue に「@claude 〜」と書いたら、Claude が答えたり直したりする（dev-kit のひな形）
-# 例：「@claude review」「@claude この指摘を直して」
-# ボットの書き込みでは動かない（AI どうしのやり取りは ai-fix.yml が回数の上限つきで扱う）。
+# 所有者がコメントの先頭で明示した依頼だけを受け付ける。引用・空の依頼・第三者の再実行は除く。
 
 name: Claude への呼びかけ
 
@@ -13,8 +11,12 @@ on:
 jobs:
   claude:
     if: >-
-      contains(github.event.comment.body, '@claude') &&
-      github.event.comment.user.type != 'Bot'
+      startsWith(github.event.comment.body, '@claude ') &&
+      github.event.comment.user.type == 'User' &&
+      github.event.comment.user.login == github.repository_owner &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -24,10 +26,18 @@ jobs:
       id-token: write
       actions: read
     steps:
-      - uses: actions/checkout@v6
+      - name: 依頼の本文があることを確認
+        id: request
+        run: |
+          if jq -e '.comment.body | test("^@claude [^\\S\\r\\n]*\\S")' "$GITHUB_EVENT_PATH" >/dev/null; then
+            echo 'explicit=yes' >>"$GITHUB_OUTPUT"
+          fi
+      - if: steps.request.outputs.explicit == 'yes'
+        uses: actions/checkout@v6
         with:
           fetch-depth: 1
-      - uses: anthropics/claude-code-action@v1
+      - if: steps.request.outputs.explicit == 'yes'
+        uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           claude_args: "--max-turns 40"

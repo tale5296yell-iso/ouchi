@@ -26,6 +26,19 @@ export function codexEvidence({
   )
     return 'missing'
   const byBot = (item) => item?.user?.type === 'Bot' && item.user.login === bot
+  // 同じ版に再依頼した場合は、新しい回答だけを合格の根拠にする。
+  // 古い必須指摘や未解決の記録は、時刻だけを理由に捨てない。
+  let requested = null
+  for (const c of comments) {
+    if (c.issue_url !== pull.issue_url || c.user?.type !== 'User') continue
+    const match = c.body?.match(/^@codex review\r?\n対象の版 ([a-f0-9]{40})(?:\s|$)/)
+    if (match?.[1] !== head) continue
+    if (!Number.isSafeInteger(c.id) || c.id <= 0 || !Number.isFinite(Date.parse(c.created_at)))
+      return 'invalid'
+    if (!requested || c.id > requested.id) requested = c
+  }
+  const fresh = (date) => !requested || Date.parse(date) > Date.parse(requested.created_at)
+  let freshOptional = false
   let clean = false
   let unresolved = null // 現版の集計が届くまでは解消済みと扱わない。
   const optional = new Set()
@@ -58,7 +71,7 @@ export function codexEvidence({
     )
       return 'invalid'
     unresolved ||= state.has_unresolved_findings
-    if (!unresolved) clean = true
+    if (!unresolved && fresh(c.updated_at ?? c.created_at)) clean = true
   }
 
   for (const r of reviews) {
@@ -69,12 +82,15 @@ export function codexEvidence({
     if (r.state === 'CHANGES_REQUESTED') findings = true
     else if (r.state === 'APPROVED') {
       if (lines.some((l) => byBot(l) && l.pull_request_review_id === r.id)) return 'missing'
-      clean = true
+      if (fresh(r.submitted_at)) clean = true
     } else if (r.state === 'COMMENTED') {
       const result = codexResult(pull, r, lines, bot)
       if (!result) return 'invalid'
       if (result.required.length) findings = true
-      else optional.add(r.id)
+      else {
+        optional.add(r.id)
+        if (fresh(r.submitted_at)) freshOptional = true
+      }
     } else return 'missing'
   }
   if (findings) return 'findings'
@@ -107,8 +123,8 @@ export function codexEvidence({
       )
         return 'invalid'
     }
-    return 'clean'
+    return clean || freshOptional ? 'clean' : 'pending'
   }
   if (unresolved) return 'findings'
-  return clean ? 'clean' : 'missing'
+  return clean ? 'clean' : requested ? 'pending' : 'missing'
 }
