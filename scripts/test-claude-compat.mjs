@@ -105,6 +105,13 @@ test('新しい実行を優先し、古い実行の完了記録に戻らない',
   assert.equal(evidenceOf([oldFindings, newClean]), 'clean')
 })
 
+test('新しい区分表示が成功しても旧レビューの必須指摘は消えない', () => {
+  const prior = entry({ id: 10, steps: [findings] })
+  const notification = entry({ id: 11, job: { name: 'レビュー区分を表示' } })
+  assert.equal(evidenceOf([notification]), 'invalid')
+  assert.equal(evidenceOf([notification, prior]), 'findings')
+})
+
 test('実行番号が同じなら id の大きい実行を優先する', () => {
   const a = entry({ id: 20, number: 5, steps: [findings] })
   const b = entry({ id: 21, number: 5, steps: [clean] })
