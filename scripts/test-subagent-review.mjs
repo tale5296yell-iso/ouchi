@@ -43,6 +43,7 @@ function check(
   subagentReview,
   {
     labels = [],
+    history = [{ sha: head }],
     reviews = [],
     comments = [],
     active = false,
@@ -71,7 +72,7 @@ function check(
     additions: lines,
     deletions: 0,
     changed_files: files.length,
-    commits: 1,
+    commits: history.length,
   }
   const runs = []
   const data = new Map([
@@ -89,17 +90,23 @@ function check(
     [pull.issue_url + '/comments?per_page=100', comments],
     [pr + '/reviews?per_page=100', reviews],
     [pr + '/comments?per_page=100', inline],
-    [pr + '/commits?per_page=100', [{ sha: head }]],
+    [pr + '/commits?per_page=100', history],
+    ...history
+      .slice(0, -1)
+      .map(({ sha }) => [`${root}/actions/runs?head_sha=${sha}&per_page=100`, []]),
     [root + '/actions/runs?head_sha=' + head + '&per_page=100', runs],
   ])
   if (ready) {
     for (const [name, steps] of [
       ['check', ['確認', '確認した組 ' + base + ' ' + head]],
       ['preview', ['確認用の版を上げる']],
-      ...(claude ? [['ai-review', ['Claude の完了を確認（必須あり）']]] : []),
+      ...(claude
+        ? [['ai-review', claude === 'error' ? [] : ['Claude の完了を確認（必須あり）']]]
+        : []),
     ]) {
       const id = runs.length + 1
       const info = { status: 'completed', conclusion: 'success', head_sha: head, run_attempt: 1 }
+      if (name === 'ai-review' && claude === 'error') info.conclusion = 'failure'
       runs.push({
         ...info,
         id,
@@ -160,7 +167,7 @@ test('実装者を問わず標準のみ独立したサブエージェントの�
       inspect('src/ui.ts', ['ai-review:full']),
     ]) {
       assert.equal(item.needSubagent, false)
-      assert.deepEqual(item.required, ['codex', 'claude'])
+      assert.deepEqual(item.required, ['codex'])
     }
     assert.deepEqual(inspect('.github/workflows/check.yml').required, ['codex'])
   }
@@ -237,7 +244,6 @@ test('旧依頼・未解決・検査不足・重要箇所を手元の記録で�
     { reviews: [{ user: bot, state: 'COMMENTED', commit_id: base, body: 'P1: 未解決' }] },
     { inline: [{ user: bot, original_commit_id: base, body: 'P1: 未解決' }] },
     { ready: false },
-    { labels: ['ai-review:claude'] },
     { labels: ['ai-review:codex'] },
     { reviews: [{ state: 'CHANGES_REQUESTED', commit_id: base }] },
     {
@@ -255,4 +261,67 @@ test('旧依頼・未解決・検査不足・重要箇所を手元の記録で�
   ]) {
     assert.ok(check(file, options).length)
   }
+})
+
+test('旧 Claude ラベルと終了したエラーは除外し、独立確認と Codex、未解決指摘を維持する', (t) => {
+  const { file } = fixture(t)
+  const labels = ['ai-review:claude']
+  const approved = {
+    user: bot,
+    id: 1,
+    pull_request_url: 'repos/owner/demo/pulls/19',
+    commit_id: head,
+    state: 'APPROVED',
+  }
+  for (const claude of [false, 'error']) {
+    assert.deepEqual(check(file, { labels, claude }), [])
+    assert.throws(() => check(undefined, { labels, claude }), /絶対パス/)
+    for (const options of [
+      { files: [{ filename: 'save.ts' }] },
+      { labels: ['review:full', 'ai-review:full'] },
+      { files: [{ filename: '.github/workflows/ai-review.yml' }] },
+    ]) {
+      const required = { claude, ...options }
+      assert.match(check(undefined, required).join(), /Codex/)
+      const clean = { ...required, reviews: [approved] }
+      assert.deepEqual(check(undefined, clean), [])
+      assert.match(check(undefined, { ...clean, claude: true }).join(), /未解決/)
+      assert.ok(check(undefined, { ...clean, active: true }).length)
+      assert.ok(check(undefined, { ...clean, ready: false }).length)
+      assert.ok(check(undefined, { ...clean, reviews: [{ ...approved, commit_id: base }] }).length)
+    }
+  }
+})
+
+test('Codex の必須指摘を自動修正したら、修正前の根拠と新しい版の Codex の確認を照合する', () => {
+  const previous = 'a'.repeat(40)
+  const action = { type: 'Bot', login: 'github-actions[bot]' }
+  const url = 'repos/owner/demo/pulls/19'
+  const review = {
+    user: bot,
+    pull_request_url: url,
+    id: 1,
+    commit_id: previous,
+    state: 'COMMENTED',
+  }
+  const approval = { ...review, id: 2, commit_id: head, state: 'APPROVED' }
+  const options = {
+    labels: ['ai-review:full', 'AIの直し-v2-1'],
+    history: [{ sha: previous }, { sha: head, parents: [{ sha: previous }] }],
+    comments: [{ user: action, body: `<!-- ai-fix:v2 1 ${previous} ${head} -->` }],
+    reviews: [review, approval],
+    inline: [
+      {
+        user: bot,
+        pull_request_url: url,
+        pull_request_review_id: 1,
+        id: 3,
+        original_commit_id: previous,
+        body: 'P1: 修正が必要',
+      },
+    ],
+  }
+  assert.deepEqual(check(undefined, options), [])
+  assert.match(check(undefined, { ...options, inline: [] }).join(), /修正前/)
+  assert.match(check(undefined, { ...options, reviews: [review] }).join(), /Codex/)
 })
