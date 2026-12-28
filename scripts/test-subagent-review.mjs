@@ -222,7 +222,17 @@ for (const side of sides) {
     ]) {
       const config = { lines: 1, ...options }
       assert.throws(() => inspect(undefined, config), /絶対パス/)
-      for (const ownerApproval of [null, true, '   ', '本人確認済み', 'OK', 'ＯＫ！', 'false', '-', '済']) {
+      for (const ownerApproval of [
+        null,
+        true,
+        '   ',
+        '本人確認済み',
+        'OK',
+        'ＯＫ！',
+        'false',
+        '-',
+        '済',
+      ]) {
         writeFileSync(file, JSON.stringify({ ...record, ownerApproval }))
         assert.throws(() => inspect(file, config), /本人確認欄/)
       }
@@ -378,10 +388,16 @@ test('先頭を合格済みの版に戻しても、履歴外の正式レビュ�
     files: [{ filename: 'docs/guide.md' }],
     comments: [codexSummary(head, false)],
     reviews: [{ ...common, id: 1, state: 'COMMENTED', commit_id: removed }],
-    inline: [{
-      ...common, id: 2, pull_request_review_id: 1, body: 'P1: 未解決',
-      original_commit_id: removed, commit_id: head,
-    }],
+    inline: [
+      {
+        ...common,
+        id: 2,
+        pull_request_review_id: 1,
+        body: 'P1: 未解決',
+        original_commit_id: removed,
+        commit_id: head,
+      },
+    ],
   }
   assert.match(check(undefined, options).join(), /未解決/)
 })

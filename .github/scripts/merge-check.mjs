@@ -419,7 +419,8 @@ export function checkMerge({ repo, number, approved, base, subagentReview, bot, 
     risk,
     bot,
   })
-  if (policy.needSubagent) checkSubagent(subagentReview, { repo, number, approved, base, ...policy })
+  if (policy.needSubagent)
+    checkSubagent(subagentReview, { repo, number, approved, base, ...policy })
   else requireThat(subagentReview === undefined, 'この変更には独立レビューの記録は使えません')
   reasons.push(...inspectRuns({ ...policy, get: once, repo, number, head: approved, base }))
   const last = read()
