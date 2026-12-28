@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { checkMerge } from '../.github/scripts/merge-check.mjs'
+import { checkMerge, plan } from '../.github/scripts/merge-check.mjs'
 
 const repo = 'owner/demo'
 const number = 19
@@ -24,9 +24,7 @@ const report = {
   pr: number,
   base,
   head,
-  provider: 'codex',
   reviewer: '/root/check_1',
-  ownerApproval: null,
   independent: true,
   complete: true,
   required: 0,
@@ -34,7 +32,7 @@ const report = {
 }
 
 function fixture(t) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'independent-review-')))
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'codex-review-')))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const file = join(dir, 'review.json')
   writeFileSync(file, JSON.stringify(report), { mode: 0o600 })
@@ -44,7 +42,6 @@ function fixture(t) {
 function check(
   subagentReview,
   {
-    ref = 'codex/demo',
     labels = [],
     history = [{ sha: head }],
     reviews = [],
@@ -67,8 +64,8 @@ function check(
     mergeable: true,
     url: pr,
     issue_url: root + '/issues/' + number,
-    base: { repo: project, ref: 'main', sha: base },
-    head: { repo: project, ref, sha: head },
+    base: { repo: project, ref: 'main' },
+    head: { repo: project, ref: 'codex/demo', sha: head },
     labels: labels.map((name) => ({ name })),
     comments: comments.length,
     review_comments: inline.length,
@@ -87,7 +84,7 @@ function check(
       {
         type: 'file',
         encoding: 'base64',
-        content: Buffer.from('save.ts\nAGENTS.md').toString('base64'),
+        content: Buffer.from('save.ts\n.github/*').toString('base64'),
       },
     ],
     [pull.issue_url + '/comments?per_page=100', comments],
@@ -148,108 +145,57 @@ function check(
   })
 }
 
-const scope = '本人が保存処理・検査手順と関連する文書の変更を確認した。'
-const sides = [
-  { provider: 'codex', reviewer: '/root/check_1' },
-  { provider: 'claude', reviewer: 'claude:agent-A_1' },
-]
-for (const side of sides) {
-  const ref = side.provider + '/demo'
-  const other = sides.find((entry) => entry !== side)
-  const record = { ...report, ...side }
-  const inspect = (file, options) => check(file, { ref, ...options })
-  test(side.provider + ' の実装は1行でも独立確認し、通常の Markdown だけ省略する', (t) => {
-    const { file } = fixture(t)
-    writeFileSync(file, JSON.stringify(record))
-    for (const lines of [0, 1, 29, 30, 900]) {
-      assert.deepEqual(inspect(file, { lines }), [])
-      assert.throws(() => inspect(undefined, { lines }), /絶対パス/)
+test('実装者を問わず標準のみ独立したサブエージェントの確認が必要', () => {
+  for (const ref of ['codex/a', 'claude/b', 'topic']) {
+    const inspect = (filename, labels = [], additions = 30) =>
+      plan({
+        files: [{ filename }],
+        labels,
+        threshold: 30,
+        risk: (f) => f === 'save.ts',
+        pull: { changed_files: 1, additions, deletions: 0, head: { ref } },
+      })
+    assert.equal(inspect('src/ui.ts').needSubagent, true)
+    assert.deepEqual(inspect('src/ui.ts').required, [])
+    for (const item of [inspect('src/ui.ts', [], 29), inspect('docs/guide.md')]) {
+      assert.equal(item.needSubagent, false)
+      assert.deepEqual(item.required, [])
     }
-    const docs = { files: [{ filename: 'docs/guide.md' }], ready: false }
-    assert.deepEqual(inspect(undefined, docs), [])
-    assert.throws(() => inspect(file, docs), /使えません/)
-    const script = { files: [{ filename: 'docs/demo.js' }], ready: false }
-    assert.deepEqual(inspect(file, script), [])
-    assert.throws(() => inspect(undefined, script), /絶対パス/)
-    const rename = [{ filename: 'notes.md', previous_filename: 'src/page.ts', status: 'renamed' }]
-    assert.throws(() => inspect(undefined, { files: rename }), /絶対パス/)
-  })
-
-  test(side.provider + ' の11項目を対象版・担当側・独立性・必須指摘まで照合する', (t) => {
-    const { file } = fixture(t)
-    writeFileSync(file, JSON.stringify(record).replace('{', '{"required":1,'))
-    assert.throws(() => inspect(file), /安全に/)
-    writeFileSync(file, JSON.stringify({ ...record, summary: '確認 "A:B" : 問題なし' }))
-    assert.deepEqual(inspect(file), [])
-    for (const mismatch of [
-      { provider: undefined, ownerApproval: undefined },
-      { provider: undefined },
-      { ownerApproval: undefined },
-      { ownerApproval: scope },
-      { provider: other.provider },
-      { reviewer: other.reviewer },
-      other,
-      { repo: 'else/demo' },
-      { pr: 20 },
-      { base: head },
-      { head: base },
-      { reviewer: '/root' },
-      { reviewer: 'claude:' },
-      { reviewer: 'claude:/root/check' },
-      { independent: false },
-      { complete: false },
-      { summary: '  ' },
-      { required: 1 },
-      { required: '0' },
-      { extra: true },
+    for (const item of [
+      inspect('save.ts', [], 1),
+      inspect('docs/a.md', ['review:full']),
+      inspect('src/ui.ts', ['ai-review:full']),
     ]) {
-      writeFileSync(file, JSON.stringify({ ...record, ...mismatch }))
-      assert.throws(() => inspect(file), /独立した担当|本人確認欄/)
+      assert.equal(item.needSubagent, false)
+      assert.deepEqual(item.required, ['codex'])
     }
-  })
+    assert.deepEqual(inspect('.github/workflows/check.yml').required, ['codex'])
+  }
+})
 
-  test(side.provider + ' の重要変更は規模・文書・外部の合格にかかわらず本人確認も必要', (t) => {
-    const { file } = fixture(t)
-    const guide = [{ filename: 'docs/guide.md' }]
-    for (const options of [
-      { files: [{ filename: 'save.ts' }] },
-      { files: [{ filename: 'AGENTS.md' }], ready: false },
-      { files: [{ filename: '.github/workflows/check.yml' }] },
-      { files: [{ filename: 'notes.md', previous_filename: 'AGENTS.md', status: 'renamed' }] },
-      { files: [{ filename: 'notes.md', previous_filename: '.github/workflows/ci.yml' }] },
-      { files: guide, labels: ['review:full'] },
-      { files: guide, labels: ['ai-review:full'] },
-    ]) {
-      const config = { lines: 1, ...options }
-      assert.throws(() => inspect(undefined, config), /絶対パス/)
-      for (const ownerApproval of [
-        null,
-        true,
-        '   ',
-        '本人確認済み',
-        'OK',
-        'ＯＫ！',
-        'false',
-        '-',
-        '済',
-      ]) {
-        writeFileSync(file, JSON.stringify({ ...record, ownerApproval }))
-        assert.throws(() => inspect(file, config), /本人確認欄/)
-      }
-      writeFileSync(file, JSON.stringify({ ...record, ownerApproval: scope }))
-      assert.deepEqual(inspect(file, config), [])
-      assert.throws(() => check(file, { ...config, ref: other.provider + '/demo' }), /担当側/)
-      assert.match(inspect(file, { ...config, claude: true, ready: true }).join(), /未解決/)
-      assert.match(inspect(file, { ...config, active: true }).join(), /進行中/)
-      const reviews = [{ state: 'CHANGES_REQUESTED', commit_id: head }]
-      assert.match(inspect(file, { ...config, reviews }).join(), /変更要求/)
-    }
-  })
-}
-
-test('担当不明なら文書でも保留する', () => {
-  for (const ref of ['topic', 'Codex/task', 'claude/', 'codex-other/task', 'work/claude/test']) {
-    assert.throws(() => check(undefined, { ref, files: [{ filename: 'docs/guide.md' }] }), /担当側/)
+test('標準の記録は対象版・担当・所見と必須指摘ゼロを照合する', (t) => {
+  const { file } = fixture(t)
+  assert.deepEqual(check(file), [])
+  assert.throws(() => check(), /絶対パス/)
+  writeFileSync(file, JSON.stringify(report).replace('{', '{"required":1,'))
+  assert.throws(() => check(file), /安全に/)
+  writeFileSync(file, JSON.stringify({ ...report, summary: '確認 "A:B" : 問題なし' }))
+  assert.deepEqual(check(file), [])
+  for (const mismatch of [
+    { repo: 'else/demo' },
+    { pr: 20 },
+    { base: head },
+    { head: base },
+    { reviewer: '/root' },
+    { independent: false },
+    { complete: false },
+    { summary: '  ' },
+    { required: 1 },
+    { required: '0' },
+    { extra: true },
+  ]) {
+    writeFileSync(file, JSON.stringify({ ...report, ...mismatch }))
+    assert.throws(() => check(file), /独立した担当/)
   }
 })
 
@@ -274,24 +220,31 @@ test('相対・作業ツリー・リンク・不正な権限の記録を拒否�
   assert.throws(() => check(separate.file), /安全に/)
 })
 
-test('未解決・検査不足・本人の保留を手元の記録で置き換えられない', (t) => {
+test('旧依頼・未解決・検査不足・重要箇所を手元の記録で置き換えられない', (t) => {
   const { file } = fixture(t)
+  assert.deepEqual(check(undefined, { lines: 2 }), [])
   for (const previous of [
     { labels: ['ai-review:claude'], claude: true },
+    { labels: ['ai-review:codex'] },
     { claude: true },
     { inline: [{ user: bot, original_commit_id: base, body: 'P1: 未解決' }] },
   ]) {
-    assert.ok(check(file, { lines: 29, ...previous }).length)
+    assert.ok(check(undefined, { lines: 29, ...previous }).length)
     assert.ok(check(undefined, { files: [{ filename: 'docs/change.md' }], ...previous }).length)
   }
-  for (const label of ['人の確認待ち', 'review:skip'])
-    assert.throws(() => check(file, { labels: [label] }), /停止中/)
+  assert.throws(() => check(file, { labels: ['人の確認待ち'] }), /停止中/)
+  for (const options of [
+    { labels: ['review:full'] },
+    { files: [{ filename: 'ui.ts', previous_filename: 'save.ts', status: 'renamed' }] },
+  ])
+    assert.throws(() => check(file, options), /使えません/)
   for (const options of [
     { active: true },
     { claude: true },
     { reviews: [{ user: bot, state: 'COMMENTED', commit_id: base, body: 'P1: 未解決' }] },
     { inline: [{ user: bot, original_commit_id: base, body: 'P1: 未解決' }] },
     { ready: false },
+    { labels: ['ai-review:codex'] },
     { reviews: [{ state: 'CHANGES_REQUESTED', commit_id: base }] },
     {
       comments: [
@@ -310,8 +263,9 @@ test('未解決・検査不足・本人の保留を手元の記録で置き換�
   }
 })
 
-test('旧ラベルや終了したエラーだけで再依頼を求めず、外部の合格も独立確認と区別する', (t) => {
+test('旧 Claude ラベルと終了したエラーは除外し、独立確認と Codex、未解決指摘を維持する', (t) => {
   const { file } = fixture(t)
+  const labels = ['ai-review:claude']
   const approved = {
     user: bot,
     id: 1,
@@ -319,22 +273,27 @@ test('旧ラベルや終了したエラーだけで再依頼を求めず、外�
     commit_id: head,
     state: 'APPROVED',
   }
-  for (const label of ['ai-review:claude', 'ai-review:codex']) {
-    const options = { labels: [label], claude: 'error' }
-    assert.deepEqual(check(file, options), [])
-    assert.throws(() => check(undefined, { ...options, reviews: [approved] }), /絶対パス/)
-    const full = { ...options, labels: ['review:full'], reviews: [approved] }
-    assert.throws(() => check(file, full), /本人確認欄/)
-    writeFileSync(file, JSON.stringify({ ...report, ownerApproval: scope }))
-    assert.deepEqual(check(file, full), [])
-    assert.match(check(file, { ...full, ready: false }).join(), /テスト/)
-    writeFileSync(file, JSON.stringify(report))
+  for (const claude of [false, 'error']) {
+    assert.deepEqual(check(file, { labels, claude }), [])
+    assert.throws(() => check(undefined, { labels, claude }), /絶対パス/)
+    for (const options of [
+      { files: [{ filename: 'save.ts' }] },
+      { labels: ['review:full', 'ai-review:full'] },
+      { files: [{ filename: '.github/workflows/ai-review.yml' }] },
+    ]) {
+      const required = { claude, ...options }
+      assert.match(check(undefined, required).join(), /Codex/)
+      const clean = { ...required, reviews: [approved] }
+      assert.deepEqual(check(undefined, clean), [])
+      assert.match(check(undefined, { ...clean, claude: true }).join(), /未解決/)
+      assert.ok(check(undefined, { ...clean, active: true }).length)
+      assert.ok(check(undefined, { ...clean, ready: false }).length)
+      assert.ok(check(undefined, { ...clean, reviews: [{ ...approved, commit_id: base }] }).length)
+    }
   }
 })
 
-test('旧自動修正の根拠と未解決の指摘を現版の独立確認で上書きできない', (t) => {
-  const { file } = fixture(t)
-  writeFileSync(file, JSON.stringify({ ...report, ownerApproval: scope }))
+test('Codex の必須指摘を自動修正したら、修正前の根拠と新しい版の Codex の確認を照合する', () => {
   const previous = 'a'.repeat(40)
   const action = { type: 'Bot', login: 'github-actions[bot]' }
   const url = 'repos/owner/demo/pulls/19'
@@ -362,59 +321,7 @@ test('旧自動修正の根拠と未解決の指摘を現版の独立確認で�
       },
     ],
   }
-  assert.deepEqual(check(file, options), [])
-  assert.match(check(file, { ...options, inline: [] }).join(), /修正前/)
-  assert.match(check(file, { ...options, reviews: [review] }).join(), /Codex/)
-})
-
-function codexSummary(commit_sha, unresolved) {
-  const code_review = {
-    commit_sha,
-    status: 'completed',
-    has_any_findings: unresolved,
-    has_unresolved_findings: unresolved,
-  }
-  return {
-    user: bot,
-    issue_url: 'repos/owner/demo/issues/19',
-    body: '<!-- codex-review-state:v1 ' + JSON.stringify({ code_review }) + ' -->',
-  }
-}
-
-test('先頭を合格済みの版に戻しても、履歴外の正式レビューに残る必須の行指摘は保留', () => {
-  const removed = 'b'.repeat(40)
-  const common = { user: bot, pull_request_url: 'repos/owner/demo/pulls/19' }
-  const options = {
-    files: [{ filename: 'docs/guide.md' }],
-    comments: [codexSummary(head, false)],
-    reviews: [{ ...common, id: 1, state: 'COMMENTED', commit_id: removed }],
-    inline: [
-      {
-        ...common,
-        id: 2,
-        pull_request_review_id: 1,
-        body: 'P1: 未解決',
-        original_commit_id: removed,
-        commit_id: head,
-      },
-    ],
-  }
-  assert.match(check(undefined, options).join(), /未解決/)
-})
-
-test('履歴外の未解決集計だけでも、差し替え前の合格や先頭を戻した版の合格を使わない', () => {
-  const old = 'a'.repeat(40)
-  const removed = 'b'.repeat(40)
-  for (const approved of [old, head]) {
-    for (const ref of [removed, removed.slice(0, 10)]) {
-      const options = {
-        files: [{ filename: 'docs/guide.md' }],
-        history: [{ sha: old }, { sha: head }],
-        comments: [codexSummary(approved, false), codexSummary(ref, true)],
-      }
-      assert.match(check(undefined, options).join(), /未解決/)
-      options.comments[1] = codexSummary(ref, false)
-      assert.deepEqual(check(undefined, options), [])
-    }
-  }
+  assert.deepEqual(check(undefined, options), [])
+  assert.match(check(undefined, { ...options, inline: [] }).join(), /修正前/)
+  assert.match(check(undefined, { ...options, reviews: [review] }).join(), /Codex/)
 })

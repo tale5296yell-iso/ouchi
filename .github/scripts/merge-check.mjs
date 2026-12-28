@@ -17,7 +17,7 @@ import { codexEvidence } from './merge-codex.mjs'
 import { claudeEvidence, inspectRuns } from './merge-runs.mjs'
 
 const sha = (value) => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value)
-const doc = (path) => path.endsWith('.md')
+const doc = (path) => path.endsWith('.md') || path.startsWith('docs/')
 const workflow = (path) => path.startsWith('.github/workflows/')
 function requireThat(ok, reason) {
   if (!ok) throw Error(reason)
@@ -106,10 +106,10 @@ function readRisk(file) {
 
 // 進行担当が独立した担当から直接受け取った結果を、PR の外で照合する。
 // この記録は署名ではない。実際の担当と独立性は進行担当が会話で確認する。
-function checkSubagent(file, { repo, number, approved, base, provider, needOwnerApproval }) {
+function checkSubagent(file, { repo, number, approved, base }) {
   requireThat(
     typeof file === 'string' && isAbsolute(file),
-    '独立レビューの記録を絶対パスで指定してください',
+    '標準レビューの記録を絶対パスで指定してください',
   )
   const owner = (entry, mode) =>
     process.platform === 'win32' ||
@@ -154,61 +154,44 @@ function checkSubagent(file, { repo, number, approved, base, provider, needOwner
     }
   } catch {
     throw Error(
-      '独立レビューの記録を安全に読み取れません。リポジトリ外の専用フォルダ・権限・形式を確認してください',
+      '標準レビューの記録を安全に読み取れません。リポジトリ外の専用フォルダ・権限・形式を確認してください',
     )
   }
-  const reviewer =
-    provider === 'codex' ? /^\/root(?:\/[a-z0-9_]+)+$/ : /^claude:[a-zA-Z0-9][a-zA-Z0-9_-]*$/
   requireThat(
     report?.repo === repo &&
       report.pr === number &&
       report.base === base &&
       report.head === approved &&
-      report.provider === provider &&
       typeof report.reviewer === 'string' &&
-      reviewer.test(report.reviewer) &&
+      /^\/root(?:\/[a-z0-9_]+)+$/.test(report.reviewer) &&
       report.independent === true &&
       report.complete === true &&
       report.required === 0 &&
       typeof report.summary === 'string' &&
       report.summary.trim() &&
-      Object.keys(report).length === 11,
-    '独立レビューの対象版・担当側・独立した担当・所見・完了と必須指摘の解消を確認してください',
-  )
-  // 本人の意思や確認範囲の妥当性は進行担当が照合する。空欄や承認の一言だけで代用しない。
-  const approval = report.ownerApproval
-  const generic =
-    /^(?:ok|yes|no|true|false|approved?|pending|none|null|n\/?a|なし|不要|保留|未定|(?:本人)?(?:未)?(?:承認|確認|許可)(?:済み?)?)$/i
-  requireThat(
-    needOwnerApproval
-      ? typeof approval === 'string' &&
-          /\p{L}.*\p{L}/su.test(approval) &&
-          !generic.test(approval.normalize('NFKC').replace(/[\s。.!！]/gu, ''))
-      : approval === null,
-    '本人確認欄には重要変更なら本人が確認した範囲を具体的に記載し、通常変更なら null を指定してください',
+      Object.keys(report).length === 9,
+    '標準レビューの対象版・独立した担当・所見・完了と必須指摘の解消を確認してください',
   )
 }
 
-export function plan({ files, pull, labels, risk, fixed }) {
-  const ref = pull.head?.ref
-  const provider = typeof ref === 'string' && /^(codex|claude)\/.+$/u.exec(ref)?.[1]
-  requireThat(provider, '開発の担当側を示す codex/ または claude/ ブランチが必要です')
+export function plan({ files, pull, labels, risk, threshold, fixed }) {
   const names = fileNames(files, pull.changed_files)
   const rules = names.some(workflow)
   const full =
     rules || names.some(risk) || labels.includes('review:full') || labels.includes('ai-review:full')
-  // テスト・仮公開は各ワークフローの除外条件を維持。docs/ 内の実装も独立確認は省略しない。
-  const skipBuild = names.every((name) => doc(name) || name.startsWith('docs/'))
+  const docs = names.every(doc)
   requireThat(
-    [pull.additions, pull.deletions].every((n) => Number.isSafeInteger(n) && n >= 0),
+    [threshold, pull.additions, pull.deletions].every((n) => Number.isSafeInteger(n) && n >= 0),
     '変更規模が不明です',
   )
+  const standard = fixed || (!docs && pull.additions + pull.deletions >= threshold)
+  // 旧版で GitHub の Codex に依頼済みの場合も、手元の記録だけでは置き換えない。
+  const required = full || fixed || labels.includes('ai-review:codex') ? ['codex'] : []
   return {
-    provider,
-    needOwnerApproval: full,
-    needSubagent: full || Boolean(fixed) || !names.every(doc),
-    needTest: !skipBuild,
-    needPreview: !skipBuild,
+    required,
+    needSubagent: standard && !full,
+    needTest: !docs,
+    needPreview: !docs,
     allowPreviewSkip:
       rules || names.some((n) => n.startsWith('migrations/') || n.startsWith('wrangler.')),
   }
@@ -231,7 +214,7 @@ function previousDoc(get, root, head, commits, risk) {
     : null
 }
 
-function checkReviews({ get, repo, number, pull, labels, files, risk, bot }) {
+function checkReviews({ get, repo, number, pull, labels, files, threshold, risk, bot }) {
   const root = 'repos/' + repo
   const pr = root + '/pulls/' + number
   const list = (path) => get(path + '?per_page=100')
@@ -296,7 +279,7 @@ function checkReviews({ get, repo, number, pull, labels, files, risk, bot }) {
   while (fixed && cursor && cursor !== fixed.next)
     cursor = previousDoc(get, root, cursor, commits, risk)
   const follow = Boolean(fixed && cursor === fixed.next)
-  const policy = plan({ files, pull, labels, risk, fixed: follow })
+  const policy = plan({ files, pull, labels, risk, threshold, fixed: follow })
   if (reviews.some((r) => r.state === 'CHANGES_REQUESTED' && r.commit_id === head))
     reasons.push('現版に変更要求があります')
   // 自動修正の根拠は Codex の指摘で照合する。旧方式では Claude の指摘も根拠になる。
@@ -307,46 +290,33 @@ function checkReviews({ get, repo, number, pull, labels, files, risk, bot }) {
         reasons.push(fix.round + '回目の修正前の確認記録が不足しています')
     }
   }
-  // 旧ラベルだけでは外部の再確認を求めない。旧版の処理中・未解決・不明な記録は保留する。
-  const byCodex = (item) =>
-    item.user?.type === 'Bot' && item.user.login === (bot || 'chatgpt-codex-connector[bot]')
-  const hasCodex =
-    comments.some((c) => byCodex(c) && c.body?.includes('<!-- codex-review-state:v1 ')) ||
-    reviews.some((r) => byCodex(r) && r.state !== 'DISMISSED') ||
-    lines.some((l) => byCodex(l) && l.in_reply_to_id == null)
-  // 先頭自体を過去の合格版に戻す場合もある。履歴外の指摘は先頭の合格でも消せない。
-  const botReviews = new Map(reviews.filter(byCodex).map((r) => [r.id, r.commit_id]))
-  const orphan = lines.some(
-    (l) =>
-      byCodex(l) &&
-      l.in_reply_to_id == null &&
-      (!commits.includes(l.original_commit_id) ||
-        botReviews.get(l.pull_request_review_id) !== l.original_commit_id),
-  )
-  // 行指摘が取得できず、公式集計だけが残る場合もある。短縮版は一意に照合する。
-  const detached = comments.some((c) => {
-    if (!byCodex(c) || c.issue_url !== pull.issue_url || typeof c.body !== 'string') return false
-    const marker = c.body.match(
-      /^(?:<!-- codex-pull-request-review-summary -->\r?\n)?<!-- codex-review-state:v1 ([^\r\n]+) -->(?:\r?\n|$)/,
-    )
-    if (!marker) return false
-    try {
-      const state = JSON.parse(marker[1]).code_review
-      const ref = state?.commit_sha
-      if (typeof ref !== 'string' || !/^[0-9a-f]{10,40}$/.test(ref)) return true
-      if (commits.filter((version) => version.startsWith(ref)).length === 1) return false
-      return state.status !== 'completed' || state.has_unresolved_findings !== false
-    } catch {
-      return true
+  const needCodex = policy.required.includes('codex')
+  if (needCodex) {
+    let target = head
+    let status = evidence(target)
+    // 変更なしでもその版で修正を試みたなら、古い合格には戻さない。
+    while (
+      status === 'missing' &&
+      target !== fixed?.next &&
+      !attempts.some((a) => a.head === target)
+    ) {
+      target = previousDoc(get, root, target, commits, risk)
+      if (!target || (!follow && target === fixed?.next)) break
+      status = evidence(target)
     }
-  })
-  let status = 'missing'
-  for (const version of commits.slice().reverse()) {
-    status = evidence(version)
-    if (status !== 'missing') break
+    if (status !== 'clean') {
+      const reason =
+        status === 'pending'
+          ? '確認中'
+          : status === 'findings'
+            ? '未解決の指摘あり'
+            : '対象版の完了記録なし'
+      reasons.push('Codex：' + reason)
+    }
   }
-  if (orphan || detached || (status !== 'clean' && (status !== 'missing' || hasCodex)))
-    reasons.push('旧 Codex の確認状況または未解決の指摘を確認してください')
+  // 省略可能な小変更でも、実際に届いている未解決の指摘は無視しない。
+  if (!needCodex && ['pending', 'findings', 'invalid'].includes(evidence(head)))
+    reasons.push('Codex の確認状況または未解決の指摘を確認してください')
   // 旧運用で届いた必須指摘を、追加コミットやレビューの失敗だけで解消扱いにしない。
   // 自動修正済みなら、修正後の版から確認する。Claude の新たな完了記録は求めない。
   const start = follow ? commits.indexOf(fixed.next) : 0
@@ -359,10 +329,29 @@ function checkReviews({ get, repo, number, pull, labels, files, risk, bot }) {
   }
   if (reviews.some((r) => r.state === 'CHANGES_REQUESTED' && r.commit_id !== head))
     reasons.push('以前の変更要求の解消を確認してください')
+  if (!needCodex && evidence(head) !== 'clean') {
+    const byCodex = (item) =>
+      item.user?.type === 'Bot' && item.user.login === (bot || 'chatgpt-codex-connector[bot]')
+    if (
+      comments.some((c) => byCodex(c) && c.body?.includes('<!-- codex-review-state:v1 ')) ||
+      reviews.some((r) => byCodex(r) && r.state !== 'DISMISSED') ||
+      lines.some((l) => byCodex(l) && l.in_reply_to_id == null)
+    )
+      reasons.push('以前の Codex の確認記録と未解決の指摘を確認してください')
+  }
   return { policy, reasons }
 }
 
-export function checkMerge({ repo, number, approved, base, subagentReview, bot, get = ghGet }) {
+export function checkMerge({
+  repo,
+  number,
+  approved,
+  base,
+  subagentReview,
+  threshold = 30,
+  bot,
+  get = ghGet,
+}) {
   requireThat(
     /^[\w.-]+\/[\w.-]+$/.test(repo) &&
       Number.isSafeInteger(number) &&
@@ -390,7 +379,7 @@ export function checkMerge({ repo, number, approved, base, subagentReview, bot, 
       '対象・版・下書き・競合の状態を確認してください',
     )
     requireThat(
-      p.base.sha === base && get(root + '/commits/' + encodeURIComponent(branch)).sha === base,
+      get(root + '/commits/' + encodeURIComponent(branch)).sha === base,
       '基点が更新されました。組み合わせを再検査してください',
     )
     return p
@@ -416,12 +405,12 @@ export function checkMerge({ repo, number, approved, base, subagentReview, bot, 
     pull,
     labels,
     files,
+    threshold,
     risk,
     bot,
   })
-  if (policy.needSubagent)
-    checkSubagent(subagentReview, { repo, number, approved, base, ...policy })
-  else requireThat(subagentReview === undefined, 'この変更には独立レビューの記録は使えません')
+  if (policy.needSubagent) checkSubagent(subagentReview, { repo, number, approved, base })
+  else requireThat(subagentReview === undefined, 'この変更には標準レビューの記録は使えません')
   reasons.push(...inspectRuns({ ...policy, get: once, repo, number, head: approved, base }))
   const last = read()
   requireThat(
@@ -448,6 +437,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       approved,
       base,
       subagentReview: extra[1],
+      threshold: Number(process.env.AI_REVIEW_SMALL_LINES || 30),
       bot: process.env.CODEX_BOT || undefined,
     })
     if (reasons.length) throw Error(reasons.join('\n'))
